@@ -1,6 +1,6 @@
 {
   "name": "brahma-desk",
-  "version": "0.3.2",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
@@ -11,7 +11,7 @@
     "stage:runtime": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-llama-runtime.ps1",
     "stage:model": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-bundled-model.ps1",
     "build:backend": "powershell -NoProfile -ExecutionPolicy Bypass -File ../backend/build_backend.ps1",
-    "dist:win": "npm run build && npm run stage:runtime && npm run stage:model && npm run build:backend && electron-builder --win nsis",
+    "dist:win": "npm run build && npm run build:backend && electron-builder --win nsis",
     "dist:dir": "npm run build && electron-builder --dir"
   },
   "dependencies": {
@@ -56,12 +56,8 @@
         "to": "backend/brahma-backend.exe"
       },
       {
-        "from": "build/llama-runtime",
-        "to": "llama-runtime"
-      },
-      {
-        "from": "build/bundled-model",
-        "to": "bundled-model"
+        "from": "../engine/BhramaEngine.exe",
+        "to": "engine/BhramaEngine.exe"
       }
     ],
     "win": {
@@ -100,7 +96,8 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Brahma Desk",
-      "runAfterFinish": true
+      "runAfterFinish": true,
+      "include": "build/installer.nsh"
     }
   }
 }

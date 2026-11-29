@@ -52,6 +52,8 @@ def default_data_dir() -> Path:
 
 DATA_DIR = default_data_dir()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+SSD_CACHE_DIR = Path(os.getenv("BRAHMA_SSD_CACHE_DIR", str(DATA_DIR / "model ssd cache"))).expanduser()
+SSD_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 DATABASE_PATH = DATA_DIR / "brahma_desk.sqlite3"
 ACTIVE_PROFILE_PATH = DATA_DIR / "active-profile.json"
 
@@ -206,13 +208,30 @@ LLAMA_BASE_URL = os.getenv(
     "http://127.0.0.1:8080",
 ).rstrip("/")
 
+_SUPPORTED_RUNTIME_EXECUTABLES = {"llama-server.exe", "bhramaengine.exe"}
+
+
+def _is_supported_runtime_executable(path: Path) -> bool:
+    return path.is_file() and path.name.casefold() in _SUPPORTED_RUNTIME_EXECUTABLES
+
+
+def _runtime_label(executable: Path) -> str:
+    return "bhrama-engine" if executable.name.casefold() == "bhramaengine.exe" else "llama.cpp"
+
+
 def _default_llama_server_exe() -> str:
-    """Prefer an explicit or packaged runtime; retain a local dev fallback."""
+    """Prefer an explicit or packaged runtime; fall back to local BhramaEngine or dev llama-server."""
     # A packaged build must always prefer its bundled runtime over stale
     # developer-machine environment variables or paths saved in older installs.
     configured = os.getenv("BRAHMA_PACKAGED_LLAMA_SERVER_EXE") or os.getenv("LLAMA_SERVER_EXE")
     if configured:
         return configured
+    local_bhrama = Path(__file__).resolve().parents[2] / "engine" / "BhramaEngine.exe"
+    if local_bhrama.is_file():
+        return str(local_bhrama)
+    packaged_bhrama = Path(sys.executable).resolve().parent.parent / "engine" / "BhramaEngine.exe"
+    if packaged_bhrama.is_file():
+        return str(packaged_bhrama)
     return "D:/all project/llama-b11552-bin-win-cuda-12.4-x64/llama-server.exe"
 
 
@@ -530,6 +549,7 @@ async def start_llama_if_needed() -> None:
         str(LLAMA_GPU_LAYERS),
         "--load-mode",
         LLAMA_LOAD_MODE,
+        *(["--ssd-cache-dir", str(SSD_CACHE_DIR)] if "bhrama" in executable.name.lower() else []),
         "--no-webui",
     ]
 
@@ -587,9 +607,12 @@ async def start_llama_if_needed() -> None:
 # FastAPI lifecycle
 # ---------------------------------------------------------------------------
 
+VALID_LOAD_MODES = {"auto", "cpu", "cpu+ram", "hybrid", "cpu+gpu", "cpu+ram+gpu", "cpu+ram+ssd+gpu", "gpu"}
+
+
 def _engine_v1_mode() -> str:
     mode = LLAMA_LOAD_MODE.strip().lower()
-    return mode if mode in {"auto", "cpu", "hybrid", "gpu"} else "auto"
+    return mode if mode in VALID_LOAD_MODES else "auto"
 
 
 async def start_engine_v1(*, force_owned: bool = False) -> None:
@@ -630,6 +653,7 @@ async def start_engine_v1(*, force_owned: bool = False) -> None:
             mode=_engine_v1_mode(),
             threads=max(1, LLAMA_THREADS),
             gpu_layers=gpu_layers,
+            extra={"ssd_cache_dir": str(SSD_CACHE_DIR)},
         ),
     )
     engine_v1_supervisor = supervisor
@@ -640,7 +664,6 @@ async def start_engine_v1(*, force_owned: bool = False) -> None:
     print("[Brahma Desk] Standard llama.cpp server is ready.", flush=True)
 
 
-@asynccontextmanager
 async def _install_bundled_model_if_needed() -> None:
     """Copy the bundled default GGUF into writable per-user model storage once."""
     source_value = os.getenv("BRAHMA_BUNDLED_MODEL_PATH", "").strip()
@@ -676,6 +699,7 @@ async def _install_bundled_model_if_needed() -> None:
         print(f"[Brahma Desk] Bundled model installation failed: {exc}", flush=True)
 
 
+@asynccontextmanager
 async def lifespan(_: FastAPI):
     global engine_v1_supervisor, llama_start_error
     await _install_bundled_model_if_needed()
@@ -727,10 +751,12 @@ app.add_middleware(
     allow_origins=[
         "http://127.0.0.1:5173",
         "http://localhost:5173",
+        "null",
     ],
+    allow_origin_regex=r"^(https?://(127\.0\.0\.1|localhost)(:\d+)?|file://.*|null)$",
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Content-Type"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Brahma-Shutdown-Token"],
 )
 
 
@@ -774,7 +800,7 @@ async def load_saved_llama_server_path() -> bool:
             if row:
                 saved = json.loads(row[0])
                 candidate = Path(saved.get("path", "")).expanduser()
-                if candidate.is_file() and candidate.name.casefold() == "llama-server.exe":
+                if _is_supported_runtime_executable(candidate):
                     LLAMA_SERVER_EXE = str(candidate.resolve())
 
         with sqlite3.connect(installer_service.REGISTRY_DB, timeout=10) as db:
@@ -797,7 +823,7 @@ async def load_saved_llama_server_path() -> bool:
                 LLAMA_THREADS = int(config.get("threads", LLAMA_THREADS))
                 LLAMA_GPU_LAYERS = str(config.get("gpu_layers", LLAMA_GPU_LAYERS))
                 saved_mode = str(config.get("mode", LLAMA_LOAD_MODE)).strip().lower()
-                if saved_mode in {"auto", "cpu", "hybrid", "gpu"}:
+                if saved_mode in VALID_LOAD_MODES:
                     LLAMA_LOAD_MODE = saved_mode
                 MODEL_ID = str(config.get("model_id", MODEL_ID))
                 configured_model = True
@@ -1717,14 +1743,15 @@ async def activate_installer_model(model_id: str) -> dict[str, Any]:
         LLAMA_THREADS = int(config["threads"])
         LLAMA_GPU_LAYERS = str(config["gpu_layers"])
         configured_mode = str(config.get("mode", "auto")).strip().lower()
-        LLAMA_LOAD_MODE = configured_mode if configured_mode in {"auto", "cpu", "hybrid", "gpu"} else "auto"
+        LLAMA_LOAD_MODE = configured_mode if configured_mode in VALID_LOAD_MODES else "auto"
         MODEL_ID = model_id
         try:
             await start_engine_v1(force_owned=True)
         except Exception as exc:
+            engine_name = _runtime_label(Path(LLAMA_SERVER_EXE))
             raise HTTPException(
                 status_code=502,
-                detail=f"Could not start the selected model with llama.cpp: {exc}",
+                detail=f"Could not start the selected model with {engine_name}: {exc}",
             ) from exc
     else:
         async with shutdown_lock:
@@ -1838,13 +1865,13 @@ async def get_installer_runtime() -> dict[str, Any]:
     except (sqlite3.Error, ValueError, TypeError):
         pass
     executable = Path(LLAMA_SERVER_EXE).expanduser()
+    runtime_name = _runtime_label(executable)
     return {
         "executable_path": str(executable),
         "exists": executable.is_file(),
-        "runtime": "llama.cpp",
+        "runtime": runtime_name,
         "note": (
-            "Using the configured llama.cpp server runtime. Choose an existing llama-server.exe "
-            "to preserve CUDA support; the CPU runtime installer is optional."
+            "Using the configured local inference server runtime (BhramaEngine.exe or llama-server.exe)."
         ),
     }
 
@@ -1874,9 +1901,9 @@ async def set_installer_runtime(request: InstallerRuntimePathRequest) -> dict[st
     global LLAMA_SERVER_EXE
     candidate = Path(request.executable_path).expanduser()
     if not candidate.is_file():
-        raise HTTPException(status_code=404, detail="The selected llama-server executable does not exist")
-    if candidate.name.casefold() != "llama-server.exe":
-        raise HTTPException(status_code=422, detail="Select the llama-server.exe executable")
+        raise HTTPException(status_code=404, detail="The selected runtime executable does not exist")
+    if candidate.name.casefold() not in _SUPPORTED_RUNTIME_EXECUTABLES:
+        raise HTTPException(status_code=422, detail="Select llama-server.exe or BhramaEngine.exe")
     candidate = candidate.resolve()
     if __package__:
         from . import installer as installer_service

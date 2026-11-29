@@ -19,9 +19,11 @@ type Job = { id: string; model_id: string; name: string; status: string; progres
 type ApiError = { detail?: string };
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (init?.body) headers["Content-Type"] = "application/json";
   const response = await fetch(API + path, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers: { ...headers, ...(init?.headers ?? {}) },
   });
   const body = await response.json().catch(() => ({})) as T & ApiError;
   if (!response.ok) throw new Error(body.detail || "Request failed (" + response.status + ")");
@@ -53,21 +55,67 @@ export default function InstallerWizard() {
     setError("");
     try {
       await api("/api/installer/scan-local", { method: "POST" }).catch(() => undefined);
-      const [catalog, downloads] = await Promise.all([
+      const [catalog, downloads, savedConfig, health] = await Promise.all([
         api<{ hardware: Hardware; models: Model[] }>("/api/installer/catalog"),
         api<{ jobs: Job[] }>("/api/installer/downloads"),
+        api<{ configured?: boolean; model_id?: string; context_size?: number; mode?: string }>("/api/installer/configuration").catch(() => ({} as { configured?: boolean; model_id?: string; context_size?: number; mode?: string })),
+        api<{ llama_server?: string; engine_state?: string }>("/api/health").catch(() => ({} as { llama_server?: string; engine_state?: string })),
       ]);
       setHardware(catalog.hardware);
       setModels(catalog.models);
       setJobs(downloads.jobs);
-      setSelected(current => current || catalog.models.find(m => m.installed)?.id || catalog.models.find(m => m.recommendation === "recommended")?.id || catalog.models[0]?.id || "");
-      setStep(current => current === "scan" ? "select" : current);
+      const configuredModelId = savedConfig.configured && savedConfig.model_id && catalog.models.some(m => m.id === savedConfig.model_id)
+        ? savedConfig.model_id
+        : "";
+      if (configuredModelId) {
+        setSelected(current => current || configuredModelId);
+        if (typeof savedConfig.context_size === "number") setContextSize(savedConfig.context_size);
+        if (savedConfig.mode) setMode(savedConfig.mode);
+      } else {
+        setSelected(current => current || catalog.models.find(m => m.installed)?.id || catalog.models.find(m => m.recommendation === "recommended")?.id || catalog.models[0]?.id || "");
+      }
+      const isReady = health.llama_server === "ok" || health.engine_state === "ready";
+      setStep(current => {
+        if (configuredModelId && isReady && current === "scan") return "complete";
+        return current === "scan" ? "select" : current;
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load installer data.");
     }
   }, []);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  // Closed-loop auto-retry: if the backend isn't ready yet, keep retrying
+  // every 2.5 s until we get hardware data. Stops once hardware is populated.
+  const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const attempt = async () => {
+      try {
+        await refresh();
+      } catch {
+        // refresh() sets the error state; schedule another attempt
+      }
+      // If hardware is still null and we haven't been cancelled, retry
+      if (!cancelled) {
+        retryRef.current = setTimeout(() => {
+          if (!cancelled) void attempt();
+        }, 2500);
+      }
+    };
+    void attempt();
+    return () => {
+      cancelled = true;
+      if (retryRef.current) clearTimeout(retryRef.current);
+    };
+  }, [refresh]);
+
+  // Once hardware data arrives, stop the retry loop
+  useEffect(() => {
+    if (hardware && retryRef.current) {
+      clearTimeout(retryRef.current);
+      retryRef.current = null;
+    }
+  }, [hardware]);
   useEffect(() => {
     const timer = window.setInterval(() => {
       void api<{ jobs: Job[] }>("/api/installer/downloads").then(result => setJobs(result.jobs)).catch(() => undefined);
@@ -163,7 +211,7 @@ export default function InstallerWizard() {
 
     <section className="installer-section">
       <div className="installer-section-heading"><div><span className="installer-kicker">STEP 01</span><h2>Your hardware</h2></div><span className="installer-live"><i/> Local scan</span></div>
-      {!hardware ? <div className="installer-loading"><RefreshCw size={17} className="installer-spin"/> Scanning CPU, memory, GPU and disk…</div> : <>
+      {!hardware ? <div className="installer-loading"><RefreshCw size={17} className="installer-spin"/> {error ? "Waiting for backend… retrying automatically" : "Scanning CPU, memory, GPU and disk…"}</div> : <>
         <div className="installer-hardware-grid">
           <article className="installer-metric"><Cpu size={18}/><span>Processor</span><strong>{hardware.cpu.name}</strong><small>{hardware.cpu.logical_cores ?? "?"} logical cores · {hardware.architecture}</small></article>
           <article className="installer-metric"><HardDrive size={18}/><span>System memory</span><strong>{hardware.ram_gb == null ? "Unknown" : hardware.ram_gb + " GB"}</strong><small>Detected physical RAM</small></article>
@@ -199,7 +247,7 @@ export default function InstallerWizard() {
     </section>}
 
     {step === "complete" && <section className="installer-complete"><CheckCircle2 size={24}/><div><h2>Model setup checks complete</h2><p>The model is registered, the configuration was applied, and llama.cpp returned text for a smoke-test prompt. This verifies a basic generation path, not model quality or long-context performance.</p><button className="installer-ghost-button" onClick={() => setStep("select")}>Choose another model</button></div></section>}
-    <div className="installer-config-controls"><label>Context length<select value={contextSize} onChange={e => setContextSize(Number(e.target.value))}><option value={2048}>2,048 tokens</option><option value={4096}>4,096 tokens</option><option value={8192}>8,192 tokens</option><option value={16384}>16,384 tokens</option></select></label><label>Inference placement<select value={mode} onChange={e => setMode(e.target.value)}><option value="auto">Auto-select</option><option value="cpu">CPU</option><option value="hybrid">CPU + GPU hybrid</option><option value="gpu">GPU</option></select></label></div>
+    <div className="installer-config-controls"><label>Context length<select value={contextSize} onChange={e => setContextSize(Number(e.target.value))}><option value={2048}>2,048 tokens</option><option value={4096}>4,096 tokens</option><option value={8192}>8,192 tokens</option><option value={16384}>16,384 tokens</option></select></label><label>Inference placement<select value={mode} onChange={e => setMode(e.target.value)}><option value="auto">Auto-select</option><option value="gpu">Full GPU</option><option value="cpu+ram+ssd+gpu">CPU + RAM + SSD + GPU</option><option value="cpu+ram+gpu">CPU + RAM + GPU</option><option value="hybrid">CPU + GPU hybrid</option><option value="cpu+ram">CPU + RAM</option><option value="cpu">CPU</option></select></label></div>
     <footer className="installer-footer">Brahma Desk keeps model files and registry data on this device. Downloads connect to Hugging Face; model licenses and repository availability may change.</footer>
   </div>;
 }

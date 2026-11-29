@@ -113,9 +113,9 @@ class LlamaCppServerBackend:
                 "plan",
                 {"executable": str(self._executable)},
             )
-        if settings.mode == "cpu":
-            selected_mode = "cpu"
-        elif settings.mode in {"gpu", "hybrid"}:
+        if settings.mode in {"cpu", "cpu+ram"}:
+            selected_mode = settings.mode
+        elif settings.mode in {"gpu", "hybrid", "cpu+gpu", "cpu+ram+gpu", "cpu+ram+ssd+gpu"}:
             selected_mode = settings.mode
         else:
             selected_mode = "auto"
@@ -126,7 +126,7 @@ class LlamaCppServerBackend:
             selected_mode=selected_mode,
             context_size=settings.context_size,
             estimated_ram_gb=round(size_gb + 2.0, 2),
-            estimated_vram_gb=round(size_gb + 1.0, 2) if selected_mode != "cpu" else 0.0,
+            estimated_vram_gb=round(size_gb + 1.0, 2) if selected_mode not in {"cpu", "cpu+ram"} else 0.0,
             warnings=("Memory estimates are conservative heuristics, not a hardware guarantee.",),
         )
 
@@ -139,14 +139,14 @@ class LlamaCppServerBackend:
     def _build_command(
         self, model: ModelArtifact, settings: EngineSettings, *, port: int | None = None
     ) -> list[str]:
-        """Build the standard llama-server command for the selected local model."""
+        """Build the standard llama-server / BhramaEngine command for the selected local model."""
         if port is None:
             port = self._available_port(self._host)
-        if settings.mode == "cpu":
+        if settings.mode in {"cpu", "cpu+ram"}:
             gpu_layers = 0
         elif settings.gpu_layers is not None:
             gpu_layers = max(0, settings.gpu_layers)
-        elif settings.mode == "hybrid":
+        elif settings.mode in {"hybrid", "cpu+gpu", "cpu+ram+gpu", "cpu+ram+ssd+gpu"}:
             gpu_layers = 20
         elif settings.mode == "gpu":
             gpu_layers = 999
@@ -154,12 +154,18 @@ class LlamaCppServerBackend:
             gpu_layers = 20
 
         threads = settings.threads or max(1, min((__import__("os").cpu_count() or 4) - 1, 16))
-        return [
+        cmd = [
             str(self._executable), "-m", str(model.path),
             "--alias", model.model_id, "--host", self._host, "--port", str(port),
             "-t", str(threads), "-c", str(settings.context_size),
             "-ngl", str(gpu_layers), "--no-webui",
         ]
+        if "bhrama" in self._executable.name.lower():
+            cmd.extend(["--load-mode", settings.mode])
+            ssd_cache_dir = settings.extra.get("ssd_cache_dir") if settings.extra else None
+            if ssd_cache_dir:
+                cmd.extend(["--ssd-cache-dir", str(ssd_cache_dir)])
+        return cmd
 
     async def start(
         self, model: ModelArtifact, settings: EngineSettings

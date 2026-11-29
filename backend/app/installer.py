@@ -39,7 +39,19 @@ def _data_dir() -> Path:
 DATA_DIR = _data_dir()
 MODEL_DIR = Path(os.getenv("BRAHMA_MODEL_DIR", str(DATA_DIR / "models"))).expanduser()
 MODEL_DIR.mkdir(parents=True, exist_ok=True)
+SSD_CACHE_DIR = Path(os.getenv("BRAHMA_SSD_CACHE_DIR", str(DATA_DIR / "model ssd cache"))).expanduser()
+SSD_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 REGISTRY_DB = DATA_DIR / "brahma_desk.sqlite3"
+
+PLACEMENT_OPTIONS: list[dict[str, str]] = [
+    {"id": "auto", "label": "Auto-select (Full GPU or CPU+RAM+SSD+GPU)"},
+    {"id": "gpu", "label": "Full GPU"},
+    {"id": "cpu+ram+ssd+gpu", "label": "CPU + RAM + SSD + GPU"},
+    {"id": "cpu+ram+gpu", "label": "CPU + RAM + GPU"},
+    {"id": "hybrid", "label": "CPU + GPU hybrid"},
+    {"id": "cpu+ram", "label": "CPU + RAM"},
+    {"id": "cpu", "label": "CPU"},
+]
 GGUF_MAGIC = b"GGUF"
 DOWNLOADS: dict[str, dict[str, Any]] = {}
 DOWNLOAD_TASKS: dict[str, asyncio.Task] = {}
@@ -104,7 +116,10 @@ class DownloadRequest(BaseModel):
 class ConfigureRequest(BaseModel):
     model_id: str = Field(min_length=1, max_length=100)
     context_size: int = Field(default=8192, ge=512, le=131072)
-    mode: str = Field(default="auto", pattern="^(auto|cpu|hybrid|gpu)$")
+    mode: str = Field(
+        default="auto",
+        pattern=r"^(auto|cpu|cpu\+ram|hybrid|cpu\+gpu|cpu\+ram\+gpu|cpu\+ram\+ssd\+gpu|gpu)$",
+    )
 
 def _powershell_json(script: str) -> Any:
     if platform.system() != "Windows":
@@ -257,7 +272,7 @@ def _running_llama_model_paths() -> list[Path]:
     script = (
         "$ErrorActionPreference='SilentlyContinue'; "
         "$p=Get-CimInstance Win32_Process | Where-Object { "
-        "$_.Name -like 'llama-server*' -and $_.CommandLine }; "
+        "($_.Name -like 'llama-server*' -or $_.Name -like 'BhramaEngine*') -and $_.CommandLine }; "
         "$p | Select-Object -ExpandProperty CommandLine | ConvertTo-Json -Compress"
     )
     raw = _powershell_json(script)
@@ -511,6 +526,13 @@ async def scan_local_models() -> dict[str, Any]:
                             candidates[str(path.resolve()).casefold()] = path
         except OSError:
             continue
+    # Always honor an explicitly selected installer model, even on the first clean scan.
+    selected_model = os.getenv("BRAHMA_SELECTED_MODEL_PATH", "").strip()
+    if selected_model:
+        selected_path = Path(selected_model).expanduser()
+        if selected_path.suffix.casefold() == ".gguf" and selected_path.is_file():
+            candidates[str(selected_path.resolve()).casefold()] = selected_path
+
     if not clean_first_scan:
         for path in _running_llama_model_paths():
             candidates[str(path.resolve()).casefold()] = path
@@ -761,6 +783,11 @@ async def validate_model(model_id: str) -> dict[str, Any]:
         "official_checksum_verified": bool(entry and metadata.get("sha256")),
     }
 
+@router.get("/placement-options")
+async def get_placement_options() -> dict[str, Any]:
+    return {"options": PLACEMENT_OPTIONS, "ssd_cache_dir": str(SSD_CACHE_DIR)}
+
+
 @router.post("/configure")
 async def configure_inference(request: ConfigureRequest) -> dict[str, Any]:
     entry = next((m for m in CATALOG if m["id"] == request.model_id), None)
@@ -783,21 +810,26 @@ async def configure_inference(request: ConfigureRequest) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="Reported VRAM is below this model's conservative GPU target")
     mode = request.mode
     if mode == "auto":
-        mode = "gpu" if vram >= entry["recommended_vram_gb"] else ("hybrid" if vram >= entry["minimum_vram_gb"] else "cpu")
+        mode = "gpu" if vram >= entry["recommended_vram_gb"] else "cpu+ram+ssd+gpu"
     context = request.context_size
     if ram and ram < 12:
         context = min(context, 4096)
     if ram and ram < 8 and context > 2048:
         context = 2048
+    SSD_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    gpu_layers = 999 if mode == "gpu" else (
+        20 if mode in {"hybrid", "cpu+gpu", "cpu+ram+gpu", "cpu+ram+ssd+gpu"} else 0
+    )
     config = {
         "model_id": request.model_id,
         "model_path": registered["path"],
         "mode": mode,
         "context_size": context,
         "threads": max(1, min((hardware.get("cpu", {}).get("logical_cores") or os.cpu_count() or 4) - 1, 16)),
-        "gpu_layers": 999 if mode == "gpu" else (20 if mode == "hybrid" else 0),
+        "gpu_layers": gpu_layers,
+        "ssd_cache_dir": str(SSD_CACHE_DIR),
         "estimated_weight_gb": round(entry["parameters_b"] * 0.75, 2),
-        "warning": "The selected settings will be tested by launching llama.cpp and generating a short response. GPU backend availability still depends on the installed llama.cpp build.",
+        "warning": "The selected settings will be tested by launching BhramaEngine and generating a short response.",
     }
     _registry_init()
     with sqlite3.connect(REGISTRY_DB, timeout=10) as db:

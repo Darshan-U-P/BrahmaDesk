@@ -12,3 +12,93 @@
 
 .installer-cancel-download{border:1px solid var(--border-color,#34343d);border-radius:6px;padding:4px 7px;background:transparent;color:var(--text-secondary,#a1a1aa);font-size:10px;cursor:pointer}
 .installer-download-title{align-items:center}
+
+
+/* Google Antigravity-Inspired Installer Refresh */
+.installer-page {
+  padding: 32px 36px 48px;
+}
+
+.installer-icon {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.24), rgba(56, 189, 248, 0.15));
+  border: 1px solid rgba(129, 140, 248, 0.38);
+  color: #c7d2fe;
+}
+
+.installer-eyebrow,
+.installer-kicker {
+  color: #818cf8;
+}
+
+.installer-primary {
+  background: linear-gradient(135deg, #6366f1, #4f46e5);
+  border: 1px solid rgba(165, 180, 252, 0.4);
+  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.3);
+}
+
+.installer-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #818cf8, #6366f1);
+}
+
+.installer-ghost-button {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.installer-ghost-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(129, 140, 248, 0.45);
+}
+
+.installer-step {
+  background: #11141c;
+  border-color: rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+}
+
+.installer-step.current {
+  border-color: rgba(129, 140, 248, 0.6);
+  background: rgba(99, 102, 241, 0.12);
+}
+
+.installer-step.current > span,
+.installer-step.done > span {
+  background: #6366f1;
+  border-color: #818cf8;
+}
+
+.installer-section {
+  background: #121620;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+}
+
+.installer-metric {
+  background: rgba(255, 255, 255, 0.02);
+  border-color: rgba(255, 255, 255, 0.07);
+  border-radius: 12px;
+}
+
+.installer-model-card {
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+}
+
+.installer-model-card:hover {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(129, 140, 248, 0.45);
+}
+
+.installer-model-card.selected {
+  background: rgba(99, 102, 241, 0.09);
+  border-color: #818cf8;
+  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.3);
+}
+
+.installer-selected-summary {
+  background: rgba(99, 102, 241, 0.08);
+  border: 1px solid rgba(129, 140, 248, 0.28);
+  border-radius: 14px;
+}
