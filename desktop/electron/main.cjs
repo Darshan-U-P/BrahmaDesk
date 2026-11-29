@@ -121,6 +121,36 @@ function readInstallerSelection() {
   }
 }
 
+function getStoragePathsFile() {
+  return path.join(app.getPath("appData"), "brahma-desk", "storage-paths.json");
+}
+
+function readStoragePaths() {
+  try {
+    const raw = fs.readFileSync(getStoragePathsFile(), "utf8");
+    const parsed = JSON.parse(raw);
+    return {
+      dataDir: typeof parsed.dataDir === "string" ? parsed.dataDir.trim() : "",
+      modelDir: typeof parsed.modelDir === "string" ? parsed.modelDir.trim() : "",
+      ssdCacheDir: typeof parsed.ssdCacheDir === "string" ? parsed.ssdCacheDir.trim() : "",
+    };
+  } catch {
+    return { dataDir: "", modelDir: "", ssdCacheDir: "" };
+  }
+}
+
+function writeStoragePaths(paths) {
+  const file = getStoragePathsFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const payload = {
+    dataDir: typeof paths?.dataDir === "string" ? paths.dataDir.trim() : "",
+    modelDir: typeof paths?.modelDir === "string" ? paths.modelDir.trim() : "",
+    ssdCacheDir: typeof paths?.ssdCacheDir === "string" ? paths.ssdCacheDir.trim() : "",
+  };
+  fs.writeFileSync(file, JSON.stringify(payload, null, 2), "utf8");
+  return payload;
+}
+
 function startPackagedBackend() {
   const executable = path.join(
     process.resourcesPath,
@@ -128,6 +158,8 @@ function startPackagedBackend() {
     "brahma-backend.exe"
   );
   const selection = readInstallerSelection();
+  const storagePaths = readStoragePaths();
+  const effectiveDataDir = storagePaths.dataDir || process.env.BRAHMA_DATA_DIR || app.getPath("userData");
   const bundledBhramaEngine = path.join(process.resourcesPath, "engine", "BhramaEngine.exe");
   const selectedRuntime = selection.llama_server_path || (fs.existsSync(bundledBhramaEngine) ? bundledBhramaEngine : "");
   const selectedModel = selection.model_path || "";
@@ -139,20 +171,25 @@ function startPackagedBackend() {
     );
   }
 
+  fs.mkdirSync(effectiveDataDir, { recursive: true });
   const logPath = path.join(app.getPath("userData"), "backend.log");
   const logStream = fs.createWriteStream(logPath, { flags: "a" });
+
+  const backendEnv = {
+    ...process.env,
+    BRAHMA_BACKEND_PORT: String(BACKEND_PORT),
+    BRAHMA_SHUTDOWN_TOKEN: SHUTDOWN_TOKEN,
+    BRAHMA_DATA_DIR: effectiveDataDir,
+    BRAHMA_PACKAGED_LLAMA_SERVER_EXE: selectedRuntime,
+    BRAHMA_SELECTED_MODEL_PATH: selectedModel,
+  };
+  if (storagePaths.modelDir) backendEnv.BRAHMA_MODEL_DIR = storagePaths.modelDir;
+  if (storagePaths.ssdCacheDir) backendEnv.BRAHMA_SSD_CACHE_DIR = storagePaths.ssdCacheDir;
 
   backendProcess = spawn(executable, [], {
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
-    env: {
-      ...process.env,
-      BRAHMA_BACKEND_PORT: String(BACKEND_PORT),
-      BRAHMA_SHUTDOWN_TOKEN: SHUTDOWN_TOKEN,
-      BRAHMA_DATA_DIR: app.getPath("userData"),
-      BRAHMA_PACKAGED_LLAMA_SERVER_EXE: selectedRuntime,
-      BRAHMA_SELECTED_MODEL_PATH: selectedModel,
-    },
+    env: backendEnv,
   });
 
   backendProcess.stdout.pipe(logStream);
@@ -361,6 +398,40 @@ ipcMain.handle("dialog:select-llama-server", async () => {
   });
   if (result.canceled || !result.filePaths.length) return null;
   return result.filePaths[0];
+});
+
+ipcMain.handle("storage:get-paths", () => {
+  const saved = readStoragePaths();
+  const defaultDataDir = app.getPath("userData");
+  const effectiveDataDir = saved.dataDir || defaultDataDir;
+  return {
+    ...saved,
+    defaults: {
+      dataDir: defaultDataDir,
+      modelDir: path.join(effectiveDataDir, "models"),
+      ssdCacheDir: path.join(effectiveDataDir, "model ssd cache"),
+    },
+  };
+});
+
+ipcMain.handle("storage:select-folder", async (_event, title) => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: title || "Select folder",
+    buttonLabel: "Select folder",
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (result.canceled || !result.filePaths.length) return null;
+  return result.filePaths[0];
+});
+
+ipcMain.handle("storage:save-paths", async (_event, paths) => {
+  const saved = writeStoragePaths(paths);
+  if (!isDev) {
+    await stopBackend();
+    startPackagedBackend();
+    await waitForBackend(60000);
+  }
+  return { ok: true, saved, restarted: !isDev };
 });
 
 let updaterState = {

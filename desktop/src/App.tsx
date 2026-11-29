@@ -36,6 +36,16 @@ declare global {
     brahmaDesktop?: {
       getVersion: () => Promise<string>;
       selectLlamaServer?: () => Promise<string | null>;
+      storage?: {
+        getPaths: () => Promise<{
+          dataDir: string;
+          modelDir: string;
+          ssdCacheDir: string;
+          defaults?: { dataDir: string; modelDir: string; ssdCacheDir: string };
+        }>;
+        selectFolder: (title?: string) => Promise<string | null>;
+        savePaths: (paths: { dataDir: string; modelDir: string; ssdCacheDir: string }) => Promise<{ ok: boolean; restarted: boolean }>;
+      };
       updates?: {
         getState: () => Promise<UpdateState>;
         check: () => Promise<UpdateState>;
@@ -311,6 +321,35 @@ function MarkdownContent({ content, onNotice }: { content: string; onNotice: (me
   }
 
   return <div className="markdown-content">{blocks}</div>;
+}
+
+function formatReleaseNotesLines(raw: string): Array<{ kind: "heading" | "bullet" | "text"; text: string }> {
+  const decoded = raw
+    .replace(/<\s*br\s*\/?>/gi, "\n")
+    .replace(/<\/\s*(p|div|h[1-6]|li|ul|ol)\s*>/gi, "\n")
+    .replace(/<\s*li[^>]*>/gi, "\n• ")
+    .replace(/<\s*h[1-6][^>]*>/gi, "\n## ")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ");
+
+  const lines: Array<{ kind: "heading" | "bullet" | "text"; text: string }> = [];
+  for (const rawLine of decoded.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("## ")) {
+      lines.push({ kind: "heading", text: trimmed.slice(3).trim() });
+    } else if (trimmed.startsWith("• ") || trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+      lines.push({ kind: "bullet", text: trimmed.slice(2).trim() });
+    } else {
+      lines.push({ kind: "text", text: trimmed });
+    }
+  }
+  return lines;
 }
 
 export default function App() {
@@ -683,12 +722,15 @@ export default function App() {
       <div className="update-hero"><div className="update-hero-icon"><ArrowUpCircle size={26}/></div><div><div className="dialog-eyebrow">BRAHMA DESK MAINTENANCE</div><h1>Update Center</h1><p>Keep Brahma Desk secure and up to date. Updates are downloaded only when you choose.</p></div><button className="dialog-secondary update-check" onClick={() => void checkForUpdates()} disabled={updateActionBusy || updateState.status === "checking" || updateState.status === "downloading"}><RefreshCw size={15} className={updateState.status === "checking" ? "update-spin" : ""}/>{updateState.status === "checking" ? "Checking…" : "Check for updates"}</button></div>
       <div className="update-version-grid"><article className="update-info-card"><span className="update-card-label">INSTALLED VERSION</span><strong>v{updateState.currentVersion}</strong><span className="update-muted">Current version on this device</span></article><article className="update-info-card"><span className="update-card-label">UPDATE STATUS</span><strong className={`update-status-text ${updateState.status === "error" ? "is-error" : updateState.status === "up-to-date" || updateState.status === "downloaded" ? "is-good" : ""}`}>{updateState.status === "up-to-date" ? "Up to date" : updateState.status === "available" ? "Update available" : updateState.status === "downloading" ? "Downloading" : updateState.status === "downloaded" ? "Ready to install" : updateState.status === "checking" ? "Checking…" : updateState.status === "error" ? "Check failed" : updateState.status === "unavailable" ? "Unavailable in dev" : "Not checked"}</strong><span className="update-muted">{updateState.message}</span></article></div>
       {(updateState.status === "downloading" || updateState.status === "downloaded") && <div className="update-progress-card"><div className="update-progress-heading"><span>{updateState.status === "downloaded" ? "Download complete" : "Downloading update"}</span><strong>{updateState.percent}%</strong></div><div className="update-progress-track"><div style={{ width: `${updateState.percent}%` }}/></div>{updateState.status === "downloaded" && <p>Ready to install. Brahma Desk will restart to apply the update.</p>}</div>}
-      {updateState.status === "available" && <div className="update-release-card"><div className="update-release-head"><div><span className="update-card-label">NEW RELEASE</span><h2>Brahma Desk {updateState.availableVersion}</h2></div><button className="dialog-primary" onClick={() => void downloadUpdate()} disabled={updateActionBusy}><Download size={15}/>{updateActionBusy ? "Starting…" : "Download update"}</button></div><p>{updateState.message}</p></div>}
+      {updateState.status === "available" && <div className="update-release-card"><div className="update-release-head"><div><span className="update-card-label">NEW RELEASE AVAILABLE</span><h2>Brahma Desk v{updateState.availableVersion}</h2></div><button className="dialog-primary" onClick={() => void downloadUpdate()} disabled={updateActionBusy}><Download size={15}/>{updateActionBusy ? "Starting…" : "Download update"}</button></div><p>{updateState.message}</p></div>}
       {updateState.status === "downloaded" && <div className="update-release-card"><div className="update-release-head"><div><span className="update-card-label">READY WHEN YOU ARE</span><h2>Install update</h2></div><button className="dialog-primary" onClick={() => void installUpdate()} disabled={updateActionBusy}><PackageCheck size={15}/>Install and restart</button></div><p>Save your work before continuing. The application will close and reopen with the new version.</p></div>}
       {updateState.status === "up-to-date" && <div className="update-message-card"><CircleCheck size={20}/><div><strong>You're all caught up</strong><p>No newer stable release was found for this installation.</p></div></div>}
       {updateState.status === "error" && <div className="update-message-card error"><AlertCircle size={20}/><div><strong>Could not complete the update check</strong><p>{updateState.message}</p><small>Confirm that this release is published and that the app's update repository is configured.</small></div></div>}
       {updateState.status === "unavailable" && <div className="update-message-card"><AlertCircle size={20}/><div><strong>Release updates need a packaged build</strong><p>{updateState.message}</p><small>Development mode is safe: it will not download or install application updates.</small></div></div>}
-      {updateState.releaseNotes && <div className="update-notes-card"><span className="update-card-label">RELEASE NOTES</span><h2>What's new</h2><pre>{updateState.releaseNotes}</pre></div>}
+      {updateState.releaseNotes && (() => {
+        const noteLines = formatReleaseNotesLines(updateState.releaseNotes);
+        return noteLines.length ? <div className="update-notes-card"><span className="update-card-label">RELEASE NOTES</span><h2>What's new</h2><div className="update-notes-body">{noteLines.map((item, idx) => item.kind === "heading" ? <h3 key={idx}>{item.text}</h3> : item.kind === "bullet" ? <div className="update-note-bullet" key={idx}><span aria-hidden="true">•</span><span>{item.text}</span></div> : <p key={idx}>{item.text}</p>)}</div></div> : null;
+      })()}
       <div className="update-footnote"><ShieldCheck size={15}/><span>Installation is user-controlled. Checking for updates never installs one automatically.</span></div>
     </div> : messages.length === 0 ? <div className="welcome"><div className="welcome-orb"><Sparkles size={27}/></div><div className="eyebrow"><span className="eyebrow-line"/> YOUR LOCAL AI WORKSPACE <span className="eyebrow-line"/></div><h1>Think clearly.<br/><span>Build anything.</span></h1><p className="welcome-copy">A private, local-first workspace for ideas, research, and building with AI. Your model runs on your machine.</p><div className="suggestions"><button onClick={() => setDraft("Explain how local LLM inference works on my computer.")}><Cpu size={17}/><span><strong>Understand AI</strong><small>Explain local model inference</small></span></button><button onClick={() => setDraft("Help me plan the next milestones for Brahma Desk.")}><Sparkles size={17}/><span><strong>Plan a project</strong><small>Turn an idea into milestones</small></span></button><button onClick={() => setDraft("Write a small TypeScript function and explain how it works.")}><SquarePen size={17}/><span><strong>Write code</strong><small>Build and understand a solution</small></span></button></div><div className="privacy-note"><ShieldCheck size={14}/> Local inference · No cloud model required</div></div> : <div className="message-list">{messages.map((m, i) => <div className={`message-row ${m.role}`} key={m.id ?? `${i}-${m.role}`}><div className={`message-avatar ${m.role}`}>{m.role === "assistant" ? <Sparkles size={16}/> : "D"}</div><div className="message-body"><div className="message-heading"><div className="message-name">{m.role === "assistant" ? "Brahma" : "You"}</div>{!busy && <div className="message-tools">{m.role === "user" && m.id && <button title="Edit message" onClick={() => { setEditingIndex(i); setEditDraft(m.content); }}><Pencil size={13}/> Edit</button>}{m.role === "assistant" && m.content && <button title="Copy response" onClick={() => void copyMessage(m.content)}><Copy size={13}/> Copy</button>}{m.role === "assistant" && i > 0 && messages.slice(0, i).some(previous => previous.role === "user") && <button title="Regenerate response" onClick={() => void regenerateResponse(i)}><RotateCcw size={13}/> Regenerate</button>}</div>}</div>{editingIndex === i ? <div className="edit-message"><textarea value={editDraft} onChange={e => setEditDraft(e.target.value)} rows={3}/><div><button onClick={() => setEditingIndex(null)}><X size={13}/> Cancel</button><button className="edit-save" onClick={() => void editAndResubmit(i)} disabled={!editDraft.trim()}><Check size={13}/> Save & resubmit</button></div></div> : <div className="message-content">{m.content ? <MarkdownContent content={m.content} onNotice={setNotice}/> : (busy && i === messages.length - 1 ? <span className="typing"><i/><i/><i/></span> : "")}</div>}</div></div>)}{showJumpToLatest && <button className="jump-to-latest" onClick={jumpToLatest}><ArrowDown size={14}/> Jump to latest</button>}<div ref={bottomRef}/></div>}</section>
     <footer className="composer-wrap" style={{ display: activePage !== "chat" ? "none" : undefined }}><form className="composer" onSubmit={sendMessage}><textarea ref={composerRef} value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={onKeyDown} placeholder="Message Brahma..." rows={1} disabled={busy} aria-label="Message Brahma"/><div className="composer-bottom"><div className="composer-hints"><span className="model-chip"><span className={`status-pip ${online ? "up" : ""}`}/> Qwen · Local</span><label className="reasoning-control" title={REASONING_OPTIONS.find(option => option.value === reasoningBudget)?.detail ?? "Reasoning budget"}><span>Thinking</span><select aria-label="Reasoning budget" value={reasoningBudget} disabled={busy} onChange={e => { const value = e.target.value as ReasoningBudget; setReasoningBudget(value); localStorage.setItem(REASONING_STORAGE_KEY, value); }}><option value="off">Off</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="max">Max</option></select></label><span className="hint-separator">·</span><span>Shift + Enter for new line</span></div>{busy ? <button className="send-button stop-button" type="button" onClick={stopGeneration}><Square size={14}/><span>Stop</span></button> : <button className="send-button" type="submit" disabled={!draft.trim()}><Send size={16}/><span>Send</span></button>}</div></form><div className="footer-note"><span>AI can make mistakes. Verify important information.</span><span><CircleHelp size={13}/> <span>Phase 2 · Local chat history</span></span></div></footer></main>

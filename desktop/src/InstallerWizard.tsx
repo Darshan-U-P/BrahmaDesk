@@ -48,8 +48,45 @@ export default function InstallerWizard() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<"scan" | "select" | "download" | "configure" | "complete">("scan");
+  const [storageOpen, setStorageOpen] = useState(false);
+  const [dataDirInput, setDataDirInput] = useState("");
+  const [modelDirInput, setModelDirInput] = useState("");
+  const [ssdCacheDirInput, setSsdCacheDirInput] = useState("");
+  const [storageDefaults, setStorageDefaults] = useState<{ dataDir: string; modelDir: string; ssdCacheDir: string } | null>(null);
   const autoDownloadStarted = useRef(false);
   const autoConfigureStarted = useRef(false);
+
+  useEffect(() => {
+    const apiStorage = window.brahmaDesktop?.storage;
+    if (!apiStorage) return;
+    void apiStorage.getPaths().then(res => {
+      setDataDirInput(res.dataDir || "");
+      setModelDirInput(res.modelDir || "");
+      setSsdCacheDirInput(res.ssdCacheDir || "");
+      if (res.defaults) setStorageDefaults(res.defaults);
+    }).catch(() => undefined);
+  }, []);
+
+  async function saveStorageLocations() {
+    const apiStorage = window.brahmaDesktop?.storage;
+    if (!apiStorage) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const res = await apiStorage.savePaths({
+        dataDir: dataDirInput.trim(),
+        modelDir: modelDirInput.trim(),
+        ssdCacheDir: ssdCacheDirInput.trim(),
+      });
+      setNotice(res.restarted ? "Storage paths saved and backend restarted." : "Storage paths saved. Restart the backend in dev mode to apply.");
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save storage paths.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const [setupAlreadyConfigured, setSetupAlreadyConfigured] = useState(false);
 
   const refresh = useCallback(async () => {
     setError("");
@@ -58,24 +95,27 @@ export default function InstallerWizard() {
       const [catalog, downloads, savedConfig, health] = await Promise.all([
         api<{ hardware: Hardware; models: Model[] }>("/api/installer/catalog"),
         api<{ jobs: Job[] }>("/api/installer/downloads"),
-        api<{ configured?: boolean; model_id?: string; context_size?: number; mode?: string }>("/api/installer/configuration").catch(() => ({} as { configured?: boolean; model_id?: string; context_size?: number; mode?: string })),
+        api<{ config?: { model_id?: string; context_size?: number; mode?: string } | null; configured?: boolean; model_id?: string; context_size?: number; mode?: string }>("/api/installer/configuration").catch(() => ({} as { config?: { model_id?: string; context_size?: number; mode?: string } | null; configured?: boolean; model_id?: string; context_size?: number; mode?: string })),
         api<{ llama_server?: string; engine_state?: string }>("/api/health").catch(() => ({} as { llama_server?: string; engine_state?: string })),
       ]);
       setHardware(catalog.hardware);
       setModels(catalog.models);
       setJobs(downloads.jobs);
-      const configuredModelId = savedConfig.configured && savedConfig.model_id && catalog.models.some(m => m.id === savedConfig.model_id)
-        ? savedConfig.model_id
+      const cfg = savedConfig.config ?? (savedConfig.configured ? savedConfig : null);
+      const configuredModelId = cfg?.model_id && catalog.models.some(m => m.id === cfg.model_id)
+        ? cfg.model_id
         : "";
-      if (configuredModelId) {
+      if (configuredModelId && cfg) {
+        setSetupAlreadyConfigured(true);
         setSelected(current => current || configuredModelId);
-        if (typeof savedConfig.context_size === "number") setContextSize(savedConfig.context_size);
-        if (savedConfig.mode) setMode(savedConfig.mode);
+        if (typeof cfg.context_size === "number") setContextSize(cfg.context_size);
+        if (cfg.mode) setMode(cfg.mode);
       } else {
         setSelected(current => current || catalog.models.find(m => m.installed)?.id || catalog.models.find(m => m.recommendation === "recommended")?.id || catalog.models[0]?.id || "");
       }
       const isReady = health.llama_server === "ok" || health.engine_state === "ready";
       setStep(current => {
+        if (configuredModelId && current === "scan") return "complete";
         if (configuredModelId && isReady && current === "scan") return "complete";
         return current === "scan" ? "select" : current;
       });
@@ -171,7 +211,7 @@ export default function InstallerWizard() {
   // The MSI bundles the selected llama.cpp runtime. Automatically download
   // the recommended model on first run when no managed or discovered model exists.
   useEffect(() => {
-    if (models.length === 0 || models.some(model => model.installed) || autoDownloadStarted.current) return;
+    if (setupAlreadyConfigured || models.length === 0 || models.some(model => model.installed) || autoDownloadStarted.current) return;
     const candidate = models.find(model => model.recommendation === "recommended") || models.find(model => model.recommendation === "compatible_with_constraints") || models.find(model => model.recommendation !== "unsupported");
     if (!candidate) return;
     autoDownloadStarted.current = true;
@@ -181,7 +221,7 @@ export default function InstallerWizard() {
     void api<Job>("/api/installer/downloads", { method: "POST", body: JSON.stringify({ model_id: candidate.id }) })
       .then(() => refresh())
       .catch(e => setError(e instanceof Error ? e.message : "Automatic model download could not start."));
-  }, [models, refresh]);
+  }, [models, refresh, setupAlreadyConfigured]);
   useEffect(() => {
     if (!autoDownloadStarted.current || !completedJob || autoConfigureStarted.current || busy) return;
     autoConfigureStarted.current = true;
@@ -220,6 +260,32 @@ export default function InstallerWizard() {
         <div className="installer-gpu-list"><strong>Graphics adapters</strong>{hardware.gpus.length ? hardware.gpus.map((gpu, index) => <div key={gpu.name + "-" + index}><span>{gpu.name}</span><small>{gpu.vram_gb_reported == null ? "VRAM unknown" : gpu.vram_gb_reported + " GB reported VRAM"}</small></div>) : <p>No GPU information was returned by the operating system.</p>}</div>
         <p className="installer-muted">{hardware.os} {hardware.os_release} · Models saved to <code>{hardware.model_directory}</code></p>
         <p className="installer-disclaimer"><ShieldCheck size={14}/> GPU memory and compatibility are estimates. Confirm that the selected model generates a response before relying on performance.</p>
+        {window.brahmaDesktop?.storage && <div style={{ marginTop: "0.75rem" }}>
+          <button type="button" className="installer-ghost-button" onClick={() => setStorageOpen(o => !o)}>
+            <HardDrive size={14}/> {storageOpen ? "Hide custom storage folders" : "Change data / models / SSD cache folders"}
+          </button>
+          {storageOpen && <div style={{ marginTop: "0.75rem", padding: "0.85rem", borderRadius: "10px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", display: "grid", gap: "0.6rem" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "180px 1fr auto", gap: "0.5rem", alignItems: "center" }}>
+              <small>Models (<code>BRAHMA_MODEL_DIR</code>)</small>
+              <input value={modelDirInput} onChange={e => setModelDirInput(e.target.value)} placeholder={storageDefaults?.modelDir || "Default models folder"} style={{ padding: "0.4rem 0.6rem", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.14)", background: "rgba(0,0,0,0.25)", color: "inherit" }}/>
+              <button type="button" className="installer-ghost-button" onClick={async () => { const p = await window.brahmaDesktop?.storage?.selectFolder("Select Models Folder"); if (p) setModelDirInput(p); }}>Browse</button>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "180px 1fr auto", gap: "0.5rem", alignItems: "center" }}>
+              <small>SSD Cache (<code>BRAHMA_SSD_CACHE_DIR</code>)</small>
+              <input value={ssdCacheDirInput} onChange={e => setSsdCacheDirInput(e.target.value)} placeholder={storageDefaults?.ssdCacheDir || "Default SSD cache folder"} style={{ padding: "0.4rem 0.6rem", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.14)", background: "rgba(0,0,0,0.25)", color: "inherit" }}/>
+              <button type="button" className="installer-ghost-button" onClick={async () => { const p = await window.brahmaDesktop?.storage?.selectFolder("Select SSD Cache Folder"); if (p) setSsdCacheDirInput(p); }}>Browse</button>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "180px 1fr auto", gap: "0.5rem", alignItems: "center" }}>
+              <small>Data Dir (<code>BRAHMA_DATA_DIR</code>)</small>
+              <input value={dataDirInput} onChange={e => setDataDirInput(e.target.value)} placeholder={storageDefaults?.dataDir || "Default brahma-desk data folder"} style={{ padding: "0.4rem 0.6rem", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.14)", background: "rgba(0,0,0,0.25)", color: "inherit" }}/>
+              <button type="button" className="installer-ghost-button" onClick={async () => { const p = await window.brahmaDesktop?.storage?.selectFolder("Select Brahma Desk Data Folder"); if (p) setDataDirInput(p); }}>Browse</button>
+            </div>
+            <div style={{ display: "flex", gap: "0.5rem", justifyContent: "flex-end", marginTop: "0.25rem" }}>
+              <button type="button" className="installer-ghost-button" disabled={busy} onClick={() => { setDataDirInput(""); setModelDirInput(""); setSsdCacheDirInput(""); }}>Reset defaults</button>
+              <button type="button" className="installer-primary" disabled={busy} onClick={() => void saveStorageLocations()}>Save &amp; Apply</button>
+            </div>
+          </div>}
+        </div>}
       </>}
     </section>
 
