@@ -63,7 +63,7 @@ CATALOG: list[dict[str, Any]] = [
     {
         "id": "qwen3-4b-q4km",
         "name": "Qwen3 4B · Q4_K_M",
-        "repo_id": "bartowski/Qwen3-4B-GGUF",
+        "repo_id": "Qwen/Qwen3-4B-GGUF",
         "filename": "Qwen3-4B-Q4_K_M.gguf",
         "family": "Qwen3",
         "parameters_b": 4.0,
@@ -296,20 +296,63 @@ def _running_llama_model_paths() -> list[Path]:
 
 async def _hf_file_metadata(entry: dict[str, Any]) -> dict[str, Any]:
     model_url = f"https://huggingface.co/api/models/{entry['repo_id']}"
-    try:
-        async with httpx.AsyncClient(timeout=25, follow_redirects=True) as client:
-            model_response = await client.get(model_url)
-            model_response.raise_for_status()
-            model_info = model_response.json()
-            revision = model_info.get("sha")
-            if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
-                raise ValueError("Hugging Face did not return an immutable commit SHA")
-            tree_url = f"https://huggingface.co/api/models/{entry['repo_id']}/tree/{revision}"
-            response = await client.get(tree_url, params={"recursive": "true", "expand": "true"})
-            response.raise_for_status()
-            items = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(status_code=502, detail=f"Could not resolve an immutable Hugging Face revision: {exc}") from exc
+    headers = {"User-Agent": "BrahmaDesk/0.4.10"}
+    last_exc: Exception | None = None
+    revision: str | None = None
+    items: list[dict[str, Any]] | None = None
+
+    for attempt in range(3):
+        try:
+            async with httpx.AsyncClient(timeout=30, follow_redirects=True, headers=headers) as client:
+                model_response = await client.get(model_url)
+                model_response.raise_for_status()
+                model_info = model_response.json()
+                sha_candidate = model_info.get("sha")
+                if isinstance(sha_candidate, str) and re.fullmatch(r"[0-9a-f]{40}", sha_candidate):
+                    revision = sha_candidate
+                else:
+                    revision = "main"
+                tree_url = f"https://huggingface.co/api/models/{entry['repo_id']}/tree/{revision}"
+                response = await client.get(tree_url, params={"recursive": "true", "expand": "true"})
+                response.raise_for_status()
+                items = response.json()
+                break
+        except (httpx.HTTPError, ValueError) as exc:
+            last_exc = exc
+            if attempt < 2:
+                await asyncio.sleep(1.5 * (attempt + 1))
+
+    # Fallback: resolve directly via HEAD on /resolve/main/<filename> if API tree failed
+    if items is None:
+        resolve_url = f"https://huggingface.co/{entry['repo_id']}/resolve/main/{entry['filename']}"
+        try:
+            async with httpx.AsyncClient(timeout=30, follow_redirects=False, headers=headers) as client:
+                head = await client.head(resolve_url)
+                if head.status_code in (200, 301, 302, 307, 308):
+                    commit_hdr = head.headers.get("x-repo-commit") or "main"
+                    if re.fullmatch(r"[0-9a-f]{40}", commit_hdr):
+                        revision = commit_hdr
+                    else:
+                        revision = "main"
+                    size_hdr = head.headers.get("x-linked-size") or head.headers.get("content-length")
+                    etag_hdr = (head.headers.get("x-linked-etag") or head.headers.get("etag") or "").strip('"')
+                    sha_hdr = etag_hdr if re.fullmatch(r"[0-9a-f]{64}", etag_hdr) else None
+                    if size_hdr and int(size_hdr) > 0:
+                        return {
+                            "size_bytes": int(size_hdr),
+                            "sha256": sha_hdr,
+                            "revision": revision,
+                            "download_url": f"https://huggingface.co/{entry['repo_id']}/resolve/{revision}/{entry['filename']}",
+                        }
+        except (httpx.HTTPError, ValueError) as exc:
+            last_exc = exc
+
+        detail = str(last_exc).strip() or type(last_exc).__name__ if last_exc else "Unknown network error"
+        raise HTTPException(
+            status_code=502,
+            detail=f"Could not resolve Hugging Face model metadata ({detail}). Check your internet connection and retry.",
+        ) from last_exc
+
     target = entry["filename"].casefold()
     match = next((item for item in items if item.get("type") == "file" and item.get("path", "").casefold() == target), None)
     if not match:
@@ -324,8 +367,8 @@ async def _hf_file_metadata(entry: dict[str, Any]) -> dict[str, Any]:
     return {
         "size_bytes": int(size),
         "sha256": sha,
-        "revision": revision,
-        "download_url": f"https://huggingface.co/{entry['repo_id']}/resolve/{revision}/{entry['filename']}",
+        "revision": revision or "main",
+        "download_url": f"https://huggingface.co/{entry['repo_id']}/resolve/{revision or 'main'}/{entry['filename']}",
     }
 
 def _select_llama_cpu_asset(release: dict[str, Any]) -> dict[str, Any]:
