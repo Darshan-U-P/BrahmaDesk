@@ -275,6 +275,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px
 .update-release-head .dialog-primary{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
 .update-message-card{display:flex;align-items:flex-start;gap:13px;padding:17px 19px;border:1px solid #304b3d;border-radius:12px;background:#18251f;color:#9ed9b9}
 .update-message-card>div{min-width:0}.update-message-card strong{display:block;color:#dff7e8;font-size:12px;margin-bottom:5px}.update-message-card p,.update-message-card small{display:block;color:#a4b9ad;font-size:11px;line-height:1.6;margin:0}.update-message-card small{margin-top:5px;color:#8f9b94}.update-message-card.error{border-color:#583b42;background:#291b21;color:#ffb0b8}.update-message-card.error strong{color:#ffe1e5}.update-message-card.error p,.update-message-card.error small{color:#c8a5ab}
+.lotus-logo-img{width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block}
 .update-notes-card pre{font:12px/1.7 Inter,'Segoe UI',sans-serif;color:#b9bdca;white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0 0}
 .update-notes-body{display:flex;flex-direction:column;gap:8px;margin-top:14px;color:#c3c7d4;font-size:13px;line-height:1.6}
 .update-notes-body h3{margin:6px 0 2px;font:600 14px/1.35 'Space Grotesk',sans-serif;color:#ebe8fa}

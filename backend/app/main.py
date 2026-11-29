@@ -1209,18 +1209,21 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
             chat_messages[0]["content"] += "\n\n" + memory_instruction
         else:
             chat_messages.insert(0, {"role": "system", "content": memory_instruction})
+    base_identity = "Your name is Manoj. You are a helpful local-first AI assistant running in Brahma Desk."
     if preference_lines:
         system_context = (
-            "You are Brahma Desk, a local-first AI assistant. Use the following "
+            f"{base_identity} Use the following "
             "user-provided profile preferences when relevant. Do not claim to know "
             "anything beyond these details, and follow the user's current request "
             "if it conflicts with a preference.\n"
             "Profile personalization:\n" + "\n".join(preference_lines)
         )
-        if chat_messages and chat_messages[0].get("role") == "system":
-            chat_messages[0]["content"] += "\n\n" + system_context
-        else:
-            chat_messages.insert(0, {"role": "system", "content": system_context})
+    else:
+        system_context = base_identity
+    if chat_messages and chat_messages[0].get("role") == "system":
+        chat_messages[0]["content"] += "\n\n" + system_context
+    else:
+        chat_messages.insert(0, {"role": "system", "content": system_context})
 
     payload = build_generation_payload(request, chat_messages)
 
