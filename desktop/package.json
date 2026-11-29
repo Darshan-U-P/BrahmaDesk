@@ -1,6 +1,6 @@
 {
   "name": "brahma-desk",
-  "version": "0.4.6",
+  "version": "0.4.7",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
@@ -40,6 +40,7 @@
   "build": {
     "appId": "com.brahmadesk.app",
     "productName": "Brahma Desk",
+    "icon": "build/icon.ico",
     "asar": true,
     "directories": {
       "output": "release",
@@ -96,6 +97,9 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Brahma Desk",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
       "runAfterFinish": true,
       "include": "build/installer.nsh"
     }
