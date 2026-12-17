@@ -1,0 +1,28 @@
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"To"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" determine"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" if"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" there"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" are"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" any"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" other"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" solutions"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" for"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" \\("},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" x"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" \\"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

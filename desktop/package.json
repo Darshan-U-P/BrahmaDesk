@@ -1,6 +1,6 @@
 {
   "name": "brahma-desk",
-  "version": "0.2.2",
+  "version": "1.0.0-early.2",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
@@ -8,8 +8,11 @@
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && electron .\"",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "dist:win": "npm run build && electron-builder --win nsis",
-    "dist:dir": "npm run build && electron-builder --dir"
+    "stage:runtime": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-native-runtime.ps1",
+    "stage:model": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-bundled-model.ps1",
+    "build:backend": "powershell -NoProfile -ExecutionPolicy Bypass -File ../backend/build_backend.ps1",
+    "dist:win": "npm run stage:runtime && npm run build && npm run build:backend && electron-builder --win nsis --publish never",
+    "dist:dir": "npm run stage:runtime && npm run build && electron-builder --dir --publish never"
   },
   "dependencies": {
     "electron-updater": "^6.3.9",
@@ -37,9 +40,10 @@
   "build": {
     "appId": "com.brahmadesk.app",
     "productName": "Brahma Desk",
+    "icon": "build/icon.png",
     "asar": true,
     "directories": {
-      "output": "release",
+      "output": "release/v1.00-early-access-2",
       "buildResources": "build"
     },
     "files": [
@@ -53,8 +57,9 @@
         "to": "backend/brahma-backend.exe"
       },
       {
-        "from": "build/model-placeholder.txt",
-        "to": "model-placeholder.txt"
+        "from": "build/native",
+        "to": "engine",
+        "filter": ["BhramaEngine.exe", "*.dll"]
       }
     ],
     "win": {
@@ -66,18 +71,16 @@
           ]
         }
       ],
-      "artifactName": "BrahmaDesk-Setup-${version}.${ext}",
-      "icon": "build/icon.ico"
+      "artifactName": "BrahmaDesk-Setup-v1.00-Early-Access.${ext}",
+      "icon": "build/icon.png"
     },
-    "nsis": {
+    "msi": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "upgradeCode": "{C7F62B3A-5E1D-4D27-9F13-7E0A4B2C9D61}",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Brahma Desk",
-      "deleteAppDataOnUninstall": false,
-      "installerIcon": "build/icon.ico",
-      "uninstallerIcon": "build/icon.ico",
       "runAfterFinish": true
     },
     "publish": [
@@ -87,6 +90,16 @@
         "repo": "BrahmaDesk",
         "releaseType": "release"
       }
-    ]
+    ],
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Brahma Desk",
+      "runAfterFinish": true,
+      "include": "scripts/installer.nsh"
+    }
   }
 }

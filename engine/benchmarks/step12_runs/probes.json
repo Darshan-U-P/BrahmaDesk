@@ -1,0 +1,122 @@
+[
+  {
+    "mode": "exact",
+    "probe": 0,
+    "length": 103.0,
+    "ppl": 10.198596917058262
+  },
+  {
+    "mode": "exact",
+    "probe": 1,
+    "length": 102.0,
+    "ppl": 20.709042700000055
+  },
+  {
+    "mode": "exact",
+    "probe": 2,
+    "length": 105.0,
+    "ppl": 4.002367811041165
+  },
+  {
+    "mode": "exact",
+    "probe": 3,
+    "length": 106.0,
+    "ppl": 8.786246875942417
+  },
+  {
+    "mode": "recent",
+    "probe": 0,
+    "length": 103.0,
+    "ppl": 527.0133140776824
+  },
+  {
+    "mode": "recent",
+    "probe": 1,
+    "length": 102.0,
+    "ppl": 705.0548845237063
+  },
+  {
+    "mode": "recent",
+    "probe": 2,
+    "length": 105.0,
+    "ppl": 643.5764310928117
+  },
+  {
+    "mode": "recent",
+    "probe": 3,
+    "length": 106.0,
+    "ppl": 233.23640167695754
+  },
+  {
+    "mode": "importance",
+    "probe": 0,
+    "length": 103.0,
+    "ppl": 10.86980702970301
+  },
+  {
+    "mode": "importance",
+    "probe": 1,
+    "length": 102.0,
+    "ppl": 26.609727766957363
+  },
+  {
+    "mode": "importance",
+    "probe": 2,
+    "length": 105.0,
+    "ppl": 4.110775230394068
+  },
+  {
+    "mode": "importance",
+    "probe": 3,
+    "length": 106.0,
+    "ppl": 8.211493919590788
+  },
+  {
+    "mode": "hybrid",
+    "probe": 0,
+    "length": 103.0,
+    "ppl": 11.458451285784347
+  },
+  {
+    "mode": "hybrid",
+    "probe": 1,
+    "length": 102.0,
+    "ppl": 24.274691593267487
+  },
+  {
+    "mode": "hybrid",
+    "probe": 2,
+    "length": 105.0,
+    "ppl": 3.825822883399406
+  },
+  {
+    "mode": "hybrid",
+    "probe": 3,
+    "length": 106.0,
+    "ppl": 9.396865682095376
+  },
+  {
+    "mode": "hybrid25",
+    "probe": 0,
+    "length": 103.0,
+    "ppl": 264.9379463763377
+  },
+  {
+    "mode": "hybrid25",
+    "probe": 1,
+    "length": 102.0,
+    "ppl": 443.91045688500947
+  },
+  {
+    "mode": "hybrid25",
+    "probe": 2,
+    "length": 105.0,
+    "ppl": 54.44203726810848
+  },
+  {
+    "mode": "hybrid25",
+    "probe": 3,
+    "length": 106.0,
+    "ppl": 103.67085287195286
+  }
+]

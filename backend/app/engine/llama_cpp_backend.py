@@ -1,8 +1,8 @@
-"""Owned-process llama.cpp adapter for the Brahma Engine contract.
+"""Owned-process llama.cpp server adapter for Brahma Desk.
 
-This adapter is intentionally opt-in: it owns only the Popen process it creates
-and binds it to a newly allocated loopback port. It never attaches to or kills
-an unrelated llama-server process.
+Only the llama-server process spawned by this adapter is ever stopped. The
+server binary and adjacent runtime DLLs are used in-place from the selected
+llama.cpp distribution directory.
 """
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ class LlamaCppServerBackend:
 
     @property
     def name(self) -> str:
-        return "llama.cpp-server-owned"
+        return "bhrama-engine" if self._executable.name.lower() == "bhramaengine.exe" else "llama.cpp-server-owned"
 
     async def inspect_model(self, path: Path) -> ModelArtifact:
         candidate = Path(path).expanduser().resolve()
@@ -113,9 +113,9 @@ class LlamaCppServerBackend:
                 "plan",
                 {"executable": str(self._executable)},
             )
-        if settings.mode == "cpu":
-            selected_mode = "cpu"
-        elif settings.mode in {"gpu", "hybrid"}:
+        if settings.mode in {"cpu", "cpu+ram"}:
+            selected_mode = settings.mode
+        elif settings.mode in {"gpu", "hybrid", "cpu+gpu", "cpu+ram+gpu", "cpu+ram+ssd+gpu"}:
             selected_mode = settings.mode
         else:
             selected_mode = "auto"
@@ -126,7 +126,7 @@ class LlamaCppServerBackend:
             selected_mode=selected_mode,
             context_size=settings.context_size,
             estimated_ram_gb=round(size_gb + 2.0, 2),
-            estimated_vram_gb=round(size_gb + 1.0, 2) if selected_mode != "cpu" else 0.0,
+            estimated_vram_gb=round(size_gb + 1.0, 2) if selected_mode not in {"cpu", "cpu+ram"} else 0.0,
             warnings=("Memory estimates are conservative heuristics, not a hardware guarantee.",),
         )
 
@@ -135,6 +135,46 @@ class LlamaCppServerBackend:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.bind((host, 0))
             return int(probe.getsockname()[1])
+
+    def _build_command(
+        self, model: ModelArtifact, settings: EngineSettings, *, port: int | None = None
+    ) -> list[str]:
+        """Build the standard llama-server / BhramaEngine command for the selected local model."""
+        if port is None:
+            port = self._available_port(self._host)
+        if settings.mode in {"cpu", "cpu+ram"}:
+            gpu_layers = 0
+        elif settings.gpu_layers is not None:
+            gpu_layers = max(0, settings.gpu_layers)
+        elif settings.mode in {"hybrid", "cpu+gpu", "cpu+ram+gpu", "cpu+ram+ssd+gpu"}:
+            gpu_layers = 20
+        elif settings.mode == "gpu":
+            gpu_layers = 999
+        else:
+            gpu_layers = 20
+
+        threads = settings.threads or max(1, min((__import__("os").cpu_count() or 4) - 1, 16))
+        cmd = [
+            str(self._executable), "-m", str(model.path),
+            "--alias", model.model_id, "--host", self._host, "--port", str(port),
+            "-t", str(threads), "-c", str(settings.context_size),
+            "-ngl", str(gpu_layers), "--no-webui",
+        ]
+        if "bhrama" in self._executable.name.lower():
+            cmd.extend(["--load-mode", settings.mode])
+            ssd_cache_dir = settings.extra.get("ssd_cache_dir") if settings.extra else None
+            if ssd_cache_dir:
+                cmd.extend(["--ssd-cache-dir", str(ssd_cache_dir)])
+            if settings.mode == "cpu+ram+ssd+gpu":
+                cmd.extend(["--weight-stream-mb", str(settings.extra.get("staging_mb", 32)), "--flash-kv", "--kv-prefetch", "on",
+                            "--prefill-mode", "auto"])
+                if ssd_cache_dir:
+                    cmd.extend(["--flash-kv-dir", str(Path(ssd_cache_dir) / "flashkv")])
+                if settings.extra.get("cache_mb"):
+                    cmd.extend(["--weight-cache-mb", str(settings.extra["cache_mb"])])
+                if settings.extra.get("stream_cuda"):
+                    cmd.append("--weight-stream-cuda")
+        return cmd
 
     async def start(
         self, model: ModelArtifact, settings: EngineSettings
@@ -152,16 +192,10 @@ class LlamaCppServerBackend:
             )
 
         port = self._available_port(self._host)
-        gpu_layers = settings.gpu_layers
-        if gpu_layers is None:
-            gpu_layers = 0 if settings.mode == "cpu" else (20 if settings.mode == "hybrid" else 999)
-        threads = settings.threads or max(1, min((__import__("os").cpu_count() or 4) - 1, 16))
-        command = [
-            str(self._executable), "-m", str(model.path),
-            "--alias", model.model_id, "--host", self._host, "--port", str(port),
-            "-t", str(threads), "-c", str(settings.context_size),
-            "-ngl", str(gpu_layers), "--no-webui",
-        ]
+        command = self._build_command(model, settings, port=port)
+        # Run from the binary directory so Windows resolves CUDA/GGML DLLs
+        # distributed alongside llama-server.exe.
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
             self._process = subprocess.Popen(
                 command,
@@ -169,6 +203,7 @@ class LlamaCppServerBackend:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                creationflags=creationflags,
             )
         except OSError as exc:
             self._process = None
@@ -261,7 +296,7 @@ class LlamaCppServerBackend:
         }
 
         try:
-            async with httpx.AsyncClient(timeout=self._request_timeout) as client:
+            async with httpx.AsyncClient(timeout=3600.0 if self._settings and self._settings.mode == "cpu+ram+ssd+gpu" else self._request_timeout) as client:
                 if not request.stream:
                     response = await client.post(
                         f"{self._base_url}/v1/chat/completions",

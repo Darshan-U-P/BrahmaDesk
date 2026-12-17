@@ -74,6 +74,43 @@ def test_cpu_plan_reports_zero_estimated_vram(tmp_path: Path) -> None:
     assert plan.estimated_vram_gb == 0.0
 
 
+def test_build_command_forces_cpu_mode_offload_to_zero(tmp_path: Path) -> None:
+    executable = tmp_path / "llama-server.exe"
+    executable.write_bytes(b"placeholder")
+    model = type("Model", (), {"model_id": "model", "path": tmp_path / "model.gguf"})()
+    backend = LlamaCppServerBackend(executable)
+
+    command = backend._build_command(model, EngineSettings(context_size=2048, mode="cpu", gpu_layers=999))
+
+    assert command[command.index("-ngl") + 1] == "0"
+    assert command[command.index("-m") + 1] == str(model.path)
+
+
+def test_build_command_uses_configured_gpu_layer_budget(tmp_path: Path) -> None:
+    executable = tmp_path / "llama-server.exe"
+    executable.write_bytes(b"placeholder")
+    model = type("Model", (), {"model_id": "model", "path": tmp_path / "model.gguf"})()
+    backend = LlamaCppServerBackend(executable)
+
+    command = backend._build_command(
+        model,
+        EngineSettings(context_size=2048, mode="hybrid", gpu_layers=12),
+    )
+
+    assert command[command.index("-ngl") + 1] == "12"
+
+
+def test_build_command_uses_conservative_auto_default(tmp_path: Path) -> None:
+    executable = tmp_path / "llama-server.exe"
+    executable.write_bytes(b"placeholder")
+    model = type("Model", (), {"model_id": "model", "path": tmp_path / "model.gguf"})()
+    backend = LlamaCppServerBackend(executable)
+
+    command = backend._build_command(model, EngineSettings(context_size=2048, mode="auto"))
+
+    assert command[command.index("-ngl") + 1] == "20"
+
+
 def test_stop_does_not_touch_process_when_none_is_owned(tmp_path: Path) -> None:
     backend = LlamaCppServerBackend(tmp_path / "llama-server.exe")
 
@@ -152,3 +189,19 @@ def test_generate_uses_full_messages_and_streams_chunks(
     chunks = asyncio.run(collect())
     assert "".join(chunk.text for chunk in chunks) == "Hello world"
     assert any(chunk.finished and chunk.finish_reason == "stop" for chunk in chunks)
+
+def test_native_ssd_settings_are_scoped_to_streaming(tmp_path: Path) -> None:
+    model = tmp_path / "test.gguf"
+    model.write_bytes(b"GGUF" + b"x"*32)
+    backend = LlamaCppServerBackend(tmp_path / "BhramaEngine.exe")
+    artifact = asyncio.run(backend.inspect_model(model))
+    extra = dict(cache_mb=512, staging_mb=64, stream_cuda=True, ssd_cache_dir=str(tmp_path))
+    def command(mode):
+        return backend._build_command(artifact, EngineSettings(mode=mode, context_size=2048, extra=extra), port=8901)
+    args = command("cpu+ram+ssd+gpu")
+    assert args[args.index("--weight-stream-mb")+1] == "64"
+    assert args[args.index("--weight-cache-mb")+1] == "512"
+    assert "--weight-stream-cuda" in args and "--flash-kv" in args
+    assert not any(arg.startswith("--weight-") for arg in command("cpu"))
+    extra["cache_mb"] = 0
+    assert "--weight-cache-mb" not in command("cpu+ram+ssd+gpu")

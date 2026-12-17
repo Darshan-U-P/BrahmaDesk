@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="520" viewBox="0 0 1100 520" role="img" aria-label="Archived Step 11 prompt-prefill comparison">
+<title>Archived Step 11 prompt-prefill comparison</title><desc>Qwen2.5-3B Q4_K_M · context capacity 8,256 · batch sizes 64 and 17 · temperature 0</desc>
+<rect width="100%" height="100%" rx="18" fill="#f7f9fc"/>
+<text x="32.0" y="42.0" font-size="25" fill="#14243a" font-weight="700">Archived Step 11 prompt-prefill comparison</text>
+<text x="32.0" y="70.0" font-size="14" fill="#526276" font-weight="normal">Qwen2.5-3B Q4_K_M · context capacity 8,256 · batch sizes 64 and 17 · temperature 0</text>
+<line x1="85" y1="415.0" x2="1070" y2="415.0" stroke="#dbe3ed"/>
+<text x="40.0" y="420.0" font-size="13" fill="#65758a" font-weight="normal">0</text>
+<line x1="85" y1="364.5" x2="1070" y2="364.5" stroke="#dbe3ed"/>
+<text x="40.0" y="369.5" font-size="13" fill="#65758a" font-weight="normal">15</text>
+<line x1="85" y1="314.0" x2="1070" y2="314.0" stroke="#dbe3ed"/>
+<text x="40.0" y="319.0" font-size="13" fill="#65758a" font-weight="normal">30</text>
+<line x1="85" y1="263.5" x2="1070" y2="263.5" stroke="#dbe3ed"/>
+<text x="40.0" y="268.5" font-size="13" fill="#65758a" font-weight="normal">45</text>
+<line x1="85" y1="213.0" x2="1070" y2="213.0" stroke="#dbe3ed"/>
+<text x="40.0" y="218.0" font-size="13" fill="#65758a" font-weight="normal">60</text>
+<line x1="85" y1="162.5" x2="1070" y2="162.5" stroke="#dbe3ed"/>
+<text x="40.0" y="167.5" font-size="13" fill="#65758a" font-weight="normal">75</text>
+<line x1="85" y1="112.0" x2="1070" y2="112.0" stroke="#dbe3ed"/>
+<text x="40.0" y="117.0" font-size="13" fill="#65758a" font-weight="normal">90</text>
+<rect x="105.0" y="318.8" width="24" height="96.2" rx="4" fill="#64748b"/>
+<rect x="135.0" y="129.8" width="24" height="285.2" rx="4" fill="#168a65"/>
+<rect x="165.0" y="221.4" width="24" height="193.6" rx="4" fill="#e0a12d"/>
+<text x="111.0" y="464.0" font-size="13" fill="#334155" font-weight="normal">128</text>
+<rect x="269.2" y="343.5" width="24" height="71.5" rx="4" fill="#64748b"/>
+<rect x="299.2" y="151.9" width="24" height="263.1" rx="4" fill="#168a65"/>
+<rect x="329.2" y="228.3" width="24" height="186.7" rx="4" fill="#e0a12d"/>
+<text x="275.2" y="464.0" font-size="13" fill="#334155" font-weight="normal">512</text>
+<rect x="433.3" y="361.1" width="24" height="53.9" rx="4" fill="#64748b"/>
+<rect x="463.3" y="184.2" width="24" height="230.8" rx="4" fill="#168a65"/>
+<rect x="493.3" y="248.0" width="24" height="167.0" rx="4" fill="#e0a12d"/>
+<text x="439.3" y="464.0" font-size="13" fill="#334155" font-weight="normal">1024</text>
+<rect x="597.5" y="376.4" width="24" height="38.6" rx="4" fill="#64748b"/>
+<rect x="627.5" y="225.6" width="24" height="189.4" rx="4" fill="#168a65"/>
+<rect x="657.5" y="277.3" width="24" height="137.7" rx="4" fill="#e0a12d"/>
+<text x="603.5" y="464.0" font-size="13" fill="#334155" font-weight="normal">2048</text>
+<rect x="761.7" y="390.1" width="24" height="24.9" rx="4" fill="#64748b"/>
+<rect x="791.7" y="279.3" width="24" height="135.7" rx="4" fill="#168a65"/>
+<rect x="821.7" y="314.0" width="24" height="101.0" rx="4" fill="#e0a12d"/>
+<text x="767.7" y="464.0" font-size="13" fill="#334155" font-weight="normal">4096</text>
+<rect x="925.8" y="400.5" width="24" height="14.5" rx="4" fill="#64748b"/>
+<text x="919.8" y="392.5" font-size="11" fill="#64748b" font-weight="700">4.3</text>
+<rect x="955.8" y="331.8" width="24" height="83.2" rx="4" fill="#168a65"/>
+<text x="949.8" y="323.8" font-size="11" fill="#168a65" font-weight="700">24.7</text>
+<rect x="985.8" y="351.3" width="24" height="63.7" rx="4" fill="#e0a12d"/>
+<text x="979.8" y="343.3" font-size="11" fill="#e0a12d" font-weight="700">18.9</text>
+<text x="931.8" y="464.0" font-size="13" fill="#334155" font-weight="normal">8192</text>
+<rect x="295" y="88" width="16" height="16" rx="3" fill="#64748b"/>
+<text x="319.0" y="101.0" font-size="13" fill="#334155" font-weight="normal">Reference</text>
+<rect x="510" y="88" width="16" height="16" rx="3" fill="#168a65"/>
+<text x="534.0" y="101.0" font-size="13" fill="#334155" font-weight="normal">Batched 64</text>
+<rect x="725" y="88" width="16" height="16" rx="3" fill="#e0a12d"/>
+<text x="749.0" y="101.0" font-size="13" fill="#334155" font-weight="normal">Batched 17</text>
+<text x="32.0" y="500.0" font-size="12" fill="#526276" font-weight="normal">Prompt-extension rate (new prompt tokens/s). One progressive extension per context point; not five independent cold prompts.</text></svg>

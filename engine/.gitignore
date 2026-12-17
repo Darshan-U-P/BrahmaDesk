@@ -1,0 +1,61 @@
+# Build outputs
+/build/
+cmake-build-*/
+out/
+Debug/
+Release/
+cmake-out/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+*.obj
+*.o
+*.a
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.exe
+*.dll
+*.so
+*.dylib
+
+# CUDA build outputs
+*.cubin
+*.fatbin
+*.ptx
+*.cudafe*
+
+# Model files
+*.gguf
+*.safetensors
+*.bin
+
+# Cache
+*.bcache
+cache/
+*.cache
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+
+# Logs
+*.log
+# Legacy local files and benchmark scratch
+.runtimes/

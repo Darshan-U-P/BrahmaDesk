@@ -1,252 +1,211 @@
+cmake_minimum_required(VERSION 3.20)
+project(BhramaEngine LANGUAGES CXX)
 
-cmake_minimum_required(VERSION 3.24)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-project(BrahmaEngine VERSION 0.1.0 LANGUAGES CXX)
+option(BHRAMA_BUILD_CPU_DIAGNOSTICS "Build CPU-only diagnostics and GEMV benchmark executable" OFF)
 
-# ---------------------------------------------------------------------------
-# Brahma Engine configuration
-# ---------------------------------------------------------------------------
+include(CheckLanguage)
+check_language(CUDA)
 
-option(BRAHMA_ENGINE_BUILD_TESTS
-    "Build Brahma Engine tests" ON)
-
-option(BRAHMA_ENGINE_ENABLE_OPENMP
-    "Enable OpenMP parallel CPU kernels for the native engine" ON)
-
-option(BRAHMA_ENGINE_USE_LLAMA_CPP
-    "Build Brahma Engine with the llama.cpp inference backend" ON)
-
-option(BRAHMA_ENGINE_ENABLE_CUDA
-    "Enable CUDA acceleration in the llama.cpp backend" OFF)
-
-# ---------------------------------------------------------------------------
-# Existing Brahma native inference core
-# ---------------------------------------------------------------------------
-
-add_library(brahma_engine_core
-    src/gguf_reader.cpp
-    src/tensor_validator.cpp
-    src/quantization.cpp
-    src/tensor_ops.cpp
-    src/tensor_loader.cpp
-    src/tensor_registry.cpp
-    src/qwen2_schema.cpp
-    src/qwen2_block.cpp
-    src/qwen2_runtime.cpp
-    src/qwen2_tokenizer.cpp
-)
-
-target_include_directories(brahma_engine_core
-    PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}/include"
-)
-
-target_compile_features(brahma_engine_core
-    PUBLIC cxx_std_20
-)
-
-if(BRAHMA_ENGINE_ENABLE_OPENMP)
-    find_package(OpenMP QUIET)
+if(CMAKE_CUDA_COMPILER)
+    set(CMAKE_CUDA_ARCHITECTURES "75;86;89" CACHE STRING "CUDA architectures")
+    enable_language(CUDA)
+    set(CMAKE_CUDA_STANDARD 17)
+    set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+    add_library(bhrama_cuda_execution STATIC BhramaEngine_cuda.cu)
+    set_target_properties(bhrama_cuda_execution PROPERTIES CUDA_ARCHITECTURES "75;86;89")
+    target_include_directories(bhrama_cuda_execution PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    add_executable(BhramaEngine BhramaEngine.cpp)
+    target_link_libraries(BhramaEngine PRIVATE bhrama_cuda_execution)
+    target_compile_definitions(BhramaEngine PRIVATE BHRAMA_USE_CUDA)
+else()
+    add_executable(BhramaEngine BhramaEngine.cpp)
 endif()
 
-if(BRAHMA_ENGINE_ENABLE_OPENMP AND OpenMP_CXX_FOUND)
-    target_link_libraries(brahma_engine_core
-        PUBLIC OpenMP::OpenMP_CXX
-    )
-
-    target_compile_definitions(brahma_engine_core
-        PRIVATE BRAHMA_ENGINE_USE_OPENMP=1
-    )
+add_library(bhrama_architecture STATIC
+    core/architecture/architecture_registry.cpp
+    core/architecture/architecture_detector.cpp
+    core/architecture/architecture_validator.cpp
+    core/architecture/operator_registry.cpp
+    core/architecture/model_compatibility.cpp
+)
+target_include_directories(bhrama_architecture PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+if(CMAKE_CUDA_COMPILER)
+    target_compile_definitions(bhrama_architecture PRIVATE BHRAMA_ARCH_HAS_CUDA)
 endif()
 
 if(MSVC)
-    target_compile_options(brahma_engine_core
-        PRIVATE /W4 /permissive- /EHsc
-    )
+    target_compile_options(BhramaEngine PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/O2 /EHsc /W3 /arch:AVX2>)
 else()
-    target_compile_options(brahma_engine_core
-        PRIVATE -Wall -Wextra -Wpedantic -Wconversion
-    )
+    target_compile_options(BhramaEngine PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-O3 -Wall -Wextra -mavx2 -mfma>)
 endif()
 
-# ---------------------------------------------------------------------------
-# Brahma Engine: llama.cpp-backed inference
-# ---------------------------------------------------------------------------
+if(WIN32)
+    target_link_libraries(BhramaEngine PRIVATE ws2_32)
+endif()
+target_link_libraries(BhramaEngine PRIVATE bhrama_kv_cache bhrama_architecture)
 
-if(BRAHMA_ENGINE_USE_LLAMA_CPP)
+# BhramaFlashKV Phase 1-6: KV Block Manager + SSD Storage + Memory Tier & Eviction + Async I/O + Prefetch
+add_library(bhrama_kv_cache STATIC
+    core/kv_cache/kv_block_manager.cpp
+    core/memory/memory_tier_manager.cpp
+    storage/bhrama_flash_kv/ssd_backend.cpp
+    storage/bhrama_flash_kv/eviction_manager.cpp
+    storage/bhrama_flash_kv/async_io.cpp
+    storage/bhrama_flash_kv/prefetch_engine.cpp
+    storage/bhrama_flash_kv/flash_kv.cpp
+)
+target_include_directories(bhrama_kv_cache PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
-    set(BRAHMA_LLAMA_CPP_DIR
-        "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/llama.cpp"
-    )
+# Phase 14 CPU reference components
+add_library(bhrama_moe STATIC
+    core/moe/moe_config.cpp
+    core/moe/moe_router.cpp
+    core/moe/moe_dispatcher.cpp
+    core/moe/moe_executor_cpu.cpp
+    core/moe/moe_streamed_experts.cpp
+    core/moe/routing/topk_selector.cpp
+    core/moe/routing/routing_normalizer.cpp
+    core/moe/adapters/qwen3_moe_router.cpp
+    core/moe/adapters/mixtral_router.cpp
+)
+target_include_directories(bhrama_moe PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
-    if(NOT EXISTS "${BRAHMA_LLAMA_CPP_DIR}/CMakeLists.txt")
-        message(FATAL_ERROR
-            "llama.cpp was not found at: ${BRAHMA_LLAMA_CPP_DIR}. "
-            "Initialize the third_party/llama.cpp Git submodule."
-        )
+if(BHRAMA_BUILD_CPU_DIAGNOSTICS)
+    if(CMAKE_CUDA_COMPILER)
+        message(FATAL_ERROR "Configure BHRAMA_BUILD_CPU_DIAGNOSTICS with -DCMAKE_CUDA_COMPILER=NOTFOUND so this target is strictly CPU-only")
     endif()
-
-    # Configure the llama.cpp compute backend.
-    set(GGML_CUDA ${BRAHMA_ENGINE_ENABLE_CUDA} CACHE BOOL
-        "Enable CUDA support in llama.cpp" FORCE)
-
-    set(LLAMA_BUILD_COMMON OFF CACHE BOOL
-        "Disable upstream common utilities" FORCE)
-
-    set(LLAMA_BUILD_TESTS OFF CACHE BOOL
-        "Disable upstream tests in the embedded build" FORCE)
-
-    set(LLAMA_BUILD_TOOLS OFF CACHE BOOL
-        "Disable upstream tools in the embedded build" FORCE)
-
-    set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL
-        "Disable upstream examples in the embedded build" FORCE)
-
-    set(LLAMA_BUILD_SERVER OFF CACHE BOOL
-        "Disable the upstream server in the embedded build" FORCE)
-
-    add_subdirectory(
-        "${BRAHMA_LLAMA_CPP_DIR}"
-        "${CMAKE_CURRENT_BINARY_DIR}/llama.cpp"
-        EXCLUDE_FROM_ALL
-    )
-
-    # User-facing executable. This target uses the library API directly;
-    # it does not launch llama-cli.exe as a subprocess.
-    add_executable(brahma-engine
-        src/llama_backend_main.cpp
-    )
-
-    target_compile_features(brahma-engine
-        PRIVATE cxx_std_20
-    )
-
-    target_link_libraries(brahma-engine
-        PRIVATE llama
-    )
-
+    add_executable(BhramaEngineCpuDiagnostics BhramaEngine.cpp)
+    target_compile_definitions(BhramaEngineCpuDiagnostics PRIVATE BHRAMA_CPU_DIAGNOSTICS)
+    target_link_libraries(BhramaEngineCpuDiagnostics PRIVATE bhrama_kv_cache bhrama_architecture)
+    add_executable(BhramaEngineCpuScalarDiagnostics BhramaEngine.cpp)
+    target_compile_definitions(BhramaEngineCpuScalarDiagnostics PRIVATE BHRAMA_CPU_DIAGNOSTICS)
+    target_link_libraries(BhramaEngineCpuScalarDiagnostics PRIVATE bhrama_kv_cache bhrama_architecture)
+    add_executable(BhramaEngineCpuDiagnosticsLegacy BhramaEngine.cpp)
+    target_compile_definitions(BhramaEngineCpuDiagnosticsLegacy PRIVATE BHRAMA_CPU_DIAGNOSTICS BHRAMA_CPU_DIAG_LEGACY_SLEEP)
+    target_link_libraries(BhramaEngineCpuDiagnosticsLegacy PRIVATE bhrama_kv_cache bhrama_architecture)
+    add_executable(BhramaEngineCpuDiagnosticsNoYield BhramaEngine.cpp)
+    target_compile_definitions(BhramaEngineCpuDiagnosticsNoYield PRIVATE BHRAMA_CPU_DIAGNOSTICS BHRAMA_CPU_DIAG_LEGACY_SLEEP BHRAMA_CPU_DIAG_NO_CALLER_YIELD)
+    target_link_libraries(BhramaEngineCpuDiagnosticsNoYield PRIVATE bhrama_kv_cache bhrama_architecture)
+    add_executable(BhramaEngineCpuDiagnosticsNoSleep BhramaEngine.cpp)
+    target_compile_definitions(BhramaEngineCpuDiagnosticsNoSleep PRIVATE BHRAMA_CPU_DIAGNOSTICS BHRAMA_CPU_DIAG_LEGACY_SLEEP BHRAMA_CPU_DIAG_NO_WORKER_SLEEP)
+    target_link_libraries(BhramaEngineCpuDiagnosticsNoSleep PRIVATE bhrama_kv_cache bhrama_architecture)
+    add_executable(BhramaEngineCpuDiagnosticsAtomicWait BhramaEngine.cpp)
+    target_compile_definitions(BhramaEngineCpuDiagnosticsAtomicWait PRIVATE BHRAMA_CPU_DIAGNOSTICS BHRAMA_CPU_DIAG_ATOMIC_WAIT)
+    target_link_libraries(BhramaEngineCpuDiagnosticsAtomicWait PRIVATE bhrama_kv_cache bhrama_architecture)
     if(MSVC)
-        target_compile_options(brahma-engine
-            PRIVATE /W4 /EHsc
-        )
+        target_compile_options(BhramaEngineCpuDiagnostics PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/O2 /EHsc /W3 /arch:AVX2>)
+        target_compile_options(BhramaEngineCpuScalarDiagnostics PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/O2 /EHsc /W3 /arch:AVX2>)
+        target_compile_options(BhramaEngineCpuDiagnosticsLegacy PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/O2 /EHsc /W3 /arch:AVX2>)
+        target_compile_options(BhramaEngineCpuDiagnosticsNoYield PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/O2 /EHsc /W3 /arch:AVX2>)
+        target_compile_options(BhramaEngineCpuDiagnosticsNoSleep PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/O2 /EHsc /W3 /arch:AVX2>)
+        target_compile_options(BhramaEngineCpuDiagnosticsAtomicWait PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/O2 /EHsc /W3 /arch:AVX2>)
     else()
-        target_compile_options(brahma-engine
-            PRIVATE -Wall -Wextra -Wpedantic
-        )
+        target_compile_options(BhramaEngineCpuDiagnostics PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-O3 -Wall -Wextra -mavx2 -mfma>)
+        target_compile_options(BhramaEngineCpuScalarDiagnostics PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-O3 -Wall -Wextra -mavx2 -mfma>)
+        target_compile_options(BhramaEngineCpuDiagnosticsLegacy PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-O3 -Wall -Wextra -mavx2 -mfma>)
+        target_compile_options(BhramaEngineCpuDiagnosticsNoYield PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-O3 -Wall -Wextra -mavx2 -mfma>)
+        target_compile_options(BhramaEngineCpuDiagnosticsNoSleep PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-O3 -Wall -Wextra -mavx2 -mfma>)
+        target_compile_options(BhramaEngineCpuDiagnosticsAtomicWait PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-O3 -Wall -Wextra -mavx2 -mfma>)
     endif()
-
-    # Put the executable in a predictable location for Windows builds.
-    set_target_properties(brahma-engine PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY
-            "${CMAKE_CURRENT_BINARY_DIR}/bin"
-    )
-
-    foreach(config Debug Release RelWithDebInfo MinSizeRel)
-        set_target_properties(brahma-engine PROPERTIES
-            "RUNTIME_OUTPUT_DIRECTORY_${config}"
-                "${CMAKE_CURRENT_BINARY_DIR}/bin/${config}"
-        )
-    endforeach()
-
+    if(WIN32)
+        target_link_libraries(BhramaEngineCpuDiagnostics PRIVATE ws2_32)
+        target_link_libraries(BhramaEngineCpuScalarDiagnostics PRIVATE ws2_32)
+        target_link_libraries(BhramaEngineCpuDiagnosticsLegacy PRIVATE ws2_32)
+        target_link_libraries(BhramaEngineCpuDiagnosticsNoYield PRIVATE ws2_32)
+        target_link_libraries(BhramaEngineCpuDiagnosticsNoSleep PRIVATE ws2_32)
+        target_link_libraries(BhramaEngineCpuDiagnosticsAtomicWait PRIVATE ws2_32)
+    endif()
 endif()
 
-# ---------------------------------------------------------------------------
-# Existing Brahma Engine tests
-# ---------------------------------------------------------------------------
+enable_testing()
+add_executable(test_kv_block_manager tests/test_kv_block_manager.cpp)
+target_link_libraries(test_kv_block_manager PRIVATE bhrama_kv_cache)
+add_test(NAME test_kv_block_manager COMMAND test_kv_block_manager)
 
-if(BRAHMA_ENGINE_BUILD_TESTS)
+add_executable(test_ssd_backend tests/test_ssd_backend.cpp)
+target_link_libraries(test_ssd_backend PRIVATE bhrama_kv_cache)
+add_test(NAME test_ssd_backend COMMAND test_ssd_backend)
 
-    enable_testing()
+add_executable(test_memory_tier_manager tests/test_memory_tier_manager.cpp)
+target_link_libraries(test_memory_tier_manager PRIVATE bhrama_kv_cache)
+add_test(NAME test_memory_tier_manager COMMAND test_memory_tier_manager)
 
-    add_executable(brahma-engine-tests
-        tests/gguf_reader_tests.cpp
+add_executable(test_eviction_manager tests/test_eviction_manager.cpp)
+target_link_libraries(test_eviction_manager PRIVATE bhrama_kv_cache)
+add_test(NAME test_eviction_manager COMMAND test_eviction_manager)
+
+add_executable(test_async_io tests/test_async_io.cpp)
+target_link_libraries(test_async_io PRIVATE bhrama_kv_cache)
+add_test(NAME test_async_io COMMAND test_async_io)
+
+if(CMAKE_CUDA_COMPILER)
+    add_library(bhrama_cuda_kv STATIC
+        backends/cuda/kv_transfer.cu
+        backends/cuda/attention.cu
     )
+    set_target_properties(bhrama_cuda_kv PROPERTIES CUDA_ARCHITECTURES "75;86;89")
+    target_include_directories(bhrama_cuda_kv PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(bhrama_cuda_kv PUBLIC bhrama_kv_cache)
 
-    target_link_libraries(brahma-engine-tests
-        PRIVATE brahma_engine_core
-    )
+    add_executable(test_cuda_kv_transfer tests/test_cuda_kv_transfer.cpp)
+    target_link_libraries(test_cuda_kv_transfer PRIVATE bhrama_cuda_kv)
+    add_test(NAME test_cuda_kv_transfer COMMAND test_cuda_kv_transfer)
+    set_tests_properties(test_cuda_kv_transfer PROPERTIES SKIP_RETURN_CODE 77)
 
-    add_test(
-        NAME gguf_reader_tests
-        COMMAND brahma-engine-tests
-    )
+    add_executable(test_cuda_attention tests/test_cuda_attention.cpp)
+    target_link_libraries(test_cuda_attention PRIVATE bhrama_cuda_kv)
+    add_test(NAME test_cuda_attention COMMAND test_cuda_attention)
+    set_tests_properties(test_cuda_attention PROPERTIES SKIP_RETURN_CODE 77)
 
-    add_executable(brahma-tensor-ops-tests
-        tests/tensor_ops_tests.cpp
-    )
+    add_executable(test_cuda_execution tests/test_cuda_execution.cpp)
+    target_link_libraries(test_cuda_execution PRIVATE bhrama_cuda_execution)
+    add_test(NAME test_cuda_execution COMMAND test_cuda_execution)
+    set_tests_properties(test_cuda_execution PROPERTIES SKIP_RETURN_CODE 77)
 
-    target_link_libraries(brahma-tensor-ops-tests
-        PRIVATE brahma_engine_core
-    )
-
-    add_test(
-        NAME tensor_ops_tests
-        COMMAND brahma-tensor-ops-tests
-    )
-
-    add_executable(brahma-tensor-loader-tests
-        tests/tensor_loader_tests.cpp
-    )
-
-    target_link_libraries(brahma-tensor-loader-tests
-        PRIVATE brahma_engine_core
-    )
-
-    add_test(
-        NAME tensor_loader_tests
-        COMMAND brahma-tensor-loader-tests
-    )
-
-    add_executable(brahma-qwen2-schema-tests
-        tests/qwen2_schema_tests.cpp
-    )
-
-    target_link_libraries(brahma-qwen2-schema-tests
-        PRIVATE brahma_engine_core
-    )
-
-    add_test(
-        NAME qwen2_schema_tests
-        COMMAND brahma-qwen2-schema-tests
-    )
-
-    add_executable(brahma-qwen2-block-tests
-        tests/qwen2_block_tests.cpp
-    )
-
-    target_link_libraries(brahma-qwen2-block-tests
-        PRIVATE brahma_engine_core
-    )
-
-    add_test(
-        NAME qwen2_block_tests
-        COMMAND brahma-qwen2-block-tests
-    )
-
-    add_executable(brahma-qwen2-tokenizer-tests
-        tests/qwen2_tokenizer_tests.cpp
-    )
-
-    target_link_libraries(brahma-qwen2-tokenizer-tests
-        PRIVATE brahma_engine_core
-    )
-
-    add_test(
-        NAME qwen2_tokenizer_tests
-        COMMAND brahma-qwen2-tokenizer-tests
-    )
-
-    add_executable(brahma-quantization-tests
-        tests/quantization_tests.cpp
-    )
-
-    target_link_libraries(brahma-quantization-tests
-        PRIVATE brahma_engine_core
-    )
-
-    add_test(
-        NAME quantization_tests
-        COMMAND brahma-quantization-tests
-    )
-
+    target_compile_definitions(bhrama_kv_cache PUBLIC BHRAMA_USE_CUDA)
+    target_link_libraries(bhrama_kv_cache PUBLIC bhrama_cuda_kv)
 endif()
+
+add_executable(test_selection tests/test_selection.cpp)
+add_test(NAME test_selection COMMAND test_selection)
+
+add_executable(test_prefetch_engine tests/test_prefetch_engine.cpp)
+target_link_libraries(test_prefetch_engine PRIVATE bhrama_kv_cache)
+add_test(NAME test_prefetch_engine COMMAND test_prefetch_engine)
+
+add_executable(test_kv_cache_storage tests/test_kv_cache_storage.cpp)
+target_include_directories(test_kv_cache_storage PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME test_kv_cache_storage COMMAND test_kv_cache_storage)
+
+add_executable(test_flash_kv_cache_storage tests/test_flash_kv_cache_storage.cpp)
+target_link_libraries(test_flash_kv_cache_storage PRIVATE bhrama_kv_cache)
+add_test(NAME test_flash_kv_cache_storage COMMAND test_flash_kv_cache_storage)
+
+add_executable(test_architecture_framework tests/test_architecture_framework.cpp)
+target_link_libraries(test_architecture_framework PRIVATE bhrama_architecture)
+if(CMAKE_CUDA_COMPILER)
+    target_compile_definitions(test_architecture_framework PRIVATE BHRAMA_TEST_HAS_CUDA)
+endif()
+add_test(NAME test_architecture_framework COMMAND test_architecture_framework)
+
+add_executable(test_moe_router tests/test_moe_router.cpp)
+target_link_libraries(test_moe_router PRIVATE bhrama_moe)
+add_test(NAME test_moe_router COMMAND test_moe_router)
+
+add_executable(test_moe_dispatcher tests/test_moe_dispatcher.cpp)
+target_link_libraries(test_moe_dispatcher PRIVATE bhrama_moe)
+add_test(NAME test_moe_dispatcher COMMAND test_moe_dispatcher)
+
+add_executable(test_moe_expert_cpu tests/test_moe_expert_cpu.cpp)
+target_link_libraries(test_moe_expert_cpu PRIVATE bhrama_moe)
+add_test(NAME test_moe_expert_cpu COMMAND test_moe_expert_cpu)
+
+add_executable(test_weight_stream tests/test_weight_stream.cpp)
+target_link_libraries(test_weight_stream PRIVATE bhrama_moe)
+add_test(NAME test_weight_stream COMMAND test_weight_stream)
+
+add_test(NAME reject_removed_runtime COMMAND BhramaEngine --runtime native --help)
+set_tests_properties(reject_removed_runtime PROPERTIES PASS_REGULAR_EXPRESSION "Unknown option: --runtime")

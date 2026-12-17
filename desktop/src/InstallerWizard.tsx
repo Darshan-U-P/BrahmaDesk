@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Cpu, Download, HardDrive, RefreshCw, ShieldCheck, Sparkles, XCircle } from "lucide-react";
 import "./installer.css";
 
 const API = "http://127.0.0.1:8000";
+type Settings = { model_id?: string; context_size?: number; mode?: string; stream_cuda?: boolean; staging_mb?: number; cache_mb?: number };
+type SavedSettings = Settings & { config?: Settings | null; configured?: boolean };
 type Hardware = {
   os: string; os_release: string; architecture: string;
   cpu: { name: string; physical_cores: number | null; logical_cores: number | null };
@@ -16,13 +18,14 @@ type Model = {
   reasons: string[]; installed: boolean; installed_path: string | null; estimated_weight_gb: number;
 };
 type Job = { id: string; model_id: string; name: string; status: string; progress: number; created_at?: number; error?: string | null; path?: string };
-type Runtime = { executable_path: string; exists: boolean; note: string; saved?: boolean; version?: string; already_installed?: boolean };
 type ApiError = { detail?: string };
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (init?.body) headers["Content-Type"] = "application/json";
   const response = await fetch(API + path, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers: { ...headers, ...(init?.headers ?? {}) },
   });
   const body = await response.json().catch(() => ({})) as T & ApiError;
   if (!response.ok) throw new Error(body.detail || "Request failed (" + response.status + ")");
@@ -38,7 +41,6 @@ const recommendationLabel: Record<string, string> = {
 
 export default function InstallerWizard() {
   const [hardware, setHardware] = useState<Hardware | null>(null);
-  const [runtime, setRuntime] = useState<Runtime | null>(null);
   const [models, setModels] = useState<Model[]>([]);
   const [selected, setSelected] = useState("");
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -47,35 +49,119 @@ export default function InstallerWizard() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [runtimeInstallAttempted, setRuntimeInstallAttempted] = useState(false);
   const [step, setStep] = useState<"scan" | "select" | "download" | "configure" | "complete">("scan");
+  const [storageOpen, setStorageOpen] = useState(false);
+  const [dataDirInput, setDataDirInput] = useState("");
+  const [modelDirInput, setModelDirInput] = useState("");
+  const [ssdCacheDirInput, setSsdCacheDirInput] = useState("");
+  const [storageDefaults, setStorageDefaults] = useState<{ dataDir: string; modelDir: string; ssdCacheDir: string } | null>(null);
+  const [staging, setStaging] = useState(32);
+  const [cache, setCache] = useState(0);
+  const [streamCuda, setStreamCuda] = useState(false);
+
+  useEffect(() => {
+    const apiStorage = window.brahmaDesktop?.storage;
+    if (!apiStorage) return;
+    void apiStorage.getPaths().then(res => {
+      setDataDirInput(res.dataDir || "");
+      setModelDirInput(res.modelDir || "");
+      setSsdCacheDirInput(res.ssdCacheDir || "");
+      if (res.defaults) setStorageDefaults(res.defaults);
+    }).catch(() => undefined);
+  }, []);
+
+  async function saveStorageLocations() {
+    const apiStorage = window.brahmaDesktop?.storage;
+    if (!apiStorage) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const res = await apiStorage.savePaths({
+        dataDir: dataDirInput.trim(),
+        modelDir: modelDirInput.trim(),
+        ssdCacheDir: ssdCacheDirInput.trim(),
+      });
+      setNotice(res.restarted ? "Storage paths saved and backend restarted." : "Storage paths saved. Restart the backend in dev mode to apply.");
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not save storage paths.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const [setupAlreadyConfigured, setSetupAlreadyConfigured] = useState(false);
 
   const refresh = useCallback(async () => {
     setError("");
     try {
-      const [catalog, downloads, runtimeStatus] = await Promise.all([
+      await api("/api/installer/scan-local", { method: "POST" }).catch(() => undefined);
+      const [catalog, downloads, savedConfig, health] = await Promise.all([
         api<{ hardware: Hardware; models: Model[] }>("/api/installer/catalog"),
         api<{ jobs: Job[] }>("/api/installer/downloads"),
-        api<Runtime>("/api/installer/runtime"),
+        api<SavedSettings>("/api/installer/configuration").catch((): SavedSettings => ({})),
+        api<{ llama_server?: string; engine_state?: string }>("/api/health").catch(() => ({} as { llama_server?: string; engine_state?: string })),
       ]);
       setHardware(catalog.hardware);
       setModels(catalog.models);
       setJobs(downloads.jobs);
-      setRuntime(runtimeStatus);
-      setSelected(current => current || catalog.models.find(m => m.recommendation === "recommended")?.id || catalog.models[0]?.id || "");
-      setStep(current => current === "scan" ? "select" : current);
+      const cfg = savedConfig.config ?? (savedConfig.configured ? savedConfig : null);
+      const configuredModelId = cfg?.model_id && catalog.models.some(m => m.id === cfg.model_id)
+        ? cfg.model_id
+        : "";
+      if (configuredModelId && cfg) {
+        setSetupAlreadyConfigured(true);
+        setSelected(current => current || configuredModelId);
+        if (typeof cfg.context_size === "number") setContextSize(cfg.context_size);
+        if (cfg.mode) setMode(cfg.mode);
+        setStreamCuda(Boolean(cfg.stream_cuda));
+        setStaging(cfg.staging_mb ?? 32);
+        setCache(cfg.cache_mb ?? 0);
+      } else {
+        setSelected(current => current || catalog.models.find(m => m.installed)?.id || catalog.models.find(m => m.recommendation === "recommended")?.id || catalog.models[0]?.id || "");
+      }
+      const isReady = health.llama_server === "ok" || health.engine_state === "ready";
+      setStep(current => {
+        if (configuredModelId && current === "scan") return "complete";
+        if (configuredModelId && isReady && current === "scan") return "complete";
+        return current === "scan" ? "select" : current;
+      });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load installer data.");
     }
   }, []);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  // Closed-loop auto-retry: if the backend isn't ready yet, keep retrying
+  // every 2.5 s until we get hardware data. Stops once hardware is populated.
+  const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    if (runtime && !runtime.exists && !runtimeInstallAttempted) {
-      setRuntimeInstallAttempted(true);
-      void installRuntime();
+    let cancelled = false;
+    const attempt = async () => {
+      try {
+        await refresh();
+      } catch {
+        // refresh() sets the error state; schedule another attempt
+      }
+      // If hardware is still null and we haven't been cancelled, retry
+      if (!cancelled) {
+        retryRef.current = setTimeout(() => {
+          if (!cancelled) void attempt();
+        }, 2500);
+      }
+    };
+    void attempt();
+    return () => {
+      cancelled = true;
+      if (retryRef.current) clearTimeout(retryRef.current);
+    };
+  }, [refresh]);
+
+  // Once hardware data arrives, stop the retry loop
+  useEffect(() => {
+    if (hardware && retryRef.current) {
+      clearTimeout(retryRef.current);
+      retryRef.current = null;
     }
-  }, [runtime, runtimeInstallAttempted]);
+  }, [hardware]);
   useEffect(() => {
     const timer = window.setInterval(() => {
       void api<{ jobs: Job[] }>("/api/installer/downloads").then(result => setJobs(result.jobs)).catch(() => undefined);
@@ -88,32 +174,6 @@ export default function InstallerWizard() {
   const activeJob = latestJob && (latestJob.status === "queued" || latestJob.status === "downloading") ? latestJob : undefined;
   const failedJob = latestJob?.status === "failed" ? latestJob : undefined;
   const completedJob = latestJob?.status === "completed" ? latestJob : undefined;
-
-  async function installRuntime() {
-    if (busy) return;
-    setBusy(true); setError(""); setNotice("Installing the official llama.cpp Windows x64 CPU runtime. This may take a few minutes.");
-    try {
-      const result = await api<Runtime & { version?: string; archive_checksum_verified?: boolean }>("/api/installer/runtime/install", { method: "POST" });
-      setRuntime(result);
-      setNotice("llama.cpp runtime " + (result.version || "") + " installed and validated. " + (result.archive_checksum_verified ? "Release archive SHA-256 verified." : "The release did not publish an archive SHA-256; the executable passed its --version smoke test."));
-    } catch (e) { setError(e instanceof Error ? e.message : "Automatic runtime installation failed. You can select an existing llama-server.exe instead."); }
-    finally { setBusy(false); }
-  }
-
-  async function chooseRuntime() {
-    setBusy(true); setError(""); setNotice("");
-    try {
-      const selectedPath = await window.brahmaDesktop?.selectLlamaServer?.();
-      if (!selectedPath) return;
-      const result = await api<Runtime>("/api/installer/runtime", {
-        method: "POST",
-        body: JSON.stringify({ executable_path: selectedPath }),
-      });
-      setRuntime(result);
-      setNotice("llama.cpp runtime path saved. The selected model can now be activated if this runtime supports its GGUF and hardware backend.");
-    } catch (e) { setError(e instanceof Error ? e.message : "Could not select llama-server.exe."); }
-    finally { setBusy(false); }
-  }
 
   async function scanLocalModels() {
     setBusy(true); setError(""); setNotice("");
@@ -144,7 +204,7 @@ export default function InstallerWizard() {
       await api("/api/installer/validate/" + chosen.id, { method: "POST" });
       await api("/api/installer/configure", {
         method: "POST",
-        body: JSON.stringify({ model_id: chosen.id, context_size: contextSize, mode }),
+        body: JSON.stringify({ model_id: chosen.id, context_size: contextSize, mode, stream_cuda: streamCuda, staging_mb: staging, cache_mb: cache }),
       });
       const result = await api<{ status: string; generation_test: string; sample_output: string }>("/api/installer/activate/" + chosen.id, { method: "POST" });
       setNotice("Model activated and generation smoke test passed: " + result.sample_output);
@@ -158,9 +218,9 @@ export default function InstallerWizard() {
     <div className="installer-hero">
       <div className="installer-icon"><Sparkles size={23}/></div>
       <div className="installer-hero-copy">
-        <div className="installer-eyebrow">BRAHMA DESK · FIRST-RUN SETUP</div>
+        <div className="installer-eyebrow">BRAHMA DESK · v1.00 EARLY ACCESS</div>
         <h1>Set up your local AI</h1>
-        <p>Check this PC, choose a model that fits, and prepare a local inference configuration.</p>
+        <p>Choose a dense Qwen2 or Qwen2.5 GGUF for native inference with BhramaEngine.</p>
       </div>
       <div className="installer-hero-actions"><button className="installer-ghost-button" onClick={() => void refresh()} disabled={busy}><RefreshCw size={15}/> Rescan hardware</button><button className="installer-ghost-button" onClick={() => void scanLocalModels()} disabled={busy}><HardDrive size={15}/> Scan local GGUF</button></div>
     </div>
@@ -176,16 +236,9 @@ export default function InstallerWizard() {
     {error && <div className="installer-alert error"><AlertCircle size={17}/><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss error"><XCircle size={15}/></button></div>}
     {notice && <div className="installer-alert info"><CheckCircle2 size={17}/><span>{notice}</span></div>}
 
-    <section className="installer-section installer-runtime-section">
-      <div className="installer-section-heading"><div><span className="installer-kicker">RUNTIME</span><h2>llama.cpp engine</h2></div><span className={"installer-tag " + (runtime?.exists ? "recommended" : "unknown")}>{runtime?.exists ? "Found" : "Needs setup"}</span></div>
-      <p className="installer-muted">{runtime?.note || "Checking local runtime…"}</p>
-      <div className="installer-runtime-row"><code>{runtime?.executable_path || "Runtime path not available"}</code><button className="installer-primary" onClick={() => void installRuntime()} disabled={busy}><Download size={15}/>{busy ? "Installing runtime…" : "Install / repair runtime"}</button><button className="installer-ghost-button" onClick={() => void chooseRuntime()} disabled={busy}><HardDrive size={15}/> Choose existing runtime</button></div>
-      {!runtime?.exists && <p className="installer-runtime-warning">Brahma Desk will attempt to install the official Windows x64 CPU runtime automatically. You can also select an existing runtime. It will not stop or replace a llama.cpp process it does not own.</p>}
-    </section>
-
     <section className="installer-section">
       <div className="installer-section-heading"><div><span className="installer-kicker">STEP 01</span><h2>Your hardware</h2></div><span className="installer-live"><i/> Local scan</span></div>
-      {!hardware ? <div className="installer-loading"><RefreshCw size={17} className="installer-spin"/> Scanning CPU, memory, GPU and disk…</div> : <>
+      {!hardware ? <div className="installer-loading"><RefreshCw size={17} className="installer-spin"/> {error ? "Waiting for backend… retrying automatically" : "Scanning CPU, memory, GPU and disk…"}</div> : <>
         <div className="installer-hardware-grid">
           <article className="installer-metric"><Cpu size={18}/><span>Processor</span><strong>{hardware.cpu.name}</strong><small>{hardware.cpu.logical_cores ?? "?"} logical cores · {hardware.architecture}</small></article>
           <article className="installer-metric"><HardDrive size={18}/><span>System memory</span><strong>{hardware.ram_gb == null ? "Unknown" : hardware.ram_gb + " GB"}</strong><small>Detected physical RAM</small></article>
@@ -193,7 +246,33 @@ export default function InstallerWizard() {
         </div>
         <div className="installer-gpu-list"><strong>Graphics adapters</strong>{hardware.gpus.length ? hardware.gpus.map((gpu, index) => <div key={gpu.name + "-" + index}><span>{gpu.name}</span><small>{gpu.vram_gb_reported == null ? "VRAM unknown" : gpu.vram_gb_reported + " GB reported VRAM"}</small></div>) : <p>No GPU information was returned by the operating system.</p>}</div>
         <p className="installer-muted">{hardware.os} {hardware.os_release} · Models saved to <code>{hardware.model_directory}</code></p>
-        <p className="installer-disclaimer"><ShieldCheck size={14}/> GPU memory and compatibility are best-effort estimates. The final runtime must be tested with the actual llama.cpp backend.</p>
+        <p className="installer-disclaimer"><ShieldCheck size={14}/> GPU memory and compatibility are estimates. Confirm that the selected model generates a response before relying on performance.</p>
+        {window.brahmaDesktop?.storage && <div style={{ marginTop: "0.75rem" }}>
+          <button type="button" className="installer-ghost-button" onClick={() => setStorageOpen(o => !o)}>
+            <HardDrive size={14}/> {storageOpen ? "Hide custom storage folders" : "Change data / models / SSD cache folders"}
+          </button>
+          {storageOpen && <div style={{ marginTop: "0.75rem", padding: "0.85rem", borderRadius: "10px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", display: "grid", gap: "0.6rem" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "180px 1fr auto", gap: "0.5rem", alignItems: "center" }}>
+              <small>Models (<code>BRAHMA_MODEL_DIR</code>)</small>
+              <input value={modelDirInput} onChange={e => setModelDirInput(e.target.value)} placeholder={storageDefaults?.modelDir || "Default models folder"} style={{ padding: "0.4rem 0.6rem", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.14)", background: "rgba(0,0,0,0.25)", color: "inherit" }}/>
+              <button type="button" className="installer-ghost-button" onClick={async () => { const p = await window.brahmaDesktop?.storage?.selectFolder("Select Models Folder"); if (p) setModelDirInput(p); }}>Browse</button>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "180px 1fr auto", gap: "0.5rem", alignItems: "center" }}>
+              <small>SSD Cache (<code>BRAHMA_SSD_CACHE_DIR</code>)</small>
+              <input value={ssdCacheDirInput} onChange={e => setSsdCacheDirInput(e.target.value)} placeholder={storageDefaults?.ssdCacheDir || "Default SSD cache folder"} style={{ padding: "0.4rem 0.6rem", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.14)", background: "rgba(0,0,0,0.25)", color: "inherit" }}/>
+              <button type="button" className="installer-ghost-button" onClick={async () => { const p = await window.brahmaDesktop?.storage?.selectFolder("Select SSD Cache Folder"); if (p) setSsdCacheDirInput(p); }}>Browse</button>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "180px 1fr auto", gap: "0.5rem", alignItems: "center" }}>
+              <small>Data Dir (<code>BRAHMA_DATA_DIR</code>)</small>
+              <input value={dataDirInput} onChange={e => setDataDirInput(e.target.value)} placeholder={storageDefaults?.dataDir || "Default brahma-desk data folder"} style={{ padding: "0.4rem 0.6rem", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.14)", background: "rgba(0,0,0,0.25)", color: "inherit" }}/>
+              <button type="button" className="installer-ghost-button" onClick={async () => { const p = await window.brahmaDesktop?.storage?.selectFolder("Select Brahma Desk Data Folder"); if (p) setDataDirInput(p); }}>Browse</button>
+            </div>
+            <div style={{ display: "flex", gap: "0.5rem", justifyContent: "flex-end", marginTop: "0.25rem" }}>
+              <button type="button" className="installer-ghost-button" disabled={busy} onClick={() => { setDataDirInput(""); setModelDirInput(""); setSsdCacheDirInput(""); }}>Reset defaults</button>
+              <button type="button" className="installer-primary" disabled={busy} onClick={() => void saveStorageLocations()}>Save &amp; Apply</button>
+            </div>
+          </div>}
+        </div>}
       </>}
     </section>
 
@@ -220,8 +299,21 @@ export default function InstallerWizard() {
       {completedJob && <div className="installer-download-card success"><CheckCircle2 size={18}/><div><strong>Download complete</strong><p>GGUF header and checksum checks passed. Continue to validate and configure the model.</p><button className="installer-primary" onClick={() => void validateAndConfigure()} disabled={busy}>{busy ? "Validating…" : "Validate & configure"}</button></div></div>}
     </section>}
 
-    {step === "complete" && <section className="installer-complete"><CheckCircle2 size={24}/><div><h2>Model setup checks complete</h2><p>The model is registered, the configuration was applied, and llama.cpp returned text for a smoke-test prompt. This verifies a basic generation path, not model quality or long-context performance.</p><button className="installer-ghost-button" onClick={() => setStep("select")}>Choose another model</button></div></section>}
-    <div className="installer-config-controls"><label>Context length<select value={contextSize} onChange={e => setContextSize(Number(e.target.value))}><option value={2048}>2,048 tokens</option><option value={4096}>4,096 tokens</option><option value={8192}>8,192 tokens</option><option value={16384}>16,384 tokens</option></select></label><label>Inference placement<select value={mode} onChange={e => setMode(e.target.value)}><option value="auto">Auto-select</option><option value="cpu">CPU</option><option value="hybrid">CPU + GPU hybrid</option><option value="gpu">GPU</option></select></label></div>
+    {step === "complete" && <section className="installer-complete"><CheckCircle2 size={24}/><div><h2>Model setup checks complete</h2><p>The model is registered, the configuration was applied, and BhramaEngine returned text for a smoke-test prompt. This verifies a basic generation path, not model quality or long-context performance.</p><button className="installer-ghost-button" onClick={() => setStep("select")}>Choose another model</button></div></section>}
+    <div className="installer-config-controls"><label>Context length<select value={contextSize} onChange={e => setContextSize(Number(e.target.value))}><option value={2048}>2,048 tokens</option><option value={4096}>4,096 tokens</option><option value={8192}>8,192 tokens</option><option value={16384}>16,384 tokens</option></select></label><label>Inference placement<select value={mode} onChange={e => setMode(e.target.value)}><option value="auto">Automatic</option><option value="cpu">CPU</option><option value="gpu">GPU preferred</option><option value="hybrid">CPU + GPU</option><option value="cpu+ram+gpu">CPU + RAM + GPU</option><option value="cpu+ram">CPU + RAM</option><option value="cpu+ram+ssd+gpu">SSD streaming · CPU + RAM + GPU</option></select></label></div>
+    {mode === "cpu+ram+ssd+gpu" && <section className="installer-section">
+      <strong>SSD weight streaming</strong>
+      <p>FlashKV and prefetch are enabled. Large models can take minutes to respond.</p>
+      <div className="installer-config-controls">
+        <label>Staging buffers<select value={staging} onChange={e => setStaging(Number(e.target.value))}>
+          {[8, 16, 32, 64, 128, 256].map(n => <option key={n} value={n}>{n} MiB</option>)}
+        </select></label>
+        <label>Extra RAM for weights<select value={cache} onChange={e => setCache(Number(e.target.value))}>
+          {[0, 256, 512, 1024, 2048, 4096].map(n => <option key={n} value={n}>{n ? n + " MiB" : "Off"}</option>)}
+        </select></label>
+      </div>
+      <label><input type="checkbox" checked={streamCuda} onChange={e => setStreamCuda(e.target.checked)} /> Use a {staging / 2} MiB CUDA tile for streamed weights (requires an NVIDIA GPU)</label>
+    </section>}
     <footer className="installer-footer">Brahma Desk keeps model files and registry data on this device. Downloads connect to Hugging Face; model licenses and repository availability may change.</footer>
   </div>;
 }

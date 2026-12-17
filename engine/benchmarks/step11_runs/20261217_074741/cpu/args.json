@@ -1,0 +1,1 @@
+["build_step8_cuda/Release/BhramaEngine.exe", "-m", "C:\\Users\\ASUS\\AppData\\Roaming\\brahma-desk\\models\\Qwen2.5-3B-Instruct-Q4_K_M.gguf", "--port", "58194", "-c", "8256", "-t", "8", "--load-mode", "cpu", "--attention-backend", "cpu", "--prefill-mode", "auto", "--prefill-stats", "--prefill-chunk-size", "64"]

@@ -9,8 +9,96 @@
 .installer-complete{display:flex;gap:14px;padding:18px;border:1px solid rgba(76,175,120,.3);border-radius:12px;background:rgba(76,175,120,.06);margin-bottom:16px}.installer-complete>svg{color:#8de0ac;flex-shrink:0}.installer-complete h2{font-size:15px;margin:0 0 7px}.installer-complete p{font-size:11px;line-height:1.6;color:var(--text-secondary,#a1a1aa)}.installer-config-controls{display:flex;gap:12px;margin:12px 0 16px}.installer-config-controls label{display:flex;flex-direction:column;gap:7px;font-size:10px;color:var(--text-secondary,#a1a1aa)}.installer-config-controls select{padding:9px;border:1px solid var(--border-color,#34343d);border-radius:8px;background:var(--surface-secondary,#222229);color:inherit;font-size:11px}.installer-footer{font-size:10px;color:var(--text-secondary,#8f8f99);line-height:1.6;padding:5px 0 12px}
 @media(max-width:900px){.installer-page{padding:22px 16px}.installer-hero{flex-wrap:wrap}.installer-hero-actions{width:100%;justify-content:flex-start}.installer-hardware-grid{grid-template-columns:1fr}.installer-model-grid{grid-template-columns:1fr}.installer-steps{gap:4px}.installer-step{padding:8px 5px;flex-direction:column;gap:4px}.installer-step small{font-size:9px}.installer-hero h1{font-size:23px}.installer-selected-summary{align-items:flex-start;flex-direction:column}.installer-config-controls{flex-wrap:wrap}}
 
-.installer-runtime-row{display:flex;align-items:center;justify-content:space-between;gap:12px}.installer-runtime-row code{font-size:10px;color:var(--text-secondary,#a1a1aa);overflow-wrap:anywhere;white-space:normal}.installer-runtime-warning{font-size:10px;line-height:1.5;color:#f0cb7b;margin-bottom:0}
-@media(max-width:900px){.installer-runtime-row{align-items:flex-start;flex-direction:column}}
 
 .installer-cancel-download{border:1px solid var(--border-color,#34343d);border-radius:6px;padding:4px 7px;background:transparent;color:var(--text-secondary,#a1a1aa);font-size:10px;cursor:pointer}
 .installer-download-title{align-items:center}
+
+
+/* Google Antigravity-Inspired Installer Refresh */
+.installer-page {
+  padding: 32px 36px 48px;
+}
+
+.installer-icon {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.24), rgba(56, 189, 248, 0.15));
+  border: 1px solid rgba(129, 140, 248, 0.38);
+  color: #c7d2fe;
+}
+
+.installer-eyebrow,
+.installer-kicker {
+  color: #818cf8;
+}
+
+.installer-primary {
+  background: linear-gradient(135deg, #6366f1, #4f46e5);
+  border: 1px solid rgba(165, 180, 252, 0.4);
+  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.3);
+}
+
+.installer-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #818cf8, #6366f1);
+}
+
+.installer-ghost-button {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.installer-ghost-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(129, 140, 248, 0.45);
+}
+
+.installer-step {
+  background: #11141c;
+  border-color: rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+}
+
+.installer-step.current {
+  border-color: rgba(129, 140, 248, 0.6);
+  background: rgba(99, 102, 241, 0.12);
+}
+
+.installer-step.current > span,
+.installer-step.done > span {
+  background: #6366f1;
+  border-color: #818cf8;
+}
+
+.installer-section {
+  background: #121620;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+}
+
+.installer-metric {
+  background: rgba(255, 255, 255, 0.02);
+  border-color: rgba(255, 255, 255, 0.07);
+  border-radius: 12px;
+}
+
+.installer-model-card {
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+}
+
+.installer-model-card:hover {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(129, 140, 248, 0.45);
+}
+
+.installer-model-card.selected {
+  background: rgba(99, 102, 241, 0.09);
+  border-color: #818cf8;
+  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.3);
+}
+
+.installer-selected-summary {
+  background: rgba(99, 102, 241, 0.08);
+  border: 1px solid rgba(129, 140, 248, 0.28);
+  border-radius: 14px;
+}

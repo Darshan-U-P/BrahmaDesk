@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="470" viewBox="0 0 820 470">
+<rect width="100%" height="100%" fill="white"/>
+<text x="410.0" y="30" text-anchor="middle" font-family="Arial" font-size="20">Threads vs median decode throughput</text>
+<line x1="88" y1="400.0" x2="792" y2="400.0" stroke="#ddd"/>
+<text x="78" y="404.0" text-anchor="end" font-family="Arial" font-size="12">0.00</text>
+<line x1="88" y1="331.6" x2="792" y2="331.6" stroke="#ddd"/>
+<text x="78" y="335.6" text-anchor="end" font-family="Arial" font-size="12">0.87</text>
+<line x1="88" y1="263.2" x2="792" y2="263.2" stroke="#ddd"/>
+<text x="78" y="267.2" text-anchor="end" font-family="Arial" font-size="12">1.74</text>
+<line x1="88" y1="194.8" x2="792" y2="194.8" stroke="#ddd"/>
+<text x="78" y="198.8" text-anchor="end" font-family="Arial" font-size="12">2.61</text>
+<line x1="88" y1="126.4" x2="792" y2="126.4" stroke="#ddd"/>
+<text x="78" y="130.4" text-anchor="end" font-family="Arial" font-size="12">3.48</text>
+<line x1="88" y1="58.0" x2="792" y2="58.0" stroke="#ddd"/>
+<text x="78" y="62.0" text-anchor="end" font-family="Arial" font-size="12">4.35</text>
+<line x1="88" y1="58" x2="88" y2="400" stroke="#444"/>
+<line x1="88" y1="400" x2="792" y2="400" stroke="#444"/>
+<text x="88.0" y="424" text-anchor="middle" font-family="Arial" font-size="13">1</text>
+<text x="228.8" y="424" text-anchor="middle" font-family="Arial" font-size="13">2</text>
+<text x="369.6" y="424" text-anchor="middle" font-family="Arial" font-size="13">4</text>
+<text x="510.4" y="424" text-anchor="middle" font-family="Arial" font-size="13">8</text>
+<text x="651.2" y="424" text-anchor="middle" font-family="Arial" font-size="13">12</text>
+<text x="792.0" y="424" text-anchor="middle" font-family="Arial" font-size="13">16</text>
+<text x="410.0" y="452" text-anchor="middle" font-family="Arial" font-size="14">Worker threads</text>
+<text transform="translate(22 235.0) rotate(-90)" text-anchor="middle" font-family="Arial" font-size="14">Decode tokens / second</text>
+<line x1="88.0" y1="331.6" x2="88.0" y2="328.0" stroke="#16835d" stroke-width="2"/>
+<line x1="83.0" y1="331.6" x2="93.0" y2="331.6" stroke="#16835d" stroke-width="2"/>
+<line x1="83.0" y1="328.0" x2="93.0" y2="328.0" stroke="#16835d" stroke-width="2"/>
+<circle cx="88.0" cy="329.8" r="5" fill="#16835d"/>
+<line x1="228.8" y1="287.7" x2="228.8" y2="278.1" stroke="#16835d" stroke-width="2"/>
+<line x1="223.8" y1="287.7" x2="233.8" y2="287.7" stroke="#16835d" stroke-width="2"/>
+<line x1="223.8" y1="278.1" x2="233.8" y2="278.1" stroke="#16835d" stroke-width="2"/>
+<circle cx="228.8" cy="282.9" r="5" fill="#16835d"/>
+<line x1="369.6" y1="233.2" x2="369.6" y2="223.5" stroke="#16835d" stroke-width="2"/>
+<line x1="364.6" y1="233.2" x2="374.6" y2="233.2" stroke="#16835d" stroke-width="2"/>
+<line x1="364.6" y1="223.5" x2="374.6" y2="223.5" stroke="#16835d" stroke-width="2"/>
+<circle cx="369.6" cy="228.4" r="5" fill="#16835d"/>
+<line x1="510.4" y1="172.0" x2="510.4" y2="162.4" stroke="#16835d" stroke-width="2"/>
+<line x1="505.4" y1="172.0" x2="515.4" y2="172.0" stroke="#16835d" stroke-width="2"/>
+<line x1="505.4" y1="162.4" x2="515.4" y2="162.4" stroke="#16835d" stroke-width="2"/>
+<circle cx="510.4" cy="167.2" r="5" fill="#16835d"/>
+<line x1="651.2" y1="178.9" x2="651.2" y2="102.6" stroke="#16835d" stroke-width="2"/>
+<line x1="646.2" y1="178.9" x2="656.2" y2="178.9" stroke="#16835d" stroke-width="2"/>
+<line x1="646.2" y1="102.6" x2="656.2" y2="102.6" stroke="#16835d" stroke-width="2"/>
+<circle cx="651.2" cy="140.8" r="5" fill="#16835d"/>
+<line x1="792.0" y1="146.4" x2="792.0" y2="131.9" stroke="#16835d" stroke-width="2"/>
+<line x1="787.0" y1="146.4" x2="797.0" y2="146.4" stroke="#16835d" stroke-width="2"/>
+<line x1="787.0" y1="131.9" x2="797.0" y2="131.9" stroke="#16835d" stroke-width="2"/>
+<circle cx="792.0" cy="139.1" r="5" fill="#16835d"/>
+<polyline points="88.0,329.8 228.8,282.9 369.6,228.4 510.4,167.2 651.2,140.8 792.0,139.1" fill="none" stroke="#16835d" stroke-width="2"/>
+</svg>

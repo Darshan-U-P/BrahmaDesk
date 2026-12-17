@@ -69,6 +69,18 @@ class ModelArtifact:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+VALID_PLACEMENT_MODES = {
+    "auto",
+    "cpu",
+    "cpu+ram",
+    "hybrid",
+    "cpu+gpu",
+    "cpu+ram+gpu",
+    "cpu+ram+ssd+gpu",
+    "gpu",
+}
+
+
 @dataclass(frozen=True, slots=True)
 class EngineSettings:
     context_size: int = 4096
@@ -80,8 +92,8 @@ class EngineSettings:
     def __post_init__(self) -> None:
         if self.context_size < 512 or self.context_size > 131072:
             raise ValueError("context_size must be between 512 and 131072")
-        if self.mode not in {"auto", "cpu", "hybrid", "gpu"}:
-            raise ValueError("mode must be auto, cpu, hybrid, or gpu")
+        if self.mode not in VALID_PLACEMENT_MODES:
+            raise ValueError(f"mode must be one of {sorted(VALID_PLACEMENT_MODES)}")
         if self.threads is not None and self.threads < 1:
             raise ValueError("threads must be positive")
         if self.gpu_layers is not None and self.gpu_layers < 0:

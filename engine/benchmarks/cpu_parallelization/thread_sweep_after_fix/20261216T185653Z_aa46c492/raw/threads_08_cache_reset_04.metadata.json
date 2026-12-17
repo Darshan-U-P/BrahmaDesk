@@ -1,0 +1,11 @@
+{
+  "request_exit_code": 0,
+  "http_status": 200,
+  "done": true,
+  "generated_tokens": 1,
+  "ttft_s": 5.863809299989953,
+  "generation_s": 6.206746099996963,
+  "peak_ram_mb": 1930.109375,
+  "cpu_end_s": 1161.78125,
+  "error": ""
+}

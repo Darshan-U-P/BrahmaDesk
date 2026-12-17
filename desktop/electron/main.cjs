@@ -19,6 +19,19 @@ const BACKEND_PORT = Number(process.env.BRAHMA_BACKEND_PORT || 8000);
 const BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`;
 const SHUTDOWN_TOKEN = crypto.randomBytes(32).toString("hex");
 const isDev = !app.isPackaged;
+
+// Prevent multiple app instances from racing to bind the fixed backend port.
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+}
 function log(message) {
   console.log(`[Brahma Desk] ${message}`);
 }
@@ -89,12 +102,72 @@ function waitForBackend(timeoutMs = 150000) {
 // Start the packaged backend
 // ---------------------------------------------------------------------------
 
+function readInstallerSelection() {
+  const selectionPath = path.join(app.getPath("appData"), "brahma-desk", "install-selection.ini");
+  try {
+    const contents = fs.readFileSync(selectionPath, "utf8");
+    const values = {};
+    for (const line of contents.split(/\\r?\\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith(";") || trimmed.startsWith("#") || trimmed.startsWith("[")) continue;
+      const separator = trimmed.indexOf("=");
+      if (separator < 0) continue;
+      values[trimmed.slice(0, separator).trim()] = trimmed.slice(separator + 1).trim();
+    }
+    return values;
+  } catch (error) {
+    if (error.code !== "ENOENT") log(`Could not read installer component selections: ${error.message}`);
+    return {};
+  }
+}
+
+function getStoragePathsFile() {
+  return path.join(app.getPath("appData"), "brahma-desk", "storage-paths.json");
+}
+
+function readStoragePaths() {
+  try {
+    const raw = fs.readFileSync(getStoragePathsFile(), "utf8");
+    const parsed = JSON.parse(raw);
+    return {
+      dataDir: typeof parsed.dataDir === "string" ? parsed.dataDir.trim() : "",
+      modelDir: typeof parsed.modelDir === "string" ? parsed.modelDir.trim() : "",
+      ssdCacheDir: typeof parsed.ssdCacheDir === "string" ? parsed.ssdCacheDir.trim() : "",
+    };
+  } catch {
+    return { dataDir: "", modelDir: "", ssdCacheDir: "" };
+  }
+}
+
+function writeStoragePaths(paths) {
+  const file = getStoragePathsFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const payload = {
+    dataDir: typeof paths?.dataDir === "string" ? paths.dataDir.trim() : "",
+    modelDir: typeof paths?.modelDir === "string" ? paths.modelDir.trim() : "",
+    ssdCacheDir: typeof paths?.ssdCacheDir === "string" ? paths.ssdCacheDir.trim() : "",
+  };
+  fs.writeFileSync(file, JSON.stringify(payload, null, 2), "utf8");
+  return payload;
+}
+
+function defaultModels(dataDir) {
+  return fs.existsSync("D:\\model") ? "D:\\model" : path.join(dataDir, "models");
+}
+
 function startPackagedBackend() {
   const executable = path.join(
     process.resourcesPath,
     "backend",
     "brahma-backend.exe"
   );
+  const selection = readInstallerSelection();
+  const storagePaths = readStoragePaths();
+  const effectiveDataDir = storagePaths.dataDir || process.env.BRAHMA_DATA_DIR || app.getPath("userData");
+  const bundledBhramaEngine = path.join(process.resourcesPath, "engine", "BhramaEngine.exe");
+  if (!fs.existsSync(bundledBhramaEngine)) throw new Error("Bundled BhramaEngine is missing. Reinstall Brahma Desk.");
+  const selectedRuntime = bundledBhramaEngine;
+  const selectedModel = selection.model_path || "";
 
   if (!fs.existsSync(executable)) {
     throw new Error(
@@ -103,18 +176,27 @@ function startPackagedBackend() {
     );
   }
 
+  fs.mkdirSync(effectiveDataDir, { recursive: true });
   const logPath = path.join(app.getPath("userData"), "backend.log");
   const logStream = fs.createWriteStream(logPath, { flags: "a" });
+
+  const backendEnv = {
+    ...process.env,
+    BRAHMA_BACKEND_PORT: String(BACKEND_PORT),
+    BRAHMA_SHUTDOWN_TOKEN: SHUTDOWN_TOKEN,
+    BRAHMA_DATA_DIR: effectiveDataDir,
+    BRAHMA_NATIVE_DESKTOP: "1",
+    BRAHMA_ENGINE_V1_ENABLED: "1",
+    BRAHMA_PACKAGED_LLAMA_SERVER_EXE: selectedRuntime,
+    BRAHMA_SELECTED_MODEL_PATH: selectedModel,
+  };
+  backendEnv.BRAHMA_MODEL_DIR = storagePaths.modelDir || process.env.BRAHMA_MODEL_DIR || defaultModels(effectiveDataDir);
+  if (storagePaths.ssdCacheDir) backendEnv.BRAHMA_SSD_CACHE_DIR = storagePaths.ssdCacheDir;
 
   backendProcess = spawn(executable, [], {
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
-    env: {
-      ...process.env,
-      BRAHMA_BACKEND_PORT: String(BACKEND_PORT),
-      BRAHMA_SHUTDOWN_TOKEN: SHUTDOWN_TOKEN,
-      BRAHMA_DATA_DIR: app.getPath("userData"),
-    },
+    env: backendEnv,
   });
 
   backendProcess.stdout.pipe(logStream);
@@ -325,6 +407,40 @@ ipcMain.handle("dialog:select-llama-server", async () => {
   return result.filePaths[0];
 });
 
+ipcMain.handle("storage:get-paths", () => {
+  const saved = readStoragePaths();
+  const defaultDataDir = app.getPath("userData");
+  const effectiveDataDir = saved.dataDir || defaultDataDir;
+  return {
+    ...saved,
+    defaults: {
+      dataDir: defaultDataDir,
+      modelDir: defaultModels(effectiveDataDir),
+      ssdCacheDir: path.join(effectiveDataDir, "model ssd cache"),
+    },
+  };
+});
+
+ipcMain.handle("storage:select-folder", async (_event, title) => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: title || "Select folder",
+    buttonLabel: "Select folder",
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (result.canceled || !result.filePaths.length) return null;
+  return result.filePaths[0];
+});
+
+ipcMain.handle("storage:save-paths", async (_event, paths) => {
+  const saved = writeStoragePaths(paths);
+  if (!isDev) {
+    await stopBackend();
+    startPackagedBackend();
+    await waitForBackend(60000);
+  }
+  return { ok: true, saved, restarted: !isDev };
+});
+
 let updaterState = {
   status: "idle",
   currentVersion: app.getVersion(),
@@ -390,6 +506,7 @@ function createWindow() {
     minHeight: 640,
     backgroundColor: "#111318",
     title: "Brahma Desk",
+    icon: path.join(__dirname, "..", "build", "icon.ico"),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -457,41 +574,169 @@ function configureUpdater() {
 
 
 // ---------------------------------------------------------------------------
+// First-launch installation choice
+// ---------------------------------------------------------------------------
+
+function installationStatePath() {
+  return path.join(app.getPath("appData"), "brahma-desk-install-state.json");
+}
+
+function readInstallationState() {
+  try {
+    return JSON.parse(fs.readFileSync(installationStatePath(), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function writeInstallationState(state) {
+  const target = installationStatePath();
+  fs.writeFileSync(target, JSON.stringify(state, null, 2), "utf8");
+}
+
+async function chooseInstallationMode() {
+  if (!app.isPackaged) return true;
+
+  const version = app.getVersion();
+  const state = readInstallationState();
+  if (state.promptedVersion === version) return true;
+
+  const choice = await dialog.showMessageBox({
+    type: "question",
+    title: "Set up Brahma Desk",
+    message: "Choose how Brahma Desk should start.",
+    detail:
+      "Standard installation keeps your existing conversations, profiles, settings, and downloaded models. " +
+      "Clean installation removes Brahma Desk user data and managed downloaded models, then starts fresh setup with manual model selection.",
+    buttons: ["Standard installation", "Clean installation", "Cancel setup"],
+    defaultId: 0,
+    cancelId: 2,
+    noLink: true,
+  });
+
+  if (choice.response === 2) return false;
+
+  if (choice.response === 1) {
+    const confirmation = await dialog.showMessageBox({
+      type: "warning",
+      title: "Confirm clean installation",
+      message: "Permanently delete Brahma Desk's local data?",
+      detail:
+        "This deletes local conversations, profiles, settings, memories, model registry/configuration, and models downloaded into Brahma Desk's managed model folder. " +
+        "It does not delete GGUF files in unrelated folders or files outside Brahma Desk's data directory. This cannot be undone.",
+      buttons: ["Delete data and continue", "Go back"],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (confirmation.response !== 0) return false;
+
+    const dataDir = path.resolve(app.getPath("userData"));
+    const expectedDataDir = path.resolve(path.join(app.getPath("appData"), "brahma-desk"));
+    if (dataDir !== expectedDataDir || dataDir === path.parse(dataDir).root) {
+      throw new Error("Refusing to clean an unexpected data directory: " + dataDir);
+    }
+
+    // Electron owns a lockfile inside userData for the lifetime of this process.
+    // Never remove the active userData directory: Windows can reject unlinking
+    // that lockfile with EBUSY, which prevents the app window from opening.
+    // Clear the directory's contents while preserving Electron's live lockfile.
+    fs.mkdirSync(dataDir, { recursive: true });
+    for (const entry of fs.readdirSync(dataDir, { withFileTypes: true })) {
+      if (entry.name.toLowerCase() === "lockfile") {
+        log("Preserving Electron's active user-data lockfile during clean installation.");
+        continue;
+      }
+      const entryPath = path.join(dataDir, entry.name);
+      try {
+        fs.rmSync(entryPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      } catch (error) {
+        throw new Error(`Could not clear Brahma Desk data item "${entry.name}": ${error.message}`);
+      }
+    }
+    fs.writeFileSync(
+      path.join(dataDir, "clean-install-pending.json"),
+      JSON.stringify({ createdAt: new Date().toISOString(), version }),
+      "utf8"
+    );
+    log("Clean installation selected; application data was reset while preserving Electron's active lockfile.");
+  }
+
+  writeInstallationState({ promptedVersion: version, selectedMode: choice.response === 1 ? "clean" : "standard" });
+  return true;
+}
+
+
+// ---------------------------------------------------------------------------
 // Application startup
 // ---------------------------------------------------------------------------
 
 app.whenReady().then(async () => {
-  // This is a focused desktop chat app; remove the default File/Edit/View menu.
+  if (!hasSingleInstanceLock) return;
+
   Menu.setApplicationMenu(null);
   try {
     if (!isDev) {
-      startPackagedBackend();
-      await waitForBackend();
+      const continueStartup = await chooseInstallationMode();
+      if (!continueStartup) {
+        quitting = true;
+        app.quit();
+        return;
+      }
     }
 
+    // Show the UI immediately. Backend startup can take time or fail; neither
+    // condition should leave an invisible Electron process in Task Manager.
     createWindow();
     configureUpdater();
+
+    if (!isDev) {
+      void (async () => {
+        try {
+          let backendReady = false;
+          try {
+            await waitForBackend(1800);
+            backendReady = true;
+            log("Found an existing responsive Brahma Desk backend.");
+          } catch {
+            // No responsive backend; launch the packaged backend below.
+          }
+          if (!backendReady) {
+            startPackagedBackend();
+            await waitForBackend(150000);
+          }
+          log("Brahma Desk backend is ready.");
+        } catch (error) {
+          log(`Backend startup failed: ${error.stack || error.message}`);
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            dialog.showMessageBox(mainWindow, {
+              type: "error",
+              title: "Brahma Desk backend did not start",
+              message: "The app window is open, but its local backend is unavailable.",
+              detail: `${error.message}\n\nLogs: ${path.join(app.getPath("userData"), "backend.log")}`,
+              buttons: ["OK"],
+              noLink: true,
+            });
+          }
+        }
+      })();
+    }
   } catch (error) {
     log(error.stack || error.message);
-
     dialog.showErrorBox(
       "Brahma Desk could not start",
       `${error.message}\n\nSee the application logs under:\n${app.getPath("userData")}`
     );
-
-    await stopBackend();
     app.quit();
+    return;
   }
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0 && !quitting) {
-      createWindow();
-    }
+    if (BrowserWindow.getAllWindows().length === 0 && !quitting) createWindow();
   });
 });
 
 
-// ---------------------------------------------------------------------------
 // Controlled application shutdown
 // ---------------------------------------------------------------------------
 

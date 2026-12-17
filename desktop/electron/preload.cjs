@@ -3,6 +3,11 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("brahmaDesktop", {
   getVersion: () => ipcRenderer.invoke("app:version"),
   selectLlamaServer: () => ipcRenderer.invoke("dialog:select-llama-server"),
+  storage: {
+    getPaths: () => ipcRenderer.invoke("storage:get-paths"),
+    selectFolder: (title) => ipcRenderer.invoke("storage:select-folder", title),
+    savePaths: (paths) => ipcRenderer.invoke("storage:save-paths", paths),
+  },
   updates: {
     getState: () => ipcRenderer.invoke("updates:get-state"),
     check: () => ipcRenderer.invoke("updates:check"),

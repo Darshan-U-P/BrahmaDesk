@@ -1,0 +1,2 @@
+run_id,threads,repetition,status,request_exit_code,http_status,server_exit_code,server_stopped_intentionally,model_loading_s,warmup_s,generated_tokens,ttft_s,generation_s,decode_s,decode_tok_s,total_tok_s,peak_ram_mb,cpu_util_pct,error
+validation,1,1,success,0,200,,,0.541236,0.0,8,36.180662,41.862169,5.681507,1.232067,0.191103,1929.891,99.732,

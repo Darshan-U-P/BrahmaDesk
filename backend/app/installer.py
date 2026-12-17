@@ -39,7 +39,15 @@ def _data_dir() -> Path:
 DATA_DIR = _data_dir()
 MODEL_DIR = Path(os.getenv("BRAHMA_MODEL_DIR", str(DATA_DIR / "models"))).expanduser()
 MODEL_DIR.mkdir(parents=True, exist_ok=True)
+SSD_CACHE_DIR = Path(os.getenv("BRAHMA_SSD_CACHE_DIR", str(DATA_DIR / "model ssd cache"))).expanduser()
+SSD_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 REGISTRY_DB = DATA_DIR / "brahma_desk.sqlite3"
+
+PLACEMENT_OPTIONS: list[dict[str, str]] = [
+    {"id": "gpu", "label": "Full GPU"},
+    {"id": "cpu+ram", "label": "CPU + RAM"},
+    {"id": "cpu+ram+ssd+gpu", "label": "CPU + RAM + SSD + GPU"},
+]
 GGUF_MAGIC = b"GGUF"
 DOWNLOADS: dict[str, dict[str, Any]] = {}
 DOWNLOAD_TASKS: dict[str, asyncio.Task] = {}
@@ -49,20 +57,20 @@ DOWNLOAD_LOCK = asyncio.Lock()
 # from Hugging Face at download time instead of trusting guessed values.
 CATALOG: list[dict[str, Any]] = [
     {
-        "id": "qwen3-4b-q4km",
-        "name": "Qwen3 4B · Q4_K_M",
-        "repo_id": "bartowski/Qwen3-4B-GGUF",
-        "filename": "Qwen3-4B-Q4_K_M.gguf",
-        "family": "Qwen3",
-        "parameters_b": 4.0,
+        "id": "qwen25-3b-q4km",
+        "name": "Qwen2.5 3B Instruct · Q4_K_M",
+        "repo_id": "bartowski/Qwen2.5-3B-Instruct-GGUF",
+        "filename": "Qwen2.5-3B-Instruct-Q4_K_M.gguf",
+        "family": "Qwen2.5",
+        "parameters_b": 3.0,
         "quantization": "Q4_K_M",
         "context_default": 8192,
-        "purpose": "General chat and reasoning",
+        "purpose": "Lightweight general assistant",
         "license": "Apache-2.0",
         "minimum_ram_gb": 8,
-        "recommended_ram_gb": 12,
-        "minimum_vram_gb": 4,
-        "recommended_vram_gb": 6,
+        "recommended_ram_gb": 10,
+        "minimum_vram_gb": 3,
+        "recommended_vram_gb": 4,
     },
     {
         "id": "qwen25-coder-7b-q4km",
@@ -80,31 +88,21 @@ CATALOG: list[dict[str, Any]] = [
         "minimum_vram_gb": 6,
         "recommended_vram_gb": 8,
     },
-    {
-        "id": "qwen25-3b-q4km",
-        "name": "Qwen2.5 3B Instruct · Q4_K_M",
-        "repo_id": "bartowski/Qwen2.5-3B-Instruct-GGUF",
-        "filename": "Qwen2.5-3B-Instruct-Q4_K_M.gguf",
-        "family": "Qwen2.5",
-        "parameters_b": 3.0,
-        "quantization": "Q4_K_M",
-        "context_default": 8192,
-        "purpose": "Lightweight general assistant",
-        "license": "Apache-2.0",
-        "minimum_ram_gb": 8,
-        "recommended_ram_gb": 10,
-        "minimum_vram_gb": 3,
-        "recommended_vram_gb": 4,
-    },
 ]
 
 class DownloadRequest(BaseModel):
     model_id: str = Field(min_length=1, max_length=100)
 
 class ConfigureRequest(BaseModel):
+    stream_cuda: bool = False
+    staging_mb: int = Field(default=32, ge=1, le=256)
+    cache_mb: int = Field(default=0, ge=0, le=4096)
     model_id: str = Field(min_length=1, max_length=100)
     context_size: int = Field(default=8192, ge=512, le=131072)
-    mode: str = Field(default="auto", pattern="^(auto|cpu|hybrid|gpu)$")
+    mode: str = Field(
+        default="auto",
+        pattern=r"^(auto|cpu|cpu\+ram|hybrid|cpu\+gpu|cpu\+ram\+gpu|cpu\+ram\+ssd\+gpu|gpu)$",
+    )
 
 def _powershell_json(script: str) -> Any:
     if platform.system() != "Windows":
@@ -257,7 +255,7 @@ def _running_llama_model_paths() -> list[Path]:
     script = (
         "$ErrorActionPreference='SilentlyContinue'; "
         "$p=Get-CimInstance Win32_Process | Where-Object { "
-        "$_.Name -like 'llama-server*' -and $_.CommandLine }; "
+        "($_.Name -like 'llama-server*' -or $_.Name -like 'BhramaEngine*') -and $_.CommandLine }; "
         "$p | Select-Object -ExpandProperty CommandLine | ConvertTo-Json -Compress"
     )
     raw = _powershell_json(script)
@@ -281,20 +279,63 @@ def _running_llama_model_paths() -> list[Path]:
 
 async def _hf_file_metadata(entry: dict[str, Any]) -> dict[str, Any]:
     model_url = f"https://huggingface.co/api/models/{entry['repo_id']}"
-    try:
-        async with httpx.AsyncClient(timeout=25, follow_redirects=True) as client:
-            model_response = await client.get(model_url)
-            model_response.raise_for_status()
-            model_info = model_response.json()
-            revision = model_info.get("sha")
-            if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
-                raise ValueError("Hugging Face did not return an immutable commit SHA")
-            tree_url = f"https://huggingface.co/api/models/{entry['repo_id']}/tree/{revision}"
-            response = await client.get(tree_url, params={"recursive": "true", "expand": "true"})
-            response.raise_for_status()
-            items = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(status_code=502, detail=f"Could not resolve an immutable Hugging Face revision: {exc}") from exc
+    headers = {"User-Agent": "BrahmaDesk/0.4.10"}
+    last_exc: Exception | None = None
+    revision: str | None = None
+    items: list[dict[str, Any]] | None = None
+
+    for attempt in range(3):
+        try:
+            async with httpx.AsyncClient(timeout=30, follow_redirects=True, headers=headers) as client:
+                model_response = await client.get(model_url)
+                model_response.raise_for_status()
+                model_info = model_response.json()
+                sha_candidate = model_info.get("sha")
+                if isinstance(sha_candidate, str) and re.fullmatch(r"[0-9a-f]{40}", sha_candidate):
+                    revision = sha_candidate
+                else:
+                    revision = "main"
+                tree_url = f"https://huggingface.co/api/models/{entry['repo_id']}/tree/{revision}"
+                response = await client.get(tree_url, params={"recursive": "true", "expand": "true"})
+                response.raise_for_status()
+                items = response.json()
+                break
+        except (httpx.HTTPError, ValueError) as exc:
+            last_exc = exc
+            if attempt < 2:
+                await asyncio.sleep(1.5 * (attempt + 1))
+
+    # Fallback: resolve directly via HEAD on /resolve/main/<filename> if API tree failed
+    if items is None:
+        resolve_url = f"https://huggingface.co/{entry['repo_id']}/resolve/main/{entry['filename']}"
+        try:
+            async with httpx.AsyncClient(timeout=30, follow_redirects=False, headers=headers) as client:
+                head = await client.head(resolve_url)
+                if head.status_code in (200, 301, 302, 307, 308):
+                    commit_hdr = head.headers.get("x-repo-commit") or "main"
+                    if re.fullmatch(r"[0-9a-f]{40}", commit_hdr):
+                        revision = commit_hdr
+                    else:
+                        revision = "main"
+                    size_hdr = head.headers.get("x-linked-size") or head.headers.get("content-length")
+                    etag_hdr = (head.headers.get("x-linked-etag") or head.headers.get("etag") or "").strip('"')
+                    sha_hdr = etag_hdr if re.fullmatch(r"[0-9a-f]{64}", etag_hdr) else None
+                    if size_hdr and int(size_hdr) > 0:
+                        return {
+                            "size_bytes": int(size_hdr),
+                            "sha256": sha_hdr,
+                            "revision": revision,
+                            "download_url": f"https://huggingface.co/{entry['repo_id']}/resolve/{revision}/{entry['filename']}",
+                        }
+        except (httpx.HTTPError, ValueError) as exc:
+            last_exc = exc
+
+        detail = str(last_exc).strip() or type(last_exc).__name__ if last_exc else "Unknown network error"
+        raise HTTPException(
+            status_code=502,
+            detail=f"Could not resolve Hugging Face model metadata ({detail}). Check your internet connection and retry.",
+        ) from last_exc
+
     target = entry["filename"].casefold()
     match = next((item for item in items if item.get("type") == "file" and item.get("path", "").casefold() == target), None)
     if not match:
@@ -309,8 +350,8 @@ async def _hf_file_metadata(entry: dict[str, Any]) -> dict[str, Any]:
     return {
         "size_bytes": int(size),
         "sha256": sha,
-        "revision": revision,
-        "download_url": f"https://huggingface.co/{entry['repo_id']}/resolve/{revision}/{entry['filename']}",
+        "revision": revision or "main",
+        "download_url": f"https://huggingface.co/{entry['repo_id']}/resolve/{revision or 'main'}/{entry['filename']}",
     }
 
 def _select_llama_cpu_asset(release: dict[str, Any]) -> dict[str, Any]:
@@ -468,16 +509,60 @@ async def get_catalog() -> dict[str, Any]:
 async def scan_local_models() -> dict[str, Any]:
     _registry_init()
     registered = _registry_rows()
-    catalog_paths = {str(_model_path(item["id"]).resolve()).casefold() for item in CATALOG}
+    catalog_paths = {str(_model_path(item["id"]).resolve()).casefold()
+                     for item in CATALOG if item["id"] in registered}
     discovered = []
     rejected = []
     candidates: dict[str, Path] = {}
-    # Search managed model storage recursively, and include the exact GGUF path
-    # passed to a currently running llama-server. Do not scan entire drives.
-    for path in MODEL_DIR.rglob("*.gguf"):
-        candidates[str(path.resolve()).casefold()] = path
-    for path in _running_llama_model_paths():
-        candidates[str(path.resolve()).casefold()] = path
+    # A clean install consumes this one-shot marker and deliberately ignores
+    # unrelated local GGUF files on the first scan, ensuring the recommended
+    # model is downloaded fresh instead of reusing a previous model.
+    clean_marker = DATA_DIR / "clean-install-pending.json"
+    clean_first_scan = clean_marker.is_file()
+    if clean_first_scan:
+        try:
+            clean_marker.unlink()
+        except OSError:
+            pass
+
+    # Never recursively scan whole drives; skip inaccessible paths and duplicate roots.
+    roots = [MODEL_DIR]
+    if not clean_first_scan:
+        roots.extend([
+            Path.home() / "Models",
+            Path.home() / "models",
+            Path.home() / "Downloads",
+            Path.home() / "Documents" / "Models",
+            Path(os.getenv("USERPROFILE", str(Path.home()))) / "models",
+            Path(os.getenv("USERPROFILE", str(Path.home()))) / "Downloads",
+        ])
+    seen_roots: set[str] = set()
+    for root in roots:
+        try:
+            key = str(root.resolve()).casefold()
+            if key in seen_roots or not root.is_dir():
+                continue
+            seen_roots.add(key)
+            # Bound search depth to prevent expensive scans of unrelated folders.
+            for path in root.glob("*.gguf"):
+                candidates[str(path.resolve()).casefold()] = path
+            if root != MODEL_DIR:
+                for child in root.iterdir():
+                    if child.is_dir() and not child.is_symlink():
+                        for path in child.glob("*.gguf"):
+                            candidates[str(path.resolve()).casefold()] = path
+        except OSError:
+            continue
+    # Always honor an explicitly selected installer model, even on the first clean scan.
+    selected_model = os.getenv("BRAHMA_SELECTED_MODEL_PATH", "").strip()
+    if selected_model:
+        selected_path = Path(selected_model).expanduser()
+        if selected_path.suffix.casefold() == ".gguf" and selected_path.is_file():
+            candidates[str(selected_path.resolve()).casefold()] = selected_path
+
+    if not clean_first_scan:
+        for path in _running_llama_model_paths():
+            candidates[str(path.resolve()).casefold()] = path
     for path in candidates.values():
         if str(path.resolve()).casefold() in catalog_paths:
             continue
@@ -488,6 +573,13 @@ async def scan_local_models() -> dict[str, Any]:
             with path.open("rb") as stream:
                 if stream.read(4) != GGUF_MAGIC:
                     rejected.append({"filename": path.name, "reason": "GGUF magic header is missing"})
+                    continue
+            if os.getenv("BRAHMA_NATIVE_DESKTOP") == "1":
+                probe = await asyncio.to_thread(
+                    subprocess.run, [os.environ["BRAHMA_PACKAGED_LLAMA_SERVER_EXE"], "--inspect-model", str(path)],
+                    capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                if probe.returncode or b"Selected route: NATIVE" not in probe.stdout.splitlines():
+                    rejected.append({"filename": path.name, "reason": "Native GGUF validation failed"})
                     continue
             digest = await asyncio.to_thread(_sha256, path)
             model_id = "local-" + digest[:12]
@@ -725,6 +817,11 @@ async def validate_model(model_id: str) -> dict[str, Any]:
         "official_checksum_verified": bool(entry and metadata.get("sha256")),
     }
 
+@router.get("/placement-options")
+async def get_placement_options() -> dict[str, Any]:
+    return {"options": PLACEMENT_OPTIONS, "ssd_cache_dir": str(SSD_CACHE_DIR)}
+
+
 @router.post("/configure")
 async def configure_inference(request: ConfigureRequest) -> dict[str, Any]:
     entry = next((m for m in CATALOG if m["id"] == request.model_id), None)
@@ -747,21 +844,29 @@ async def configure_inference(request: ConfigureRequest) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="Reported VRAM is below this model's conservative GPU target")
     mode = request.mode
     if mode == "auto":
-        mode = "gpu" if vram >= entry["recommended_vram_gb"] else ("hybrid" if vram >= entry["minimum_vram_gb"] else "cpu")
+        mode = "gpu" if vram >= entry["recommended_vram_gb"] else "cpu+ram+ssd+gpu"
     context = request.context_size
     if ram and ram < 12:
         context = min(context, 4096)
     if ram and ram < 8 and context > 2048:
         context = 2048
+    SSD_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    gpu_layers = 999 if mode == "gpu" else (
+        20 if mode in {"hybrid", "cpu+gpu", "cpu+ram+gpu", "cpu+ram+ssd+gpu"} else 0
+    )
     config = {
         "model_id": request.model_id,
         "model_path": registered["path"],
         "mode": mode,
         "context_size": context,
         "threads": max(1, min((hardware.get("cpu", {}).get("logical_cores") or os.cpu_count() or 4) - 1, 16)),
-        "gpu_layers": 999 if mode == "gpu" else (20 if mode == "hybrid" else 0),
+        "gpu_layers": gpu_layers,
+        "ssd_cache_dir": str(SSD_CACHE_DIR),
+        "staging_mb": request.staging_mb,
+        "cache_mb": request.cache_mb,
+        "stream_cuda": request.stream_cuda and mode == "cpu+ram+ssd+gpu",
         "estimated_weight_gb": round(entry["parameters_b"] * 0.75, 2),
-        "warning": "The selected settings will be tested by launching llama.cpp and generating a short response. GPU backend availability still depends on the installed llama.cpp build.",
+        "warning": "The selected settings will be tested by launching BhramaEngine and generating a short response.",
     }
     _registry_init()
     with sqlite3.connect(REGISTRY_DB, timeout=10) as db:
@@ -785,7 +890,7 @@ async def _run_engine_v1_smoke_test(model_id: str) -> dict[str, Any]:
     if not isinstance(config, dict) or config.get("model_id") != model_id:
         raise HTTPException(status_code=409, detail="Configure this model before Engine v1 testing")
 
-    executable = os.getenv("BRAHMA_LLAMA_SERVER_EXE")
+    executable = os.getenv("BRAHMA_PACKAGED_LLAMA_SERVER_EXE") or os.getenv("BRAHMA_LLAMA_SERVER_EXE")
     if not executable:
         _registry_init()
         with sqlite3.connect(REGISTRY_DB, timeout=10) as db:

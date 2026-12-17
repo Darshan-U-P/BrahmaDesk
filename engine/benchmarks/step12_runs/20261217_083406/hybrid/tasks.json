@@ -1,0 +1,50 @@
+[
+  {
+    "length": 489.0,
+    "expected": "LEMON",
+    "output": "LEMON",
+    "match": true
+  },
+  {
+    "length": 489.0,
+    "expected": "LEMON",
+    "output": "LEMON",
+    "match": true
+  },
+  {
+    "length": 495.0,
+    "expected": "37",
+    "output": "37",
+    "match": true
+  },
+  {
+    "length": 495.0,
+    "expected": "37",
+    "output": "37",
+    "match": true
+  },
+  {
+    "length": 490.0,
+    "expected": "42",
+    "output": "42",
+    "match": true
+  },
+  {
+    "length": 490.0,
+    "expected": "42",
+    "output": "42",
+    "match": true
+  },
+  {
+    "length": 491.0,
+    "expected": "Lisbon",
+    "output": "Lisbon",
+    "match": true
+  },
+  {
+    "length": 491.0,
+    "expected": "Lisbon",
+    "output": "Lisbon",
+    "match": true
+  }
+]
