@@ -746,7 +746,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="Brahma Desk API",
-    version="1.0.0-early.2",
+    version="1.0.0",
     lifespan=lifespan,
 )
 

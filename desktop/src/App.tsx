@@ -58,7 +58,7 @@ declare global {
   }
 }
 const INITIAL_UPDATE_STATE: UpdateState = {
-  status: "idle", currentVersion: "1.0.0-early.2", availableVersion: null, percent: 0,
+  status: "idle", currentVersion: "1.0.0", availableVersion: null, percent: 0,
   releaseNotes: "", message: "Check for updates to see whether a newer version is available.",
 };
 
