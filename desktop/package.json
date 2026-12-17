@@ -1,6 +1,6 @@
 {
   "name": "brahma-desk",
-  "version": "0.4.10",
+  "version": "1.0.0-early.2",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
@@ -8,11 +8,11 @@
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && electron .\"",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "stage:runtime": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-llama-runtime.ps1",
+    "stage:runtime": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-native-runtime.ps1",
     "stage:model": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-bundled-model.ps1",
     "build:backend": "powershell -NoProfile -ExecutionPolicy Bypass -File ../backend/build_backend.ps1",
-    "dist:win": "npm run build && npm run build:backend && electron-builder --win nsis",
-    "dist:dir": "npm run build && electron-builder --dir"
+    "dist:win": "npm run stage:runtime && npm run build && npm run build:backend && electron-builder --win nsis --publish never",
+    "dist:dir": "npm run stage:runtime && npm run build && electron-builder --dir --publish never"
   },
   "dependencies": {
     "electron-updater": "^6.3.9",
@@ -43,7 +43,7 @@
     "icon": "build/icon.png",
     "asar": true,
     "directories": {
-      "output": "release",
+      "output": "release/v1.00-early-access-2",
       "buildResources": "build"
     },
     "files": [
@@ -57,8 +57,9 @@
         "to": "backend/brahma-backend.exe"
       },
       {
-        "from": "../engine/BhramaEngine.exe",
-        "to": "engine/BhramaEngine.exe"
+        "from": "build/native",
+        "to": "engine",
+        "filter": ["BhramaEngine.exe", "*.dll"]
       }
     ],
     "win": {
@@ -70,7 +71,7 @@
           ]
         }
       ],
-      "artifactName": "BrahmaDesk-Setup-${version}.${ext}",
+      "artifactName": "BrahmaDesk-Setup-v1.00-Early-Access.${ext}",
       "icon": "build/icon.png"
     },
     "msi": {
@@ -98,7 +99,7 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Brahma Desk",
       "runAfterFinish": true,
-      "include": "build/installer.nsh"
+      "include": "scripts/installer.nsh"
     }
   }
 }

@@ -1,0 +1,28 @@
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"Sure"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"ly"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" the"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" complexity"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" of"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" those"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" letters"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" repeat"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" endlessly"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":".\n\n"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"The"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" execution"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

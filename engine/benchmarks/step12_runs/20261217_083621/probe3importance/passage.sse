@@ -1,0 +1,52 @@
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"A"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" worker"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" bee"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" returns"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" to"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" the"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" hive"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" and"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" performs"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" a"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" dance"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" on"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" the"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" honey"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"comb"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"."},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" The"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" direction"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" and"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" duration"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" of"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" each"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" movement"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" convey"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

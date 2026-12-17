@@ -1,0 +1,131 @@
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"Sure"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"!"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" Let"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"'s"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" walk"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" through"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" the"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" process"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" of"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" executing"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" an"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" instruction"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" by"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" step"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"-by"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"-step"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":":\n\n"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"###"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" "},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"1"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"."},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" **"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"Loading"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" Instructions"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" into"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" Memory"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"**\n"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"  "},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" -"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" When"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" you"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" run"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" a"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" program"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" on"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" a"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" computer"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":","},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" its"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" instructions"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" are"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" stored"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" in"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" one"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" or"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" more"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" files"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" ("},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"like"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" `."},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"exe"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"`"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" for"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" Windows"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" programs"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":")"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" and"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" loaded"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" into"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" memory"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":".\n"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":"  "},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" -"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{"content":" The"},"finish_reason":null}]}
+
+data: {"id":"bhrama-1","object":"chat.completion.chunk","model":"local-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]

@@ -3,6 +3,8 @@ import { AlertCircle, CheckCircle2, Cpu, Download, HardDrive, RefreshCw, ShieldC
 import "./installer.css";
 
 const API = "http://127.0.0.1:8000";
+type Settings = { model_id?: string; context_size?: number; mode?: string; stream_cuda?: boolean; staging_mb?: number; cache_mb?: number };
+type SavedSettings = Settings & { config?: Settings | null; configured?: boolean };
 type Hardware = {
   os: string; os_release: string; architecture: string;
   cpu: { name: string; physical_cores: number | null; logical_cores: number | null };
@@ -53,8 +55,9 @@ export default function InstallerWizard() {
   const [modelDirInput, setModelDirInput] = useState("");
   const [ssdCacheDirInput, setSsdCacheDirInput] = useState("");
   const [storageDefaults, setStorageDefaults] = useState<{ dataDir: string; modelDir: string; ssdCacheDir: string } | null>(null);
-  const autoDownloadStarted = useRef(false);
-  const autoConfigureStarted = useRef(false);
+  const [staging, setStaging] = useState(32);
+  const [cache, setCache] = useState(0);
+  const [streamCuda, setStreamCuda] = useState(false);
 
   useEffect(() => {
     const apiStorage = window.brahmaDesktop?.storage;
@@ -95,7 +98,7 @@ export default function InstallerWizard() {
       const [catalog, downloads, savedConfig, health] = await Promise.all([
         api<{ hardware: Hardware; models: Model[] }>("/api/installer/catalog"),
         api<{ jobs: Job[] }>("/api/installer/downloads"),
-        api<{ config?: { model_id?: string; context_size?: number; mode?: string } | null; configured?: boolean; model_id?: string; context_size?: number; mode?: string }>("/api/installer/configuration").catch(() => ({} as { config?: { model_id?: string; context_size?: number; mode?: string } | null; configured?: boolean; model_id?: string; context_size?: number; mode?: string })),
+        api<SavedSettings>("/api/installer/configuration").catch((): SavedSettings => ({})),
         api<{ llama_server?: string; engine_state?: string }>("/api/health").catch(() => ({} as { llama_server?: string; engine_state?: string })),
       ]);
       setHardware(catalog.hardware);
@@ -110,6 +113,9 @@ export default function InstallerWizard() {
         setSelected(current => current || configuredModelId);
         if (typeof cfg.context_size === "number") setContextSize(cfg.context_size);
         if (cfg.mode) setMode(cfg.mode);
+        setStreamCuda(Boolean(cfg.stream_cuda));
+        setStaging(cfg.staging_mb ?? 32);
+        setCache(cfg.cache_mb ?? 0);
       } else {
         setSelected(current => current || catalog.models.find(m => m.installed)?.id || catalog.models.find(m => m.recommendation === "recommended")?.id || catalog.models[0]?.id || "");
       }
@@ -198,7 +204,7 @@ export default function InstallerWizard() {
       await api("/api/installer/validate/" + chosen.id, { method: "POST" });
       await api("/api/installer/configure", {
         method: "POST",
-        body: JSON.stringify({ model_id: chosen.id, context_size: contextSize, mode }),
+        body: JSON.stringify({ model_id: chosen.id, context_size: contextSize, mode, stream_cuda: streamCuda, staging_mb: staging, cache_mb: cache }),
       });
       const result = await api<{ status: string; generation_test: string; sample_output: string }>("/api/installer/activate/" + chosen.id, { method: "POST" });
       setNotice("Model activated and generation smoke test passed: " + result.sample_output);
@@ -208,32 +214,13 @@ export default function InstallerWizard() {
     finally { setBusy(false); }
   }
 
-  // The MSI bundles the selected llama.cpp runtime. Automatically download
-  // the recommended model on first run when no managed or discovered model exists.
-  useEffect(() => {
-    if (setupAlreadyConfigured || models.length === 0 || models.some(model => model.installed) || autoDownloadStarted.current) return;
-    const candidate = models.find(model => model.recommendation === "recommended") || models.find(model => model.recommendation === "compatible_with_constraints") || models.find(model => model.recommendation !== "unsupported");
-    if (!candidate) return;
-    autoDownloadStarted.current = true;
-    setSelected(candidate.id);
-    setStep("download");
-    setNotice("First-run setup: downloading " + candidate.name + " automatically. Progress is shown below.");
-    void api<Job>("/api/installer/downloads", { method: "POST", body: JSON.stringify({ model_id: candidate.id }) })
-      .then(() => refresh())
-      .catch(e => setError(e instanceof Error ? e.message : "Automatic model download could not start."));
-  }, [models, refresh, setupAlreadyConfigured]);
-  useEffect(() => {
-    if (!autoDownloadStarted.current || !completedJob || autoConfigureStarted.current || busy) return;
-    autoConfigureStarted.current = true;
-    void validateAndConfigure();
-  }, [completedJob, busy, selected, contextSize, mode]);
   return <div className="installer-page">
     <div className="installer-hero">
       <div className="installer-icon"><Sparkles size={23}/></div>
       <div className="installer-hero-copy">
-        <div className="installer-eyebrow">BRAHMA DESK · FIRST-RUN SETUP</div>
+        <div className="installer-eyebrow">BRAHMA DESK · v1.00 EARLY ACCESS</div>
         <h1>Set up your local AI</h1>
-        <p>Check this PC, choose a model that fits, and prepare a local inference configuration.</p>
+        <p>Choose a dense Qwen2 or Qwen2.5 GGUF for native inference with BhramaEngine.</p>
       </div>
       <div className="installer-hero-actions"><button className="installer-ghost-button" onClick={() => void refresh()} disabled={busy}><RefreshCw size={15}/> Rescan hardware</button><button className="installer-ghost-button" onClick={() => void scanLocalModels()} disabled={busy}><HardDrive size={15}/> Scan local GGUF</button></div>
     </div>
@@ -312,8 +299,21 @@ export default function InstallerWizard() {
       {completedJob && <div className="installer-download-card success"><CheckCircle2 size={18}/><div><strong>Download complete</strong><p>GGUF header and checksum checks passed. Continue to validate and configure the model.</p><button className="installer-primary" onClick={() => void validateAndConfigure()} disabled={busy}>{busy ? "Validating…" : "Validate & configure"}</button></div></div>}
     </section>}
 
-    {step === "complete" && <section className="installer-complete"><CheckCircle2 size={24}/><div><h2>Model setup checks complete</h2><p>The model is registered, the configuration was applied, and llama.cpp returned text for a smoke-test prompt. This verifies a basic generation path, not model quality or long-context performance.</p><button className="installer-ghost-button" onClick={() => setStep("select")}>Choose another model</button></div></section>}
-    <div className="installer-config-controls"><label>Context length<select value={contextSize} onChange={e => setContextSize(Number(e.target.value))}><option value={2048}>2,048 tokens</option><option value={4096}>4,096 tokens</option><option value={8192}>8,192 tokens</option><option value={16384}>16,384 tokens</option></select></label><label>Inference placement<select value={mode} onChange={e => setMode(e.target.value)}><option value="auto">Auto-select</option><option value="gpu">Full GPU</option><option value="cpu+ram+ssd+gpu">CPU + RAM + SSD + GPU</option><option value="cpu+ram+gpu">CPU + RAM + GPU</option><option value="hybrid">CPU + GPU hybrid</option><option value="cpu+ram">CPU + RAM</option><option value="cpu">CPU</option></select></label></div>
+    {step === "complete" && <section className="installer-complete"><CheckCircle2 size={24}/><div><h2>Model setup checks complete</h2><p>The model is registered, the configuration was applied, and BhramaEngine returned text for a smoke-test prompt. This verifies a basic generation path, not model quality or long-context performance.</p><button className="installer-ghost-button" onClick={() => setStep("select")}>Choose another model</button></div></section>}
+    <div className="installer-config-controls"><label>Context length<select value={contextSize} onChange={e => setContextSize(Number(e.target.value))}><option value={2048}>2,048 tokens</option><option value={4096}>4,096 tokens</option><option value={8192}>8,192 tokens</option><option value={16384}>16,384 tokens</option></select></label><label>Inference placement<select value={mode} onChange={e => setMode(e.target.value)}><option value="auto">Automatic</option><option value="cpu">CPU</option><option value="gpu">GPU preferred</option><option value="hybrid">CPU + GPU</option><option value="cpu+ram+gpu">CPU + RAM + GPU</option><option value="cpu+ram">CPU + RAM</option><option value="cpu+ram+ssd+gpu">SSD streaming · CPU + RAM + GPU</option></select></label></div>
+    {mode === "cpu+ram+ssd+gpu" && <section className="installer-section">
+      <strong>SSD weight streaming</strong>
+      <p>FlashKV and prefetch are enabled. Large models can take minutes to respond.</p>
+      <div className="installer-config-controls">
+        <label>Staging buffers<select value={staging} onChange={e => setStaging(Number(e.target.value))}>
+          {[8, 16, 32, 64, 128, 256].map(n => <option key={n} value={n}>{n} MiB</option>)}
+        </select></label>
+        <label>Extra RAM for weights<select value={cache} onChange={e => setCache(Number(e.target.value))}>
+          {[0, 256, 512, 1024, 2048, 4096].map(n => <option key={n} value={n}>{n ? n + " MiB" : "Off"}</option>)}
+        </select></label>
+      </div>
+      <label><input type="checkbox" checked={streamCuda} onChange={e => setStreamCuda(e.target.checked)} /> Use a {staging / 2} MiB CUDA tile for streamed weights (requires an NVIDIA GPU)</label>
+    </section>}
     <footer className="installer-footer">Brahma Desk keeps model files and registry data on this device. Downloads connect to Hugging Face; model licenses and repository availability may change.</footer>
   </div>;
 }

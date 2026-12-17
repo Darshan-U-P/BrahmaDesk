@@ -1,0 +1,1635 @@
+diff --git a/BhramaEngine.cpp b/BhramaEngine.cpp
+index 23862b9..d8e7fc1 100644
+--- a/BhramaEngine.cpp
++++ b/BhramaEngine.cpp
+@@ -2011,7 +2011,7 @@ public:
+             size_t max_in = static_cast<size_t>(std::max({cfg.n_embd, cfg.q_dim, cfg.n_ff}));
+             size_t max_out = static_cast<size_t>(std::max({cfg.n_embd, cfg.q_dim, cfg.n_ff, cfg.n_vocab}));
+             constexpr size_t safety_headroom = 320ull * 1024 * 1024;
+-            constexpr size_t attention_reserve = 8ull * 1024 * 1024;
++            const size_t attention_reserve = (prefill_mode=="auto" || prefill_mode=="cuda" ? 72ull : 8ull) << 20;
+             const size_t kv_reserve = flash_kv_cfg.enabled
+                 ? (flash_kv_cfg.vram_budget_bytes ? static_cast<size_t>(flash_kv_cfg.vram_budget_bytes) : 256ull * 1024 * 1024)
+                 : 0;
+@@ -2029,11 +2029,22 @@ public:
+             }
+ 
+             size_t workspace_bytes = 0;
+-            bool workspace_ready = budget > 0 &&
+-                bhrama_cuda::alloc_scratch(max_in, max_out) &&
+-                bhrama_cuda::alloc_activations(static_cast<size_t>(cfg.n_embd), static_cast<size_t>(cfg.q_dim),
+-                    static_cast<size_t>(cfg.n_head_kv * cfg.head_dim), static_cast<size_t>(cfg.n_ff),
+-                    static_cast<size_t>(cfg.n_vocab), budget, &workspace_bytes);
++            capacity = 1;
++            if ((prefill_mode=="auto" || prefill_mode=="cuda") && flash_kv_cfg.enabled &&
++                attention_mode!=AttentionExecutionMode::CPU) {
++                size_t score_row = size_t(cfg.n_head)*cfg.max_seq_len*sizeof(float);
++                capacity = std::min({prefill_batch,prefill_chunk,128,int(std::max<size_t>(1,(64ull<<20)/score_row))});
++            }
++            bool workspace_ready = false;
++            if (budget && bhrama_cuda::alloc_scratch(max_in,max_out)) {
++                for (;;) {
++                    const size_t n = capacity;
++                    workspace_ready = bhrama_cuda::alloc_activations(n*cfg.n_embd,n*cfg.q_dim,
++                        n*cfg.n_head_kv*cfg.head_dim,n*cfg.n_ff,cfg.n_vocab,budget,&workspace_bytes);
++                    if (workspace_ready || capacity==1) break;
++                    capacity = std::max(1,capacity/2);
++                }
++            }
+             if (!workspace_ready) bhrama_cuda::free_scratch();
+             if (workspace_ready) {
+                 size_t used = workspace_bytes;
+@@ -2427,6 +2438,24 @@ public:
+         for (int i = 0; i < n; ++i) dst[i] += b_f32[i];
+     }
+ 
++    static void print_prefetch(const KVCache& cache) {
++        auto* flash = dynamic_cast<bhrama::flash_kv::FlashKVCacheStorage*>(cache.storage.get());
++        if (!flash || !flash->config().prefetch_stats) return;
++        auto p = flash->prefetch_statistics();
++        auto st = flash->get_statistics();
++        std::cerr << "PREFETCH attempts=" << p.attempted << " queued=" << p.total_requests
++                  << " resident=" << p.resident << " duplicates=" << p.duplicate_requests_avoided
++                  << " cancelled=" << p.cancelled_prefetches << " failed=" << p.failed_prefetches
++                  << " rejected=" << p.rejected << " reads=" << p.reads << " read_bytes=" << p.ssd_bytes_loaded
++                  << " read_ms=" << p.read_ms << " staging_ms=" << p.staging_ms
++                  << " transfers=" << p.transfers << " transfer_bytes=" << p.vram_bytes_staged
++                  << " all_kv_h2d_ms=" << p.transfer_ms << " inflight=" << p.inflight << " peak=" << p.peak_inflight
++                  << " transfer_failures=" << p.transfer_failures << " useful=" << p.useful_prefetches
++                  << " wasted=" << p.wasted_prefetches << " demand=" << p.demand << " late=" << p.late
++                  << " blocked_ssd_ms=" << p.blocked_ssd_ms << " blocked_h2d_ms=" << p.blocked_h2d_ms
++                  << " kv_wait_ms=" << st.staging_ms << " lookups=" << st.lookups << " hits=" << st.hits << "\n";
++    }
++
+     mutable double attention_wall_ms = 0;
+     mutable std::ofstream checkpoints;
+     bool capture(int pos, const float* data, int n, bool device = false) const {
+@@ -2445,7 +2474,11 @@ public:
+         return true;
+     }
+ 
+-    void forward_into(int token, int pos, KVCache& cache, ForwardScratch& s) const {
++    struct RetryChunk {};
++    mutable std::vector<float> prompt_rows;
++    mutable double write_ms=0, attention_kernel_ms=0;
++    void forward_into(int token, int pos, KVCache& cache, ForwardScratch& s,
++                      const int* rows=nullptr, int batch=1, bool cpu=false, bool final=true) const {
+         const int dim = cfg.n_embd;
+         const int q_dim = cfg.q_dim;
+         const int kv_dim = cfg.n_head_kv * cfg.head_dim;
+@@ -2460,19 +2493,27 @@ public:
+         float* hb = s.hb.data();
+         float* hb2 = s.hb2.data();
+ 
+-        dequantize_row(tok_embd->row_ptr(token), tok_embd->type, x, dim);
++        if (batch>1) {
++            prompt_rows.resize(size_t(batch)*dim);
++            x = prompt_rows.data();
++            for (int i=0;i<batch;++i)
++                dequantize_row(tok_embd->row_ptr(rows[i]),tok_embd->type,x+size_t(i)*dim,dim);
++        } else dequantize_row(tok_embd->row_ptr(token), tok_embd->type, x, dim);
+         capture(pos, x, dim);
+ 
+ #ifdef BHRAMA_USE_CUDA
+         bool activation_on_device = false;
+-        if (gpu_layers_offloaded > 0) {
++        if (!cpu && gpu_layers_offloaded > 0) {
+             auto* d_x = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::X));
+-            activation_on_device = d_x && bhrama_cuda::upload(d_x, x, static_cast<size_t>(dim));
++            activation_on_device = d_x && bhrama_cuda::upload(d_x, x, size_t(batch)*dim);
+             if (!activation_on_device) throw std::runtime_error("Failed to upload token activation to CUDA workspace");
+         }
+ #endif
+ 
++        auto* predictor = flash_kv_cfg.enable_prefetch ?
++            dynamic_cast<bhrama::flash_kv::FlashKVCacheStorage*>(cache.storage.get()) : nullptr;
+         for (int l = 0; l < cfg.n_layer; ++l) {
++            if (predictor) predictor->schedule(l, pos, attention_mode == AttentionExecutionMode::CPU ? 0 : gpu_layers_offloaded);
+             const auto& lw = layers[l];
+ #ifdef BHRAMA_USE_CUDA
+             if (activation_on_device && l < gpu_layers_offloaded) {
+@@ -2484,32 +2525,41 @@ public:
+                 auto* d_v = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::V));
+                 auto* d_hb = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::HB));
+                 auto* d_hb2 = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::HB2));
+-                bool ok = bhrama_cuda::rms_norm_device(d_xb, d_x, static_cast<const float*>(lw.d_attn_norm), dim, 1, cfg.rms_eps) &&
++                bool ok = bhrama_cuda::rms_norm_device(d_xb, d_x, static_cast<const float*>(lw.d_attn_norm), dim, batch, cfg.rms_eps) &&
+                     capture(pos, d_xb, dim, true) &&
+-                    bhrama_cuda::matmul_vec_device(lw.d_wq, static_cast<int>(lw.wq->type), cfg.q_dim, dim, lw.wq->row_bytes(), d_xb, d_q) &&
+-                    bhrama_cuda::matmul_vec_device(lw.d_wk, static_cast<int>(lw.wk->type), kv_dim, dim, lw.wk->row_bytes(), d_xb, d_k) &&
+-                    bhrama_cuda::matmul_vec_device(lw.d_wv, static_cast<int>(lw.wv->type), kv_dim, dim, lw.wv->row_bytes(), d_xb, d_v);
++                    bhrama_cuda::matmul_vec_device(lw.d_wq, static_cast<int>(lw.wq->type), cfg.q_dim, dim, lw.wq->row_bytes(), d_xb, d_q,batch) &&
++                    bhrama_cuda::matmul_vec_device(lw.d_wk, static_cast<int>(lw.wk->type), kv_dim, dim, lw.wk->row_bytes(), d_xb, d_k,batch) &&
++                    bhrama_cuda::matmul_vec_device(lw.d_wv, static_cast<int>(lw.wv->type), kv_dim, dim, lw.wv->row_bytes(), d_xb, d_v,batch);
+                 capture(pos, d_q, q_dim, true);
+                 capture(pos, d_k, kv_dim, true);
+                 capture(pos, d_v, kv_dim, true);
+-                if (ok && lw.d_bq) ok = bhrama_cuda::add_bias_device(d_q, static_cast<const float*>(lw.d_bq), static_cast<size_t>(q_dim));
+-                if (ok && lw.d_bk) ok = bhrama_cuda::add_bias_device(d_k, static_cast<const float*>(lw.d_bk), static_cast<size_t>(kv_dim));
+-                if (ok && lw.d_bv) ok = bhrama_cuda::add_bias_device(d_v, static_cast<const float*>(lw.d_bv), static_cast<size_t>(kv_dim));
+-                if (ok && lw.d_q_norm) ok = bhrama_cuda::rms_norm_device(d_q, d_q, static_cast<const float*>(lw.d_q_norm), cfg.head_dim, cfg.n_head, cfg.rms_eps);
+-                if (ok && lw.d_k_norm) ok = bhrama_cuda::rms_norm_device(d_k, d_k, static_cast<const float*>(lw.d_k_norm), cfg.head_dim, cfg.n_head_kv, cfg.rms_eps);
++                if (ok && lw.d_bq) ok = bhrama_cuda::add_bias_device(d_q, static_cast<const float*>(lw.d_bq), static_cast<size_t>(q_dim),batch);
++                if (ok && lw.d_bk) ok = bhrama_cuda::add_bias_device(d_k, static_cast<const float*>(lw.d_bk), static_cast<size_t>(kv_dim),batch);
++                if (ok && lw.d_bv) ok = bhrama_cuda::add_bias_device(d_v, static_cast<const float*>(lw.d_bv), static_cast<size_t>(kv_dim),batch);
++                if (ok && lw.d_q_norm) ok = bhrama_cuda::rms_norm_device(d_q, d_q, static_cast<const float*>(lw.d_q_norm), cfg.head_dim, batch*cfg.n_head, cfg.rms_eps);
++                if (ok && lw.d_k_norm) ok = bhrama_cuda::rms_norm_device(d_k, d_k, static_cast<const float*>(lw.d_k_norm), cfg.head_dim, batch*cfg.n_head_kv, cfg.rms_eps);
+                 const int half = cfg.head_dim / 2;
+                 const auto* d_cos = static_cast<const float*>(d_rope_cos) + static_cast<size_t>(pos) * half;
+                 const auto* d_sin = static_cast<const float*>(d_rope_sin) + static_cast<size_t>(pos) * half;
+-                if (ok) ok = bhrama_cuda::rope_device(d_q, d_cos, d_sin, cfg.n_head, cfg.head_dim, cfg.neox_rope) &&
+-                             bhrama_cuda::rope_device(d_k, d_cos, d_sin, cfg.n_head_kv, cfg.head_dim, cfg.neox_rope);
++                if (ok) ok = bhrama_cuda::rope_device(d_q, d_cos, d_sin, cfg.n_head, cfg.head_dim, cfg.neox_rope,batch) &&
++                             bhrama_cuda::rope_device(d_k, d_cos, d_sin, cfg.n_head_kv, cfg.head_dim, cfg.neox_rope,batch);
+                 capture(pos, d_q, q_dim, true);
+                 capture(pos, d_k, kv_dim, true);
+ 
+                 auto* flash = dynamic_cast<bhrama::flash_kv::FlashKVCacheStorage*>(cache.storage.get());
+                 auto attention_start = std::chrono::steady_clock::now();
++                bhrama::cuda_attention::AttentionTiming timing{};
+                 bool direct = ok && flash && attention_mode != AttentionExecutionMode::CPU &&
+                     flash->run_cuda_attention(l, d_q, cfg.n_head, cfg.n_head_kv, cfg.head_dim,
+-                                              pos+1, d_xb2, nullptr, d_k, d_v);
++                                              pos+batch, d_xb2, rows && prefill_stats ? &timing : nullptr, d_k, d_v,batch);
++                if (rows) {
++                    write_ms += timing.write_ms;
++                    attention_kernel_ms += timing.kernel_ms;
++                }
++                if (!direct && batch>1) {
++                    if (!ok) throw std::runtime_error("CUDA batched projection failed");
++                    throw RetryChunk{};
++                }
+                 if (!direct) {
+                     float* k_dst = cache.k_ptr(l, pos);
+                     float* v_dst = cache.v_ptr(l, pos);
+@@ -2562,21 +2612,21 @@ public:
+                     std::chrono::steady_clock::now()-attention_start).count();
+                 ok = (direct || bhrama_cuda::upload(d_xb2, s.xb2.data(), static_cast<size_t>(q_dim))) &&
+                     capture(pos, d_xb2, q_dim, true) &&
+-                    bhrama_cuda::matmul_vec_device(lw.d_wo, static_cast<int>(lw.wo->type), dim, q_dim, lw.wo->row_bytes(), d_xb2, d_xb) &&
++                    bhrama_cuda::matmul_vec_device(lw.d_wo, static_cast<int>(lw.wo->type), dim, q_dim, lw.wo->row_bytes(), d_xb2, d_xb,batch) &&
+                     capture(pos, d_xb, dim, true) &&
+-                    bhrama_cuda::add_device(d_x, d_x, d_xb, static_cast<size_t>(dim)) &&
++                    bhrama_cuda::add_device(d_x, d_x, d_xb, size_t(batch)*dim) &&
+                     capture(pos, d_x, dim, true) &&
+-                    bhrama_cuda::rms_norm_device(d_xb, d_x, static_cast<const float*>(lw.d_ffn_norm), dim, 1, cfg.rms_eps) &&
++                    bhrama_cuda::rms_norm_device(d_xb, d_x, static_cast<const float*>(lw.d_ffn_norm), dim, batch, cfg.rms_eps) &&
+                     capture(pos, d_xb, dim, true) &&
+-                    bhrama_cuda::matmul_vec_device(lw.d_w_gate, static_cast<int>(lw.w_gate->type), cfg.n_ff, dim, lw.w_gate->row_bytes(), d_xb, d_hb) &&
++                    bhrama_cuda::matmul_vec_device(lw.d_w_gate, static_cast<int>(lw.w_gate->type), cfg.n_ff, dim, lw.w_gate->row_bytes(), d_xb, d_hb,batch) &&
+                     capture(pos, d_hb, cfg.n_ff, true) &&
+-                    bhrama_cuda::matmul_vec_device(lw.d_w_up, static_cast<int>(lw.w_up->type), cfg.n_ff, dim, lw.w_up->row_bytes(), d_xb, d_hb2) &&
++                    bhrama_cuda::matmul_vec_device(lw.d_w_up, static_cast<int>(lw.w_up->type), cfg.n_ff, dim, lw.w_up->row_bytes(), d_xb, d_hb2,batch) &&
+                     capture(pos, d_hb2, cfg.n_ff, true) &&
+-                    bhrama_cuda::silu_mul_device(d_hb, d_hb2, static_cast<size_t>(cfg.n_ff)) &&
++                    bhrama_cuda::silu_mul_device(d_hb, d_hb2, size_t(batch)*cfg.n_ff) &&
+                     capture(pos, d_hb, cfg.n_ff, true) &&
+-                    bhrama_cuda::matmul_vec_device(lw.d_w_down, static_cast<int>(lw.w_down->type), dim, cfg.n_ff, lw.w_down->row_bytes(), d_hb, d_xb) &&
++                    bhrama_cuda::matmul_vec_device(lw.d_w_down, static_cast<int>(lw.w_down->type), dim, cfg.n_ff, lw.w_down->row_bytes(), d_hb, d_xb,batch) &&
+                     capture(pos, d_xb, dim, true) &&
+-                    bhrama_cuda::add_device(d_x, d_x, d_xb, static_cast<size_t>(dim));
++                    bhrama_cuda::add_device(d_x, d_x, d_xb, size_t(batch)*dim);
+                 if (!ok) throw std::runtime_error("CUDA FFN/residual pipeline failed in layer " + std::to_string(l));
+                 capture(pos, d_x, dim, true);
+                 continue;
+@@ -2594,9 +2644,9 @@ public:
+             float* k_dst = cache.k_ptr(l, pos);
+             float* v_dst = cache.v_ptr(l, pos);
+             if (!k_dst || !v_dst || !cache.acquire(l, pos)) throw std::runtime_error("KV write failed");
+-            matmul(q,     lw.wq, xb, lw.d_wq);
+-            matmul(k_dst, lw.wk, xb, lw.d_wk);
+-            matmul(v_dst, lw.wv, xb, lw.d_wv);
++            matmul(q,     lw.wq, xb, cpu ? nullptr : lw.d_wq);
++            matmul(k_dst, lw.wk, xb, cpu ? nullptr : lw.d_wk);
++            matmul(v_dst, lw.wv, xb, cpu ? nullptr : lw.d_wv);
+             capture(pos, q, q_dim);
+             capture(pos, k_dst, kv_dim);
+             capture(pos, v_dst, kv_dim);
+@@ -2626,7 +2676,7 @@ public:
+             std::fill(s.xb2.begin(), s.xb2.end(), 0.0f);
+ #ifdef BHRAMA_USE_CUDA
+             bool used_gpu_attention = false;
+-            if (attention_mode != AttentionExecutionMode::CPU) {
++            if (!cpu && attention_mode != AttentionExecutionMode::CPU) {
+                 auto* flash = dynamic_cast<bhrama::flash_kv::FlashKVCacheStorage*>(cache.storage.get());
+                 if (flash && flash->run_cuda_attention(l, q, cfg.n_head, cfg.n_head_kv, cfg.head_dim,
+                                                        pos + 1, s.gpu_att.data())) {
+@@ -2687,34 +2737,35 @@ public:
+ #endif
+ 
+             capture(pos, xb2, q_dim);
+-            matmul(xb, lw.wo, xb2, lw.d_wo);
++            matmul(xb, lw.wo, xb2, cpu ? nullptr : lw.d_wo);
+             capture(pos, xb, dim);
+             for (int i = 0; i < dim; ++i) x[i] += xb[i];
+             capture(pos, x, dim);
+ 
+             rms_norm_f32(xb, x, lw.ffn_norm_f32.data(), dim, cfg.rms_eps);
+             capture(pos, xb, dim);
+-            matmul(hb,  lw.w_gate, xb, lw.d_w_gate);
++            matmul(hb,  lw.w_gate, xb, cpu ? nullptr : lw.d_w_gate);
+             capture(pos, hb, cfg.n_ff);
+-            matmul(hb2, lw.w_up,   xb, lw.d_w_up);
++            matmul(hb2, lw.w_up,   xb, cpu ? nullptr : lw.d_w_up);
+             capture(pos, hb2, cfg.n_ff);
+             for (int i = 0; i < cfg.n_ff; ++i) {
+                 float sv = hb[i] / (1.0f + std::exp(-hb[i])); // SiLU
+                 hb[i] = sv * hb2[i];
+             }
+             capture(pos, hb, cfg.n_ff);
+-            matmul(xb, lw.w_down, hb, lw.d_w_down);
++            matmul(xb, lw.w_down, hb, cpu ? nullptr : lw.d_w_down);
+             capture(pos, xb, dim);
+             for (int i = 0; i < dim; ++i) x[i] += xb[i];
+             capture(pos, x, dim);
+         }
+ 
+ #ifdef BHRAMA_USE_CUDA
++        if (!final) return;
+         if (activation_on_device && d_output_weight && d_output_norm) {
+             auto* d_xb = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::XB));
+             auto* d_logits = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::LOGITS));
+             if (!bhrama_cuda::rms_norm_device(d_xb,
+-                    static_cast<const float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::X)),
++                    static_cast<const float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::X))+size_t(batch-1)*dim,
+                     static_cast<const float*>(d_output_norm), dim, 1, cfg.rms_eps) ||
+                 !bhrama_cuda::matmul_vec_device(d_output_weight, static_cast<int>(output_weight->type),
+                     cfg.n_vocab, dim, output_weight->row_bytes(), d_xb, d_logits) ||
+@@ -2725,13 +2776,13 @@ public:
+             return;
+         }
+         if (activation_on_device && !bhrama_cuda::download(x,
+-                static_cast<const float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::X)),
++                static_cast<const float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::X))+size_t(batch-1)*dim,
+                 static_cast<size_t>(dim)))
+             throw std::runtime_error("Failed to download final GPU activation");
+ #endif
+         rms_norm_f32(x, x, output_norm_f32.data(), dim, cfg.rms_eps);
+         capture(pos, x, dim);
+-        matmul(s.logits.data(), output_weight, x, d_output_weight);
++        matmul(s.logits.data(), output_weight, x, cpu ? nullptr : d_output_weight);
+         capture(pos, s.logits.data(), cfg.n_vocab);
+     }
+ 
+@@ -2810,6 +2861,34 @@ public:
+         return candidates.back().second;
+     }
+ 
++    std::string prefill_mode = "reference";
++    int prefill_batch = 64, prefill_chunk = 64, capacity = 1;
++    bool prefill_stats = false;
++
++    void prefill(const std::vector<int>& tokens, int& pos, KVCache& cache, ForwardScratch& scratch) const {
++        int limit=1, chunks=0, retries=0, largest=0;
++        write_ms = attention_kernel_ms = 0;
++#ifdef BHRAMA_USE_CUDA
++        if (gpu_layers_offloaded==cfg.n_layer && d_output_weight && d_output_norm) limit=capacity;
++#endif
++        while (pos<int(tokens.size())) {
++            const int n=std::min(limit,int(tokens.size())-pos);
++            try {
++                forward_into(tokens[pos],pos,cache,scratch,tokens.data()+pos,n,prefill_mode=="cpu",
++                             limit==1 || pos+n==int(tokens.size()));
++            } catch (const RetryChunk&) {
++                limit=std::max(1,n/2);
++                ++retries;
++                continue;
++            }
++            pos+=n;
++            ++chunks;
++            largest=std::max(largest,n);
++        }
++        if (prefill_stats) std::cerr<<"PREFILL chunks="<<chunks<<" max_batch="<<largest<<" retries="<<retries
++            <<" kv_write_ms="<<write_ms<<" attention_kernel_ms="<<attention_kernel_ms<<"\n";
++    }
++
+     bool generate(
+         const std::string& prompt,
+         int max_tokens,
+@@ -2830,7 +2909,7 @@ public:
+         const bool report = std::getenv("BHRAMA_METRICS") != nullptr;
+         auto before = cached_kv_.storage->get_statistics();
+         bhrama_cuda::Profile m;
+-        m.counts_only = true;
++        m.counts_only = std::getenv("BHRAMA_PROFILE")==nullptr;
+         struct ResetProfile { ~ResetProfile() { bhrama_cuda::profile(nullptr); } } reset_profile;
+         if (report) bhrama_cuda::profile(&m);
+         attention_wall_ms = 0;
+@@ -2853,18 +2932,19 @@ public:
+             if (prefix_len > 0 && prefix_len < max_prompt) {
+                 // Keep all prefix_len KV entries; evaluate from prefix_len
+             } else if (prefix_len == max_prompt && prefix_len > 0) {
+-                scratch_.logits = cached_logits_;
++                if (cached_tokens_.size()==max_prompt) scratch_.logits = cached_logits_;
++                else --prefix_len;
+             }
+         }
+ 
+         int pos = static_cast<int>(prefix_len);
+         std::vector<int> history(prompt_tokens.begin(), prompt_tokens.begin() + max_prompt);
+         auto prompt_start = std::chrono::steady_clock::now();
+-        for (size_t i = prefix_len; i < max_prompt; ++i) {
+-            forward_into(prompt_tokens[i], pos, cached_kv_, scratch_);
+-            ++pos;
+-        }
++        prefill(history,pos,cached_kv_,scratch_);
+         double prompt_s = std::chrono::duration<double>(std::chrono::steady_clock::now()-prompt_start).count();
++#ifdef BHRAMA_USE_CUDA
++        if(report && prefill_stats && !m.counts_only && !m.failed) std::cerr<<"PROFILE prompt_kernel_ms="<<m.kernel_ms+attention_kernel_ms<<"\n";
++#endif
+         cached_tokens_ = history;
+         cached_logits_ = scratch_.logits;
+ 
+@@ -2880,7 +2960,7 @@ public:
+ #ifdef BHRAMA_USE_CUDA
+         if (report) {
+             auto st = cached_kv_.storage->get_statistics();
+-            std::cerr << "METRICS prompt=" << max_prompt-prefix_len << " prompt_s=" << prompt_s
++            std::cerr << "METRICS length=" << max_prompt << " prompt=" << max_prompt-prefix_len << " prompt_s=" << prompt_s
+                       << " h2d=" << m.h2d+st.h2d-before.h2d << " d2h=" << m.d2h+st.d2h-before.d2h
+                       << " hits=" << st.hits-before.hits << " lookups=" << st.lookups-before.lookups
+                       << " direct=" << st.direct-before.direct << " staging_ms=" << st.staging_ms-before.staging_ms
+@@ -2888,6 +2968,7 @@ public:
+                       << " reads=" << st.restorations-before.restorations << "\n";
+         }
+ #endif
++        if (flash_kv_cfg.prefetch_stats) print_prefetch(cached_kv_);
+         return true;
+         } catch (const std::exception& e) {
+             std::cerr << "[BhramaEngine] inference failed: " << e.what() << "\n";
+@@ -3151,7 +3232,9 @@ int main(int argc, char** argv) {
+     int max_tokens = 128;
+     int ngl = -1;
+     std::string load_mode = "auto";
+-    std::string attention_backend = "auto";
++    std::string attention_backend = "auto", prefill_mode="reference";
++    int prefill_batch=64, prefill_chunk=128;
++    bool prefill_stats=false;
+     std::string ssd_cache_dir;
+     bhrama::flash_kv::BhramaFlashKVConfig flash_kv_cfg;
+ #ifdef BHRAMA_CPU_DIAGNOSTICS
+@@ -3197,6 +3280,32 @@ int main(int argc, char** argv) {
+             next(attention_backend);
+         } else if (arg == "--ssd-cache-dir") {
+             next(ssd_cache_dir);
++        } else if (arg=="--prefill-mode") {
++            next(prefill_mode);
++            if (prefill_mode!="reference" && prefill_mode!="cpu" && prefill_mode!="auto" && prefill_mode!="cuda") return 1;
++        } else if (arg=="--prefill-stats") {
++            prefill_stats=true;
++        } else if (arg=="--prefill-batch-size" || arg=="--prefill-chunk-size") {
++            int n=0;
++            next_int(n);
++            if (n<1 || n>4096) return 1;
++            (arg=="--prefill-batch-size" ? prefill_batch : prefill_chunk)=n;
++        } else if (arg == "--kv-prefetch") {
++            std::string mode;
++            next(mode);
++            if (mode != "on" && mode != "off") return 1;
++            flash_kv_cfg.enable_prefetch = mode == "on";
++        } else if (arg == "--kv-prefetch-stats") {
++            flash_kv_cfg.prefetch_stats = true;
++        } else if (arg == "--kv-prefetch-lookahead" || arg == "--kv-prefetch-max-inflight" ||
++                   arg == "--kv-prefetch-vram-mb" || arg == "--kv-prefetch-ram-mb") {
++            int n = 0;
++            next_int(n);
++            if (n < 1 || n > 4096) return 1;
++            if (arg == "--kv-prefetch-lookahead") flash_kv_cfg.prefetch_lookahead_layers = n;
++            else if (arg == "--kv-prefetch-max-inflight") flash_kv_cfg.prefetch_inflight = n;
++            else if (arg == "--kv-prefetch-vram-mb") flash_kv_cfg.prefetch_vram = uint64_t(n)<<20;
++            else flash_kv_cfg.prefetch_ram = uint64_t(n)<<20;
+         } else if (arg == "--flash-kv") {
+             flash_kv_cfg.enabled = true;
+         } else if (arg == "--flash-kv-vram-mb") {
+@@ -3234,6 +3343,10 @@ int main(int argc, char** argv) {
+     }
+ 
+     bhrama::TransformerEngine engine;
++    engine.prefill_mode=prefill_mode;
++    engine.prefill_stats=prefill_stats;
++    engine.prefill_batch=prefill_batch;
++    engine.prefill_chunk=prefill_chunk;
+     engine.flash_kv_cfg = flash_kv_cfg;
+     if (attention_backend == "cpu") engine.attention_mode = bhrama::AttentionExecutionMode::CPU;
+     else if (attention_backend == "cuda") engine.attention_mode = bhrama::AttentionExecutionMode::CUDA;
+@@ -3256,6 +3369,32 @@ int main(int argc, char** argv) {
+ #endif
+ 
+ #ifdef BHRAMA_USE_CUDA
++    if (const char* path = std::getenv("BHRAMA_CHECK_PREFILL")) {
++        auto& cache=engine.cached_kv_;
++        cache.init(engine.cfg,engine.flash_kv_cfg);
++        std::ofstream out(path,std::ios::binary);
++        std::vector<int> tokens;
++        int pos=0;
++        for(int n : {1,7,16,17,34,67,99,127}) {
++            if(n>engine.cfg.max_seq_len) return 2;
++            while(int(tokens.size())<n) tokens.push_back((100+31*int(tokens.size()))%engine.cfg.n_vocab);
++            engine.prefill(tokens,pos,cache,engine.scratch_);
++            out.write(reinterpret_cast<const char*>(engine.scratch_.logits.data()),engine.cfg.n_vocab*sizeof(float));
++        }
++        const auto bytes=sizeof(float)*engine.cfg.n_head_kv*engine.cfg.head_dim;
++        for(int l=0;l<engine.cfg.n_layer;++l) for(int t=0;t<pos;++t) {
++            if(!cache.acquire(l,t)) return 3;
++            for(auto ptr : {cache.k_ptr_read(l,t),cache.v_ptr_read(l,t)}) {
++                if(!ptr) return 3;
++                out.write(reinterpret_cast<const char*>(ptr),bytes);
++            }
++            cache.release(l,t);
++        }
++        out.close();
++        cache.reset();
++        engine.release_gpu();
++        return out ? 0 : 4;
++    }
+     if (const char* count = std::getenv("BHRAMA_VALIDATE_TOKENS")) {
+         const int n = std::stoi(count);
+         if (n < 1 || n > engine.cfg.max_seq_len) return 2;
+@@ -3279,6 +3418,7 @@ int main(int argc, char** argv) {
+                   << " direct=" << st.direct << " table_and_kv_h2d=" << st.h2d << " kv_d2h=" << st.d2h << " H2D=" << m.h2d << " uploads=" << m.uploads << " upload_ms=" << m.upload_ms
+                   << " D2H=" << m.d2h << " downloads=" << m.downloads << " download_ms=" << m.download_ms
+                   << " kernels=" << m.kernels << " kernel_ms=" << m.kernel_ms << " wait_ms=" << m.wait_ms << "\n";
++        engine.print_prefetch(cache);
+         cache.reset();
+         engine.release_gpu();
+         return m.failed || bhrama_cuda::activation_bytes() != 0 ? 4 : 0;
+diff --git a/BhramaEngine_cuda.cu b/BhramaEngine_cuda.cu
+index 8792dda..0ce3ecc 100644
+--- a/BhramaEngine_cuda.cu
++++ b/BhramaEngine_cuda.cu
+@@ -54,7 +54,7 @@ static size_t g_activation_bytes = 0;
+ 
+ __global__ void add_bias_kernel(float* x, const float* bias, size_t n) {
+     const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+-    if (i < n) x[i] += bias[i];
++    if (i < n) x[blockIdx.y*n+i] += bias[i];
+ }
+ 
+ __global__ void add_kernel(float* dst, const float* a, const float* b, size_t n) {
+@@ -97,7 +97,9 @@ __global__ void rope_kernel(float* values, const float* cos_row, const float* si
+     if (pair >= pairs) return;
+     const int head = pair / half;
+     const int i = pair - head * half;
+-    float* h = values + head * head_dim;
++    cos_row += blockIdx.y * half;
++    sin_row += blockIdx.y * half;
++    float* h = values + (blockIdx.y*n_heads + head) * head_dim;
+     const int i0 = neox_style ? i : 2 * i;
+     const int i1 = neox_style ? i + half : 2 * i + 1;
+     const float x0 = h[i0], x1 = h[i1], c = cos_row[i], s = sin_row[i];
+@@ -131,7 +133,7 @@ __device__ __forceinline__ float warp_reduce_sum(float val) {
+ }
+ 
+ // One warp (32 threads) computes one output row.
+-template <int WARPS_PER_BLOCK>
++template <int WARPS_PER_BLOCK, int TILE=1>
+ __global__ void kernel_gemv(
+     const uint8_t* __restrict__ W,
+     int ggml_type,
+@@ -139,13 +141,16 @@ __global__ void kernel_gemv(
+     int64_t cols,
+     size_t row_bytes,
+     const float* __restrict__ x,
+-    float* __restrict__ out
++    float* __restrict__ out, int batch=1
+ ) {
+     int warp_id = threadIdx.x >> 5;
+     int lane = threadIdx.x & 31;
+     int64_t row = static_cast<int64_t>(blockIdx.x) * WARPS_PER_BLOCK + warp_id;
+     if (row >= rows) return;
+ 
++    const int first = blockIdx.y*TILE;
++    x += size_t(first)*cols;
++    float sums[TILE] = {};
+     const uint8_t* row_ptr = W + static_cast<size_t>(row) * row_bytes;
+     float sum = 0.0f;
+ 
+@@ -207,7 +212,11 @@ __global__ void kernel_gemv(
+                 uint8_t qbyte = qs[k * 32 + lane];
+                 float w0 = d * sc1 * static_cast<float>(qbyte & 0xF) - dmin * m1;
+                 float w1 = d * sc2 * static_cast<float>(qbyte >> 4)  - dmin * m2;
+-                sum += w0 * xb[k * 64 + lane] + w1 * xb[k * 64 + 32 + lane];
++                #pragma unroll
++                for (int j=0; j<TILE; ++j) {
++                    const float* in = xb + (first+j < batch ? j*cols : 0);
++                    sums[j] += w0*in[k*64+lane] + w1*in[k*64+32+lane];
++                }
+             }
+         }
+     } else if (ggml_type == 14) { // Q6_K (256 weights per block, 32 lanes -> 8 elements/lane)
+@@ -232,16 +241,24 @@ __global__ void kernel_gemv(
+                 int8_t q3 = static_cast<int8_t>((qlh[lane +  0] >> 4)  | (((qhh[lane] >> 4) & 3) << 4)) - 32;
+                 int8_t q4 = static_cast<int8_t>((qlh[lane + 32] >> 4)  | (((qhh[lane] >> 6) & 3) << 4)) - 32;
+ 
+-                sum += d * (sch[is + 0] * q1 * xh[lane +  0] +
+-                            sch[is + 2] * q2 * xh[lane + 32] +
+-                            sch[is + 4] * q3 * xh[lane + 64] +
+-                            sch[is + 6] * q4 * xh[lane + 96]);
++                #pragma unroll
++                for (int j=0; j<TILE; ++j) {
++                    const float* in = xh + (first+j < batch ? j*cols : 0);
++                    sums[j] += d * (sch[is + 0] * q1 * in[lane +  0] +
++                            sch[is + 2] * q2 * in[lane + 32] +
++                            sch[is + 4] * q3 * in[lane + 64] +
++                            sch[is + 6] * q4 * in[lane + 96]);
++                }
+             }
+         }
+     }
+ 
+-    sum = warp_reduce_sum(sum);
+-    if (lane == 0) out[row] = sum;
++    if (ggml_type != 12 && ggml_type != 14) sums[0] = sum;
++    #pragma unroll
++    for (int j=0; j<TILE; ++j) {
++        float result = warp_reduce_sum(sums[j]);
++        if (!lane && first+j < batch) out[(first+j)*rows+row] = result;
++    }
+ }
+ 
+ bool init(size_t* free_bytes_out, size_t* total_bytes_out, char* device_name_out, size_t name_cap) {
+@@ -346,11 +363,11 @@ bool download(float* host_dst, const void* device_src, size_t count) {
+     return cudaMemcpy(host_dst, device_src, count * sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess;
+ }
+ 
+-bool add_bias_device(float* device_values, const float* device_bias, size_t count) {
++bool add_bias_device(float* device_values, const float* device_bias, size_t count, int batch) {
+     if (!count) return true;
+     if (!device_values || !device_bias) return false;
+     Sample sample;
+-    add_bias_kernel<<<static_cast<unsigned>((count + 255) / 256), 256>>>(device_values, device_bias, count);
++    add_bias_kernel<<<dim3((count+255)/256,batch), 256>>>(device_values, device_bias, count);
+     return cudaGetLastError() == cudaSuccess;
+ }
+ 
+@@ -363,11 +380,11 @@ bool rms_norm_device(float* device_out, const float* device_x, const float* devi
+ }
+ 
+ bool rope_device(float* device_values, const float* device_cos, const float* device_sin,
+-                 int n_heads, int head_dim, bool neox_style) {
++                 int n_heads, int head_dim, bool neox_style, int batch) {
+     if (!device_values || !device_cos || !device_sin || n_heads <= 0 || head_dim <= 0 || (head_dim & 1)) return false;
+     const int pairs = n_heads * (head_dim / 2);
+     Sample sample;
+-    rope_kernel<<<(pairs + 255) / 256, 256>>>(device_values, device_cos, device_sin, n_heads, head_dim, neox_style);
++    rope_kernel<<<dim3((pairs+255)/256,batch), 256>>>(device_values, device_cos, device_sin, n_heads, head_dim, neox_style);
+     return cudaGetLastError() == cudaSuccess;
+ }
+ 
+@@ -433,15 +450,20 @@ bool matmul_vec(
+ 
+ bool matmul_vec_device(
+     const void* d_weight, int ggml_type, int64_t rows, int64_t cols, size_t row_bytes,
+-    const float* d_x, float* d_out
++    const float* d_x, float* d_out, int batch
+ ) {
+     if (!d_weight || !d_x || !d_out || rows <= 0 || cols <= 0 || !supports_ggml_type(ggml_type)) return false;
+     constexpr int WARPS_PER_BLOCK = 4;
+     const int threads = WARPS_PER_BLOCK * 32;
+     const int blocks = static_cast<int>((rows + WARPS_PER_BLOCK - 1) / WARPS_PER_BLOCK);
+     Sample sample;
+-    kernel_gemv<WARPS_PER_BLOCK><<<blocks, threads>>>(
+-        static_cast<const uint8_t*>(d_weight), ggml_type, rows, cols, row_bytes, d_x, d_out);
++    if (batch > 1 && (ggml_type == 12 || ggml_type == 14)) {
++        kernel_gemv<WARPS_PER_BLOCK,8><<<dim3(blocks,(batch+7)/8),threads>>>(
++            static_cast<const uint8_t*>(d_weight),ggml_type,rows,cols,row_bytes,d_x,d_out,batch);
++    } else {
++        kernel_gemv<WARPS_PER_BLOCK><<<dim3(blocks,batch),threads>>>(
++            static_cast<const uint8_t*>(d_weight),ggml_type,rows,cols,row_bytes,d_x,d_out,batch);
++    }
+     return cudaGetLastError() == cudaSuccess;
+ }
+ 
+diff --git a/BhramaEngine_cuda.cuh b/BhramaEngine_cuda.cuh
+index 2a8ee0d..f7e0702 100644
+--- a/BhramaEngine_cuda.cuh
++++ b/BhramaEngine_cuda.cuh
+@@ -24,16 +24,16 @@ void* activation_buffer(ActivationSlot slot);
+ size_t activation_bytes() noexcept;
+ bool upload(void* device_dst, const float* host_src, size_t count);
+ bool download(float* host_dst, const void* device_src, size_t count);
+-bool add_bias_device(float* device_values, const float* device_bias, size_t count);
++bool add_bias_device(float* device_values, const float* device_bias, size_t count, int batch=1);
+ bool rms_norm_device(float* device_out, const float* device_x, const float* device_norm,
+                      int row_width, int rows, float epsilon);
+ bool rope_device(float* device_values, const float* device_cos, const float* device_sin,
+-                 int n_heads, int head_dim, bool neox_style);
++                 int n_heads, int head_dim, bool neox_style, int batch=1);
+ bool add_device(float* device_dst, const float* device_a, const float* device_b, size_t count);
+ bool silu_mul_device(float* device_a, const float* device_b, size_t count);
+ bool matmul_vec_device(
+     const void* d_weight, int ggml_type, int64_t rows, int64_t cols, size_t row_bytes,
+-    const float* d_x, float* d_out
++    const float* d_x, float* d_out, int batch=1
+ );
+ bool synchronize();
+ void free_scratch();
+diff --git a/backends/cuda/attention.cu b/backends/cuda/attention.cu
+index 2aeaeb8..37ad9ae 100644
+--- a/backends/cuda/attention.cu
++++ b/backends/cuda/attention.cu
+@@ -25,7 +25,11 @@ __global__ void attention_scores_kernel(
+ ) {
+     const int token = static_cast<int>(blockIdx.x);
+     const int head = static_cast<int>(blockIdx.y);
+-    if (token >= context_len || head >= n_heads) return;
++    const int query_row = blockIdx.z;
++    const int visible = context_len - gridDim.z + query_row + 1;
++    if (token >= visible || head >= n_heads) return;
++    query += size_t(query_row)*n_heads*head_dim;
++    scores += size_t(query_row)*n_heads*context_len;
+     const int kv_head = head / (n_heads / n_kv_heads);
+     const int local_token = token % block_tokens;
+     const float* block = blocks[token / block_tokens];
+@@ -46,6 +50,21 @@ __global__ void attention_scores_kernel(
+     if (threadIdx.x == 0) scores[head * context_len + token] = partial[0] * scale;
+ }
+ 
++// One warp per 128-wide key. Match the tree of the 256-thread reference.
++__global__ void prefill_scores128(const float* query, const float* const* blocks, float* scores,
++                                 int heads, int kv_heads, int block_tokens, int length, float scale) {
++    const int head=blockIdx.y, row=blockIdx.z, lane=threadIdx.x%32;
++    const int t=blockIdx.x*8+threadIdx.x/32;
++    if (t>=length-int(gridDim.z)+1+row) return;
++    const float* k=blocks[t/block_tokens]+((t%block_tokens)*kv_heads+head/(heads/kv_heads))*128+lane;
++    const float* q=query+(row*heads+head)*128+lane;
++    const float a=__fmul_rn(q[0],k[0])+__fmul_rn(q[64],k[64]);
++    const float b=__fmul_rn(q[32],k[32])+__fmul_rn(q[96],k[96]);
++    float v=a+b;
++    for(int d=16;d;d/=2) v+=__shfl_down_sync(0xffffffff,v,d);
++    if(!lane) scores[(row*heads+head)*length+t]=v*scale;
++}
++
+ __global__ void attention_values_kernel(
+     const float* scores,
+     const float* const* blocks,
+@@ -60,7 +79,10 @@ __global__ void attention_values_kernel(
+     const int head = static_cast<int>(blockIdx.x);
+     if (head >= n_heads) return;
+     const int kv_head = head / (n_heads / n_kv_heads);
+-    const float* head_scores = scores + head * context_len;
++    const int query_row = blockIdx.y;
++    const float* head_scores = scores + (size_t(query_row)*n_heads+head)*context_len;
++    output += size_t(query_row)*n_heads*head_dim;
++    context_len -= gridDim.y-1-query_row;
+ 
+     float max_score = -FLT_MAX;
+     for (int token = 0; token < context_len; ++token) max_score = fmaxf(max_score, head_scores[token]);
+@@ -92,6 +114,7 @@ struct CUDAAttentionEngine::Impl {
+     int max_blocks = 0;
+     size_t device_bytes = 0;
+     bool initialized = false;
++    size_t score_capacity = 0;
+ 
+     float* h_query = nullptr;
+     const float** h_blocks = nullptr;
+@@ -101,6 +124,7 @@ struct CUDAAttentionEngine::Impl {
+     float* d_scores = nullptr;
+     float* d_output = nullptr;
+     cudaStream_t stream = nullptr;
++    cudaEvent_t write_start = nullptr, write_end = nullptr;
+     cudaEvent_t h2d_start = nullptr, h2d_end = nullptr;
+     cudaEvent_t kernel_start = nullptr, kernel_end = nullptr;
+     cudaEvent_t d2h_start = nullptr, d2h_end = nullptr;
+@@ -135,6 +159,7 @@ bool CUDAAttentionEngine::initialize(int n_heads, int n_kv_heads, int head_dim,
+         cudaMalloc(&p.d_scores, score_count * sizeof(float)) != cudaSuccess ||
+         cudaMalloc(&p.d_output, q_count * sizeof(float)) != cudaSuccess ||
+         cudaStreamCreateWithFlags(&p.stream, cudaStreamNonBlocking) != cudaSuccess ||
++        cudaEventCreate(&p.write_start)!=cudaSuccess || cudaEventCreate(&p.write_end)!=cudaSuccess ||
+         cudaEventCreate(&p.h2d_start) != cudaSuccess || cudaEventCreate(&p.h2d_end) != cudaSuccess ||
+         cudaEventCreate(&p.kernel_start) != cudaSuccess || cudaEventCreate(&p.kernel_end) != cudaSuccess ||
+         cudaEventCreate(&p.d2h_start) != cudaSuccess || cudaEventCreate(&p.d2h_end) != cudaSuccess) {
+@@ -144,6 +169,7 @@ bool CUDAAttentionEngine::initialize(int n_heads, int n_kv_heads, int head_dim,
+     }
+     p.device_bytes = (q_count * 2 + static_cast<size_t>(p.max_blocks) * sizeof(float*) / sizeof(float) +
+                       score_count) * sizeof(float);
++    p.score_capacity = score_count;
+     p.initialized = true;
+     return true;
+ }
+@@ -154,7 +180,7 @@ bool CUDAAttentionEngine::run(
+     size_t num_blocks,
+     int context_len,
+     float* output_host,
+-    AttentionTiming* timing, const float* key, const float* value
++    AttentionTiming* timing, const float* key, const float* value, int batch
+ ) {
+     auto& p = *impl_;
+     if (!p.initialized || !query_host || !kv_block_device_ptrs || !output_host || context_len <= 0 ||
+@@ -166,18 +192,43 @@ bool CUDAAttentionEngine::run(
+     const size_t q_count = static_cast<size_t>(p.n_heads) * p.head_dim;
+     const size_t ptr_bytes = num_blocks * sizeof(float*);
+     const bool direct = key != nullptr;
+-    if (direct != (value != nullptr)) return false;
++    if (direct != (value != nullptr) || batch<1 || batch>context_len || (!direct && batch!=1)) return false;
++    const size_t scores = size_t(batch)*p.n_heads*context_len;
++    if (scores > p.score_capacity) {
++        if (scores > (64ull<<20)/sizeof(float)) return false;
++        const size_t target = std::min<size_t>(size_t(batch)*p.max_context*p.n_heads,(64ull<<20)/sizeof(float));
++        float* larger = nullptr;
++        if (cudaMalloc(&larger,target*sizeof(float)) != cudaSuccess) {
++            cudaGetLastError();
++            return false;
++        }
++        cudaFree(p.d_scores);
++        p.d_scores = larger;
++        p.device_bytes += (target-p.score_capacity)*sizeof(float);
++        p.score_capacity = target;
++    }
+     const int kv_dim = p.n_kv_heads * p.head_dim;
+     if (direct) {
+         // The activation producer uses the default stream. The completion event below
+         // protects both persistent slots and the pinned block table until return.
+-        auto dst = const_cast<float*>(kv_block_device_ptrs[num_blocks-1])
+-                 + size_t((context_len-1) % p.block_tokens) * kv_dim;
+         if (cudaEventRecord(p.kernel_start, nullptr) != cudaSuccess ||
+-            cudaStreamWaitEvent(p.stream, p.kernel_start, 0) != cudaSuccess ||
+-            cudaMemcpyAsync(dst, key, kv_dim*sizeof(float), cudaMemcpyDeviceToDevice, p.stream) != cudaSuccess ||
+-            cudaMemcpyAsync(dst + size_t(p.block_tokens)*kv_dim, value, kv_dim*sizeof(float),
+-                            cudaMemcpyDeviceToDevice, p.stream) != cudaSuccess) {
++            cudaStreamWaitEvent(p.stream,p.kernel_start,0) != cudaSuccess) return false;
++        if (timing && cudaEventRecord(p.write_start,p.stream)!=cudaSuccess) return false;
++        for (int row=0; row<batch;) {
++            const int pos = context_len-batch+row;
++            const int offset = pos%p.block_tokens;
++            const int count = std::min(batch-row,p.block_tokens-offset);
++            float* dst = const_cast<float*>(kv_block_device_ptrs[pos/p.block_tokens])+size_t(offset)*kv_dim;
++            const size_t bytes = size_t(count)*kv_dim*sizeof(float);
++            if (cudaMemcpyAsync(dst,key+size_t(row)*kv_dim,bytes,cudaMemcpyDeviceToDevice,p.stream)!=cudaSuccess ||
++                cudaMemcpyAsync(dst+size_t(p.block_tokens)*kv_dim,value+size_t(row)*kv_dim,bytes,
++                                cudaMemcpyDeviceToDevice,p.stream)!=cudaSuccess) {
++                cudaStreamSynchronize(p.stream);
++                return false;
++            }
++            row += count;
++        }
++        if (timing && cudaEventRecord(p.write_end,p.stream)!=cudaSuccess) {
+             cudaStreamSynchronize(p.stream);
+             return false;
+         }
+@@ -193,10 +244,13 @@ bool CUDAAttentionEngine::run(
+     }
+ 
+     constexpr int threads = 256;
+-    attention_scores_kernel<<<dim3(context_len, p.n_heads), threads, 0, p.stream>>>(
++    if (batch>1 && p.head_dim==128)
++        prefill_scores128<<<dim3((context_len+7)/8,p.n_heads,batch),threads,0,p.stream>>>(
++            query_host,p.d_blocks,p.d_scores,p.n_heads,p.n_kv_heads,p.block_tokens,context_len,rsqrtf(128.f));
++    else attention_scores_kernel<<<dim3(context_len, p.n_heads,batch), threads, 0, p.stream>>>(
+         direct ? query_host : p.d_query, p.d_blocks, p.d_scores, p.n_heads, p.n_kv_heads, p.head_dim, kv_dim,
+         p.block_tokens, context_len, rsqrtf(static_cast<float>(p.head_dim)));
+-    attention_values_kernel<<<p.n_heads, threads, 0, p.stream>>>(
++    attention_values_kernel<<<dim3(p.n_heads,batch), threads, 0, p.stream>>>(
+         p.d_scores, p.d_blocks, direct ? output_host : p.d_output, p.n_heads, p.n_kv_heads, p.head_dim, kv_dim,
+         p.block_tokens, context_len);
+     if (cudaGetLastError() != cudaSuccess || cudaEventRecord(p.kernel_end, p.stream) != cudaSuccess ||
+@@ -216,6 +270,9 @@ bool CUDAAttentionEngine::run(
+         if (cudaEventElapsedTime(&h2d, p.h2d_start, p.h2d_end) != cudaSuccess ||
+             cudaEventElapsedTime(&kernel, p.kernel_start, p.kernel_end) != cudaSuccess ||
+             cudaEventElapsedTime(&d2h, p.d2h_start, p.d2h_end) != cudaSuccess) return false;
++        float write = 0;
++        if (direct && cudaEventElapsedTime(&write,p.write_start,p.write_end)!=cudaSuccess) return false;
++        timing->write_ms = write;
+         timing->h2d_ms = h2d;
+         timing->kernel_ms = kernel;
+         timing->d2h_ms = direct ? 0 : d2h;
+@@ -227,6 +284,8 @@ void CUDAAttentionEngine::shutdown() {
+     if (!impl_) return;
+     auto& p = *impl_;
+     if (p.stream) cudaStreamSynchronize(p.stream);
++    if (p.write_start) cudaEventDestroy(p.write_start);
++    if (p.write_end) cudaEventDestroy(p.write_end);
+     if (p.h2d_start) cudaEventDestroy(p.h2d_start);
+     if (p.h2d_end) cudaEventDestroy(p.h2d_end);
+     if (p.kernel_start) cudaEventDestroy(p.kernel_start);
+diff --git a/backends/cuda/attention.cuh b/backends/cuda/attention.cuh
+index 7a449d8..265557f 100644
+--- a/backends/cuda/attention.cuh
++++ b/backends/cuda/attention.cuh
+@@ -7,6 +7,7 @@
+ namespace bhrama::cuda_attention {
+ 
+ struct AttentionTiming {
++    double write_ms = 0.0;
+     double h2d_ms = 0.0;
+     double kernel_ms = 0.0;
+     double d2h_ms = 0.0;
+@@ -30,7 +31,7 @@ public:
+         float* output_host,
+         AttentionTiming* timing = nullptr,
+         // When supplied, Q, K, V and output are device pointers on the default stream.
+-        const float* key = nullptr, const float* value = nullptr
++        const float* key = nullptr, const float* value = nullptr, int batch = 1
+     );
+     void shutdown();
+     bool is_initialized() const noexcept;
+diff --git a/core/kv_cache/kv_cache_storage.hpp b/core/kv_cache/kv_cache_storage.hpp
+index 6de1102..1e9a49b 100644
+--- a/core/kv_cache/kv_cache_storage.hpp
++++ b/core/kv_cache/kv_cache_storage.hpp
+@@ -15,6 +15,9 @@ struct BhramaFlashKVConfig {
+     uint64_t ssd_budget_bytes         = 4ULL * 1024 * 1024 * 1024;
+     std::filesystem::path cache_directory;
+     bool     enable_async_io          = true;
++    bool prefetch_stats = false;
++    int prefetch_inflight = 4;
++    uint64_t prefetch_ram = 8ull << 20, prefetch_vram = 8ull << 20;
+     bool     enable_prefetch          = false;
+     bool     enable_lru_eviction      = true;
+     int32_t  prefetch_lookahead_layers = 1;
+diff --git a/storage/bhrama_flash_kv/async_io.cpp b/storage/bhrama_flash_kv/async_io.cpp
+index a9e2240..2910549 100644
+--- a/storage/bhrama_flash_kv/async_io.cpp
++++ b/storage/bhrama_flash_kv/async_io.cpp
+@@ -107,7 +107,7 @@ std::optional<IORequestStatus> AsyncIOScheduler::get_request_status(uint64_t req
+     return it->second->status;
+ }
+ 
+-IOResult AsyncIOScheduler::wait(uint64_t request_id) {
++IOResult AsyncIOScheduler::wait(uint64_t request_id, bool consume) {
+     std::shared_ptr<RequestState> req;
+     {
+         std::lock_guard<std::mutex> lock(mtx_);
+@@ -124,6 +124,10 @@ IOResult AsyncIOScheduler::wait(uint64_t request_id) {
+     IOResult res;
+     res.request_id = req->request_id;
+     res.status = req->status;
++    if (consume) {
++        std::lock_guard<std::mutex> lock(mtx_);
++        requests_.erase(request_id);
++    }
+     res.data = req->payload;
+     res.bytes_transferred = req->bytes_transferred;
+     res.error = req->error;
+@@ -222,16 +226,18 @@ void AsyncIOScheduler::worker_loop() {
+         std::string err;
+ 
+         if (req->type == IORequestType::READ_BLOCK) {
+-            req->payload.resize(req->read_capacity);
+-            size_t out_bytes = 0;
+-            ok = ssd_.read_block(req->block_id, req->payload.data(), req->read_capacity, &out_bytes);
+-            if (ok) {
+-                req->payload.resize(out_bytes);
+-                req->bytes_transferred = out_bytes;
+-            } else {
+-                req->payload.clear();
+-                err = "SSD read_block failed";
+-            }
++            try {
++                req->payload.resize(req->read_capacity);
++                size_t out_bytes = 0;
++                ok = ssd_.read_block(req->block_id, req->payload.data(), req->read_capacity, &out_bytes);
++                if (ok) {
++                    req->payload.resize(out_bytes);
++                    req->bytes_transferred = out_bytes;
++                } else {
++                    req->payload.clear();
++                    err = "SSD read_block failed";
++                }
++            } catch (const std::bad_alloc&) { ok = false; err = "SSD allocation failed"; }
+         } else if (req->type == IORequestType::WRITE_BLOCK) {
+             ok = ssd_.write_block(req->write_meta, req->payload.data(), req->payload.size(), req->dtype);
+             if (ok) {
+diff --git a/storage/bhrama_flash_kv/async_io.hpp b/storage/bhrama_flash_kv/async_io.hpp
+index 9ddb1fd..d31aac4 100644
+--- a/storage/bhrama_flash_kv/async_io.hpp
++++ b/storage/bhrama_flash_kv/async_io.hpp
+@@ -89,7 +89,7 @@ public:
+     uint64_t submit_flush(IOPriority priority = IOPriority::LOW);
+ 
+     std::optional<IORequestStatus> get_request_status(uint64_t request_id) const;
+-    IOResult wait(uint64_t request_id);
++    IOResult wait(uint64_t request_id, bool consume = false);
+     bool cancel(uint64_t request_id);
+     AsyncIOStats get_statistics() const;
+     void shutdown();
+diff --git a/storage/bhrama_flash_kv/eviction_manager.cpp b/storage/bhrama_flash_kv/eviction_manager.cpp
+index 29f95c5..9ab503a 100644
+--- a/storage/bhrama_flash_kv/eviction_manager.cpp
++++ b/storage/bhrama_flash_kv/eviction_manager.cpp
+@@ -89,6 +89,7 @@ bool EvictionManager::evict_lru_one(uint64_t* evicted_block_id) {
+     block_mgr_.set_tier_and_state(victim_id, MemoryTier::SSD, BlockState::ON_SSD);
+     block_mgr_.release_host_buffer(victim_id);
+     tier_mgr_.record_eviction(true);
++    if (on_spill) on_spill(victim_id);
+     if (evicted_block_id) *evicted_block_id = victim_id;
+     return true;
+ }
+diff --git a/storage/bhrama_flash_kv/eviction_manager.hpp b/storage/bhrama_flash_kv/eviction_manager.hpp
+index 0db11d0..8496ae7 100644
+--- a/storage/bhrama_flash_kv/eviction_manager.hpp
++++ b/storage/bhrama_flash_kv/eviction_manager.hpp
+@@ -5,6 +5,7 @@
+ #include "ssd_backend.hpp"
+ 
+ #include <atomic>
++#include <functional>
+ #include <cstdint>
+ #include <mutex>
+ #include <unordered_map>
+@@ -19,6 +20,8 @@ public:
+         SSDStorageBackend& ssd_backend
+     );
+ 
++    std::function<void(uint64_t)> on_spill;
++
+     // Record a thread-safe access sequence update for LRU ordering.
+     // Returns false if block is currently evicting or missing.
+     bool touch(uint64_t block_id);
+diff --git a/storage/bhrama_flash_kv/flash_kv.cpp b/storage/bhrama_flash_kv/flash_kv.cpp
+index 349c4fb..963d4af 100644
+--- a/storage/bhrama_flash_kv/flash_kv.cpp
++++ b/storage/bhrama_flash_kv/flash_kv.cpp
+@@ -32,6 +32,7 @@ bool FlashKVCacheStorage::initialize(int n_layer, int max_seq_len, int kv_dim) {
+ 
+     // Clean up any previous state
+     if (initialized_) {
++        stop_predictions();
+         eviction_mgr_.reset();
+ #ifdef BHRAMA_USE_CUDA
+         if (attention_tx_) attention_tx_->shutdown();
+@@ -88,19 +89,170 @@ bool FlashKVCacheStorage::initialize(int n_layer, int max_seq_len, int kv_dim) {
+     }
+ 
+     eviction_mgr_ = std::make_unique<EvictionManager>(*block_mgr_, *tier_mgr_, *ssd_);
++    if (cfg_.enable_prefetch) {
++        io_ = std::make_unique<AsyncIOScheduler>(*ssd_);
++        if (io_->initialize()) {
++            CUDATransferEngine* tx = nullptr;
++#ifdef BHRAMA_USE_CUDA
++            tx = cuda_tx_.get();
++#endif
++            pending_.reserve(cfg_.prefetch_inflight);
++            extra_ = {};
++            pf_ = std::make_unique<PrefetchEngine>(*block_mgr_, *tier_mgr_, *eviction_mgr_, *io_, tx);
++            PrefetchConfig options;
++            options.max_pending_requests = cfg_.prefetch_inflight;
++            options.max_prefetched_bytes = cfg_.prefetch_ram;
++            options.managed = true;
++            options.stage_to_vram = tx != nullptr;
++            pf_->configure(options);
++            eviction_mgr_->on_spill = [this](uint64_t id) { discard(id); };
++        }
++    }
+     initialized_ = true;
+     return true;
+ }
+ 
++void FlashKVCacheStorage::stop_predictions() {
++    if (pf_) {
++        pf_->cancel_all();
++        while (!pending_.empty()) finish_prediction(pending_.back(), true);
++        pf_.reset();
++    }
++    io_.reset();
++}
++
++PrefetchStats FlashKVCacheStorage::prefetch_statistics() const {
++    std::lock_guard lock(mtx_);
++    auto st = pf_ ? pf_->get_statistics() : PrefetchStats{};
++#ifdef BHRAMA_USE_CUDA
++    if (cuda_tx_) st.transfer_ms = cuda_tx_->get_statistics().h2d_latency_ms;
++#endif
++    st.rejected += extra_.rejected;
++    st.demand += extra_.demand;
++    st.late += extra_.late;
++    st.resident += extra_.resident;
++    st.attempted += extra_.resident + extra_.rejected;
++    if (io_) st.read_ms = io_->get_statistics().avg_read_latency_ms * st.reads;
++    return st;
++}
++
++bool FlashKVCacheStorage::can_stage() const {
++    auto bytes = block_mgr_->bytes_per_block();
++    return (pending_.size()+1)*bytes <= cfg_.prefetch_vram &&
++           tier_mgr_->can_fit(MemoryTier::VRAM,(pending_.size()+2)*bytes);
++}
++
++void FlashKVCacheStorage::discard(uint64_t id) {
++    if (!pf_) return;
++    auto state = pf_->get_state(id);
++    if (state == PrefetchState::AVAILABLE_IN_RAM || state == PrefetchState::AVAILABLE_IN_VRAM)
++        pf_->notify_evicted(id);
++}
++
++void FlashKVCacheStorage::finish_prediction(uint64_t id, bool wait) {
++    auto it = std::find(pending_.begin(), pending_.end(), id);
++    if (it == pending_.end()) return;
++    auto state = pf_->poll(id, false);
++    if (wait && (state == PrefetchState::QUEUED || state == PrefetchState::READING_FROM_SSD ||
++                 state == PrefetchState::TRANSFERRING_TO_VRAM)) {
++        ++extra_.late;
++        state = pf_->poll(id,true);
++    }
++    if (state == PrefetchState::QUEUED || state == PrefetchState::READING_FROM_SSD ||
++        state == PrefetchState::TRANSFERRING_TO_VRAM) return;
++    pending_.erase(it);
++#ifdef BHRAMA_USE_CUDA
++    if (state == PrefetchState::AVAILABLE_IN_VRAM) {
++        auto allocation = pf_->take_device(id);
++        auto meta = block_mgr_->get_metadata(id);
++        auto ptr = cuda_tx_->get_device_ptr(allocation);
++        if (ptr && meta && meta->tier == MemoryTier::RAM && !meta->ref_count &&
++            tier_mgr_->move_block(id,MemoryTier::VRAM)) {
++            block_mgr_->release_host_buffer(id);
++            block_mgr_->set_device_ptr(id,ptr);
++            block_mgr_->set_tier_and_state(id,MemoryTier::VRAM,BlockState::ALLOCATED);
++            device_blocks_.emplace(id,DeviceBlock{allocation});
++        } else {
++            cuda_tx_->release_device_block(allocation);
++            pf_->notify_evicted(id);
++        }
++    }
++#endif
++    if (state == PrefetchState::FAILED || state == PrefetchState::CANCELLED) pf_->notify_evicted(id);
++}
++
++void FlashKVCacheStorage::consumed(uint64_t id) {
++    if (pf_ && pf_->consume_block(id)) pf_->notify_evicted(id);
++}
++
++void FlashKVCacheStorage::schedule(int layer, int pos, int gpu_layers) {
++    std::lock_guard lock(mtx_);
++    if (!pf_ || !valid_pos(layer,pos)) return;
++    for (size_t i = pending_.size(); i; --i) finish_prediction(pending_[i-1], false);
++    const auto bytes = block_mgr_->bytes_per_block();
++    const auto tiers = tier_mgr_->stats();
++    if (!tiers.ssd_blocks && (!gpu_layers || !tiers.ram_blocks)) {
++        if (gpu_layers == n_layer_) extra_.resident += uint64_t(block_start_for(pos)/cfg_.block_size_tokens) *
++            std::min(n_layer_-1-layer,cfg_.prefetch_lookahead_layers);
++        return;
++    }
++    for (int next = layer+1; next<n_layer_ && next-layer<=cfg_.prefetch_lookahead_layers; ++next) {
++        for (int t=0; t<block_start_for(pos); t+=cfg_.block_size_tokens) {
++            if (pending_.size() >= size_t(cfg_.prefetch_inflight)) return;
++            auto id = block_mgr_->find_block_id(next,t);
++            if (!id) continue;
++            auto meta = block_mgr_->get_metadata(*id);
++            if (!meta) continue;
++            if (meta->tier == MemoryTier::VRAM || (meta->tier == MemoryTier::RAM && next>=gpu_layers)) {
++                ++extra_.resident;
++                continue;
++            }
++#ifdef BHRAMA_USE_CUDA
++            // At saturation exchange one cold block for a near-term RAM request.
++            // Never preempt this layer, a pinned block or another lookahead target.
++            if (meta->tier == MemoryTier::RAM && pending_.empty() && next==layer+1 &&
++                cuda_tx_ && cfg_.enable_lru_eviction && cfg_.prefetch_vram >= bytes &&
++                !tier_mgr_->can_fit(MemoryTier::VRAM,bytes) &&
++                tier_mgr_->can_fit(MemoryTier::RAM,2*bytes) &&
++                cfg_.vram_budget_bytes/bytes > 2*(uint64_t(pos/cfg_.block_size_tokens)+1)) {
++                uint64_t victim=0, oldest=UINT64_MAX;
++                for (const auto& m : block_mgr_->snapshot_all()) {
++                    if (m.tier != MemoryTier::VRAM || m.ref_count || m.state != BlockState::ALLOCATED ||
++                        (m.layer_id >= layer && m.layer_id <= layer+cfg_.prefetch_lookahead_layers)) continue;
++                    if (m.last_access_tick < oldest) { victim=m.block_id; oldest=m.last_access_tick; }
++                }
++                if (victim && transfer_block_to_ram_locked(victim) &&
++                    pf_->prefetch_block(*id,IOPriority::HIGH)) pending_.push_back(*id);
++                return;
++            }
++#endif
++            if (meta->tier == MemoryTier::RAM && !can_stage()) {
++                ++extra_.rejected;
++                if (!tiers.ssd_blocks) return;
++                continue;
++            }
++            if (meta->tier == MemoryTier::SSD && cfg_.ram_budget_bytes &&
++                (pending_.size()+2)*bytes > cfg_.ram_budget_bytes) {
++                ++extra_.rejected;
++                continue;
++            }
++            if (pf_->prefetch_block(*id,next==layer+1 ? IOPriority::HIGH : IOPriority::LOW,next<gpu_layers && can_stage()))
++                pending_.push_back(*id);
++        }
++    }
++}
++
+ uint64_t FlashKVCacheStorage::ensure_block_in_ram(int layer, int32_t token_start, bool create_if_missing) {
+     auto existing = block_mgr_->find_block_id(layer, token_start);
+     const uint64_t blk_bytes = block_mgr_->bytes_per_block();
+ 
+     if (existing.has_value()) {
+         const uint64_t id = *existing;
++        if (pf_) finish_prediction(id, true);
+         auto meta = block_mgr_->get_metadata(id);
+         if (!meta.has_value()) return 0;
+         if (meta->tier == MemoryTier::SSD) {
++            ++extra_.demand;
+             if (!eviction_mgr_->ensure_ram_capacity(blk_bytes)) return 0;
+             if (!eviction_mgr_->restore_to_ram(id)) return 0;
+         }
+@@ -185,6 +337,7 @@ const float* FlashKVCacheStorage::k_ptr_for_read(int layer, int pos) {
+     auto meta = block_mgr_->get_metadata(id);
+     if (!meta.has_value() || !meta->host_ptr) return nullptr;
+     const size_t offset = static_cast<size_t>(pos - t_start) * static_cast<size_t>(kv_dim_);
++    if (pf_ && meta->ref_count) consumed(id);
+     return static_cast<const float*>(meta->host_ptr) + offset;
+ }
+ 
+@@ -198,6 +351,7 @@ const float* FlashKVCacheStorage::v_ptr_for_read(int layer, int pos) {
+     if (!meta.has_value() || !meta->host_ptr) return nullptr;
+     const size_t k_elems = static_cast<size_t>(cfg_.block_size_tokens) * static_cast<size_t>(kv_dim_);
+     const size_t offset = k_elems + static_cast<size_t>(pos - t_start) * static_cast<size_t>(kv_dim_);
++    if (pf_ && meta->ref_count) consumed(id);
+     return static_cast<const float*>(meta->host_ptr) + offset;
+ }
+ 
+@@ -228,6 +382,7 @@ void FlashKVCacheStorage::flush() {
+ void FlashKVCacheStorage::reset() {
+     std::lock_guard<std::mutex> lock(mtx_);
+     if (!initialized_) return;
++    stop_predictions();
+     eviction_mgr_.reset();
+ #ifdef BHRAMA_USE_CUDA
+     if (attention_tx_) attention_tx_->shutdown();
+@@ -287,7 +442,7 @@ bool FlashKVCacheStorage::run_cuda_attention(
+     int head_dim,
+     int context_len,
+     float* output,
+-    bhrama::cuda_attention::AttentionTiming* timing, const float* device_key, const float* device_value
++    bhrama::cuda_attention::AttentionTiming* timing, const float* device_key, const float* device_value, int batch
+ ) {
+     std::lock_guard<std::mutex> lock(mtx_);
+     if (!initialized_ || !cuda_tx_ || !cuda_tx_->is_initialized() || !query || !output ||
+@@ -305,6 +460,7 @@ bool FlashKVCacheStorage::run_cuda_attention(
+     }
+ 
+     const size_t block_count = static_cast<size_t>((context_len + cfg_.block_size_tokens - 1) / cfg_.block_size_tokens);
++    if (batch < 1 || batch > context_len || (batch>1 && !device_key)) return false;
+     if ((device_key == nullptr) != (device_value == nullptr)) return false;
+     if (cfg_.vram_budget_bytes && block_count > cfg_.vram_budget_bytes / block_mgr_->bytes_per_block()) return false;
+     auto start = std::chrono::steady_clock::now();
+@@ -323,16 +479,19 @@ bool FlashKVCacheStorage::run_cuda_attention(
+         const int32_t token_start = static_cast<int32_t>(i * static_cast<size_t>(cfg_.block_size_tokens));
+         auto id = block_mgr_->find_block_id(layer, token_start);
+         ++counters_.lookups;
+-        if (id && device_blocks_.count(*id)) ++counters_.hits;
+-        if (!id && device_key && i+1 == block_count && context_len-1 == token_start) {
++        if (id && device_blocks_.count(*id) && (!pf_ || pf_->get_state(*id)==PrefetchState::NOT_REQUESTED))
++            ++counters_.hits;
++        if (pf_ && id) finish_prediction(*id, true);
++        if (!id && device_key && token_start >= context_len-batch) {
+             auto created = create_device_block(layer, token_start);
+             if (created) id = created;
+         }
+         if (!id) return false;
+         auto meta = block_mgr_->get_metadata(*id);
+         if (!meta) { return false; }
+-        if (device_key && i+1 == block_count && meta->ref_count) return false;
++        if (device_key && token_start+cfg_.block_size_tokens > context_len-batch && meta->ref_count) return false;
+         if (meta->tier != MemoryTier::VRAM) {
++            ++extra_.demand;
+             if (!make_device_room()) return false;
+             // Demoting a victim can spill the target itself to SSD.
+             meta = block_mgr_->get_metadata(*id);
+@@ -357,9 +516,10 @@ bool FlashKVCacheStorage::run_cuda_attention(
+     }
+     auto ready = std::chrono::steady_clock::now();
+     counters_.staging_ms += std::chrono::duration<double,std::milli>(ready-start).count();
+-    const bool ok = attention_tx_->run(query, device_ptrs.data(), device_ptrs.size(), context_len, output, timing, device_key, device_value);
++    const bool ok = attention_tx_->run(query, device_ptrs.data(), device_ptrs.size(), context_len, output, timing, device_key, device_value, batch);
+     if (ok) {
+-        counters_.direct += device_key != nullptr;
++        if (pf_) for (auto id : pinned_ids) consumed(id);
++        counters_.direct += device_key ? batch : 0;
+         counters_.h2d += device_ptrs.size()*sizeof(float*) + (device_key ? 0 : n_heads*head_dim*sizeof(float));
+         counters_.d2h += device_key ? 0 : n_heads*head_dim*sizeof(float);
+         counters_.attention_ms += std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-ready).count();
+@@ -373,6 +533,14 @@ bool FlashKVCacheStorage::run_cuda_attention(
+ #ifdef BHRAMA_USE_CUDA
+ bool FlashKVCacheStorage::make_device_room() {
+     const auto bytes = block_mgr_->bytes_per_block();
++    if (pf_ && !pending_.empty() && !can_stage() && pf_->get_statistics().inflight) {
++        // Give demand first claim on the cache budget. Cancel farthest queued work first.
++        for (size_t i = pending_.size(); i; --i) {
++            auto id = pending_[i-1];
++            if (pf_->cancel(id) || pf_->get_state(id) == PrefetchState::TRANSFERRING_TO_VRAM)
++                finish_prediction(id,true);
++        }
++    }
+     if (tier_mgr_->can_fit(MemoryTier::VRAM, bytes)) return true;
+     if (!cfg_.enable_lru_eviction) return false;
+     uint64_t victim = 0, oldest = UINT64_MAX;
+@@ -491,6 +659,7 @@ bool FlashKVCacheStorage::transfer_block_to_ram_locked(uint64_t block_id) {
+     }
+     block_mgr_->set_device_ptr(block_id, nullptr);
+     cuda_tx_->release_device_block(alloc->second.allocation_id);
++    discard(block_id);
+     device_blocks_.erase(alloc);
+     return true;
+ }
+diff --git a/storage/bhrama_flash_kv/flash_kv.hpp b/storage/bhrama_flash_kv/flash_kv.hpp
+index 04621ed..b381fcd 100644
+--- a/storage/bhrama_flash_kv/flash_kv.hpp
++++ b/storage/bhrama_flash_kv/flash_kv.hpp
+@@ -5,6 +5,7 @@
+ #include "../../core/memory/memory_tier_manager.hpp"
+ #include "eviction_manager.hpp"
+ #include "ssd_backend.hpp"
++#include "prefetch_engine.hpp"
+ 
+ #ifdef BHRAMA_USE_CUDA
+ #include "../../backends/cuda/attention.cuh"
+@@ -33,6 +34,8 @@ public:
+     const float* v_ptr_for_read(int layer, int pos) override;
+     bool acquire_block(int layer, int token_start) override;
+     void release_block(int layer, int token_start) override;
++    void schedule(int layer, int pos, int gpu_layers);
++    PrefetchStats prefetch_statistics() const;
+     void flush() override;
+     void reset() override;
+     KVCacheStorageStats get_statistics() const override;
+@@ -51,13 +54,22 @@ public:
+         int context_len,
+         float* output,
+         bhrama::cuda_attention::AttentionTiming* timing = nullptr,
+-        const float* device_key = nullptr, const float* device_value = nullptr
++        const float* device_key = nullptr, const float* device_value = nullptr, int batch = 1
+     );
+ #endif
+ 
+     const BhramaFlashKVConfig& config() const noexcept { return cfg_; }
+ 
+ private:
++    void stop_predictions();
++    void finish_prediction(uint64_t id, bool wait);
++    void consumed(uint64_t id);
++    std::unique_ptr<AsyncIOScheduler> io_;
++    std::unique_ptr<PrefetchEngine> pf_;
++    std::vector<uint64_t> pending_;
++    PrefetchStats extra_{};
++    void discard(uint64_t id);
++    bool can_stage() const;
+     bool valid_pos(int layer, int pos) const noexcept;
+     int32_t block_start_for(int pos) const noexcept;
+     uint64_t ensure_block_in_ram(int layer, int32_t token_start, bool create_if_missing);
+diff --git a/storage/bhrama_flash_kv/prefetch_engine.cpp b/storage/bhrama_flash_kv/prefetch_engine.cpp
+index 836e795..97f1d02 100644
+--- a/storage/bhrama_flash_kv/prefetch_engine.cpp
++++ b/storage/bhrama_flash_kv/prefetch_engine.cpp
+@@ -1,6 +1,7 @@
+ #include "prefetch_engine.hpp"
+ 
+ #include <cstring>
++#include <algorithm>
+ 
+ namespace bhrama::flash_kv {
+ 
+@@ -78,13 +79,14 @@ size_t PrefetchEngine::predict_and_prefetch(int32_t current_layer, int32_t total
+     return submitted;
+ }
+ 
+-bool PrefetchEngine::prefetch_block(uint64_t block_id) {
++bool PrefetchEngine::prefetch_block(uint64_t block_id, IOPriority priority, bool promote) {
+     auto meta = block_mgr_.get_metadata(block_id);
+     if (!meta.has_value()) return false;
+ 
+     std::lock_guard<std::mutex> lock(mtx_);
+     if (!cfg_.enabled || shutting_down_) return false;
+ 
++    ++stats_.attempted;
+     auto it = entries_.find(block_id);
+     if (it != entries_.end()) {
+         const auto s = it->second.state;
+@@ -99,6 +101,7 @@ bool PrefetchEngine::prefetch_block(uint64_t block_id) {
+     // Already resident in target tier
+     if (meta->tier == MemoryTier::VRAM ||
+         (meta->tier == MemoryTier::RAM && (!cfg_.stage_to_vram || !cuda_tx_))) {
++        ++stats_.resident;
+         stats_.cache_hits += 1;
+         return false;
+     }
+@@ -109,18 +112,19 @@ bool PrefetchEngine::prefetch_block(uint64_t block_id) {
+     }
+ 
+     PrefetchEntry entry{};
++    entry.promote = promote;
+     entry.block_id = block_id;
+     entry.bytes = meta->block_bytes;
+     entry.started_at = std::chrono::steady_clock::now();
+ 
+     if (meta->tier == MemoryTier::SSD) {
+-        if (!tier_mgr_.can_fit(MemoryTier::RAM, meta->block_bytes)) {
++        if (!cfg_.managed && !tier_mgr_.can_fit(MemoryTier::RAM, meta->block_bytes)) {
+             stats_.failed_prefetches += 1;
+             entry.state = PrefetchState::FAILED;
+             entries_[block_id] = entry;
+             return false;
+         }
+-        uint64_t io_id = io_.submit_read(block_id, meta->block_bytes, cfg_.priority);
++        uint64_t io_id = io_.submit_read(block_id, meta->block_bytes, cfg_.managed ? priority : cfg_.priority);
+         if (io_id == 0) {
+             stats_.failed_prefetches += 1;
+             entry.state = PrefetchState::FAILED;
+@@ -142,9 +146,13 @@ bool PrefetchEngine::prefetch_block(uint64_t block_id) {
+             stats_.failed_prefetches += 1;
+             return false;
+         }
++        if (!meta->host_ptr || meta->ref_count || !block_mgr_.acquire_block(block_id)) return false;
++        auto start = std::chrono::steady_clock::now();
+         uint64_t p_id = cuda_tx_->allocate_pinned_host_block(meta->block_bytes);
+         uint64_t d_id = cuda_tx_->allocate_device_block(meta->block_bytes);
+         if (!p_id || !d_id) {
++            block_mgr_.release_ref(block_id);
++            ++stats_.transfer_failures;
+             if (p_id) cuda_tx_->release_pinned_host_block(p_id);
+             if (d_id) cuda_tx_->release_device_block(d_id);
+             stats_.failed_prefetches += 1;
+@@ -154,13 +162,20 @@ bool PrefetchEngine::prefetch_block(uint64_t block_id) {
+         if (meta->host_ptr && p_ptr) {
+             std::memcpy(p_ptr, meta->host_ptr, meta->block_bytes);
+         }
+-        uint64_t tx_id = cuda_tx_->copy_host_to_device_async(p_id, d_id, meta->block_bytes, &tier_mgr_, block_id);
++        stats_.staging_ms += std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
++        uint64_t tx_id = p_ptr ? cuda_tx_->copy_host_to_device_async(p_id, d_id, meta->block_bytes,
++            cfg_.managed ? nullptr : &tier_mgr_, block_id) : 0;
+         if (!tx_id) {
++            block_mgr_.release_ref(block_id);
++            ++stats_.transfer_failures;
+             cuda_tx_->release_pinned_host_block(p_id);
+             cuda_tx_->release_device_block(d_id);
+             stats_.failed_prefetches += 1;
+             return false;
+         }
++        ++stats_.transfers;
++        ++stats_.inflight;
++        stats_.peak_inflight = std::max(stats_.peak_inflight,stats_.inflight);
+         entry.pinned_alloc_id = p_id;
+         entry.dev_alloc_id = d_id;
+         entry.cuda_tx_id = tx_id;
+@@ -184,15 +199,18 @@ PrefetchState PrefetchEngine::poll(uint64_t block_id, bool wait_for_completion)
+     }
+ 
+     if (local.state == PrefetchState::QUEUED || local.state == PrefetchState::READING_FROM_SSD) {
++        auto start = std::chrono::steady_clock::now();
++        if (cfg_.managed && !wait_for_completion && !tier_mgr_.can_fit(MemoryTier::RAM,local.bytes))
++            return local.state;
+         IOResult io_res{};
+         bool ready = false;
+         if (wait_for_completion) {
+-            io_res = io_.wait(local.io_req_id);
++            io_res = io_.wait(local.io_req_id, true);
+             ready = true;
+         } else {
+             auto st = io_.get_request_status(local.io_req_id);
+             if (st.has_value() && *st != IORequestStatus::QUEUED && *st != IORequestStatus::RUNNING) {
+-                io_res = io_.wait(local.io_req_id);
++                io_res = io_.wait(local.io_req_id, true);
+                 ready = true;
+             } else if (st.has_value() && *st == IORequestStatus::RUNNING) {
+                 std::lock_guard<std::mutex> lock(mtx_);
+@@ -212,10 +230,19 @@ PrefetchState PrefetchEngine::poll(uint64_t block_id, bool wait_for_completion)
+                 e.state = PrefetchState::FAILED;
+                 stats_.failed_prefetches += 1;
+             }
+-            staged_bytes_ = (staged_bytes_ >= e.bytes) ? (staged_bytes_ - e.bytes) : 0;
+             return e.state;
+         }
+ 
++        {
++            std::lock_guard lock(mtx_);
++            ++stats_.reads;
++            stats_.ssd_bytes_loaded += local.bytes;
++            if (wait_for_completion) stats_.blocked_ssd_ms += std::chrono::duration<double,std::milli>(
++                std::chrono::steady_clock::now()-start).count();
++        }
++        start = std::chrono::steady_clock::now();
++        // Only demand may evict for a ready read. Until then the queue owns the payload.
++        if (cfg_.managed && wait_for_completion) eviction_mgr_.ensure_ram_capacity(local.bytes);
+         // Attach restored buffer to RAM
+         void* ram_buf = KVAllocator::alloc_aligned(local.bytes);
+         if (!ram_buf || !tier_mgr_.move_block(block_id, MemoryTier::RAM) ||
+@@ -229,12 +256,13 @@ PrefetchState PrefetchEngine::poll(uint64_t block_id, bool wait_for_completion)
+         }
+         std::memcpy(ram_buf, io_res.data.data(), local.bytes);
+         block_mgr_.set_tier_and_state(block_id, MemoryTier::RAM, BlockState::ALLOCATED);
++        eviction_mgr_.touch(block_id);
+ 
+         {
+             std::lock_guard<std::mutex> lock(mtx_);
+             auto& e = entries_[block_id];
+             e.state = PrefetchState::AVAILABLE_IN_RAM;
+-            stats_.ssd_bytes_loaded += local.bytes;
++            stats_.staging_ms += std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+             stats_.ram_bytes_staged += local.bytes;
+             stats_.successful_prefetches += 1;
+             record_latency_locked(e);
+@@ -243,23 +271,47 @@ PrefetchState PrefetchEngine::poll(uint64_t block_id, bool wait_for_completion)
+     }
+ 
+ #ifdef BHRAMA_USE_CUDA
++    if (local.state == PrefetchState::AVAILABLE_IN_RAM && local.promote && !wait_for_completion && cuda_tx_ &&
++        tier_mgr_.can_fit(MemoryTier::VRAM,2*local.bytes)) {
++        // Continue the same logical request. Failed promotion leaves a usable RAM copy.
++        {
++            std::lock_guard lock(mtx_);
++            entries_.erase(block_id);
++            staged_bytes_ -= local.bytes;
++        }
++        bool queued = prefetch_block(block_id);
++        std::lock_guard lock(mtx_);
++        --stats_.attempted;
++        if (queued) {
++            --stats_.total_requests;
++            --stats_.successful_prefetches;
++            return PrefetchState::TRANSFERRING_TO_VRAM;
++        }
++        entries_[block_id] = local;
++        staged_bytes_ += local.bytes;
++    }
+     if (local.state == PrefetchState::TRANSFERRING_TO_VRAM && cuda_tx_) {
++        auto start = std::chrono::steady_clock::now();
+         bool done = false;
+         bool ok = false;
+         if (wait_for_completion) {
+-            ok = cuda_tx_->wait_for_transfer(local.cuda_tx_id);
++            ok = cuda_tx_->wait_for_transfer(local.cuda_tx_id, true);
+             done = true;
+         } else {
+             auto st = cuda_tx_->get_transfer_status(local.cuda_tx_id);
+             if (st.has_value() && *st != TransferStatus::PENDING) {
+                 done = true;
+-                ok = (*st == TransferStatus::COMPLETED);
++                ok = cuda_tx_->wait_for_transfer(local.cuda_tx_id, true);
+             }
+         }
+         if (done) {
++            block_mgr_.release_ref(block_id);
+             if (local.pinned_alloc_id) cuda_tx_->release_pinned_host_block(local.pinned_alloc_id);
+             std::lock_guard<std::mutex> lock(mtx_);
+             auto& e = entries_[block_id];
++            --stats_.inflight;
++            if (wait_for_completion) stats_.blocked_h2d_ms += std::chrono::duration<double,std::milli>(
++                std::chrono::steady_clock::now()-start).count();
+             e.pinned_alloc_id = 0;
+             if (ok) {
+                 e.state = PrefetchState::AVAILABLE_IN_VRAM;
+@@ -267,6 +319,7 @@ PrefetchState PrefetchEngine::poll(uint64_t block_id, bool wait_for_completion)
+                 stats_.successful_prefetches += 1;
+                 record_latency_locked(e);
+             } else {
++                ++stats_.transfer_failures;
+                 if (e.dev_alloc_id) { cuda_tx_->release_device_block(e.dev_alloc_id); e.dev_alloc_id = 0; }
+                 e.state = PrefetchState::FAILED;
+                 stats_.failed_prefetches += 1;
+@@ -279,6 +332,15 @@ PrefetchState PrefetchEngine::poll(uint64_t block_id, bool wait_for_completion)
+     return local.state;
+ }
+ 
++uint64_t PrefetchEngine::take_device(uint64_t id) {
++    std::lock_guard lock(mtx_);
++    auto it = entries_.find(id);
++    if (it == entries_.end() || it->second.state != PrefetchState::AVAILABLE_IN_VRAM) return 0;
++    auto allocation = it->second.dev_alloc_id;
++    it->second.dev_alloc_id = 0;
++    return allocation;
++}
++
+ bool PrefetchEngine::consume_block(uint64_t block_id) {
+     std::lock_guard<std::mutex> lock(mtx_);
+     auto it = entries_.find(block_id);
+@@ -300,6 +362,8 @@ void PrefetchEngine::notify_evicted(uint64_t block_id) {
+     std::lock_guard<std::mutex> lock(mtx_);
+     auto it = entries_.find(block_id);
+     if (it != entries_.end()) {
++        if (it->second.state == PrefetchState::QUEUED || it->second.state == PrefetchState::READING_FROM_SSD ||
++            it->second.state == PrefetchState::TRANSFERRING_TO_VRAM) return;
+         if (!it->second.consumed && !it->second.wasted_counted &&
+             (it->second.state == PrefetchState::AVAILABLE_IN_RAM ||
+              it->second.state == PrefetchState::AVAILABLE_IN_VRAM)) {
+@@ -316,9 +380,9 @@ bool PrefetchEngine::cancel(uint64_t block_id) {
+     auto it = entries_.find(block_id);
+     if (it == entries_.end()) return false;
+     if (it->second.io_req_id > 0 && io_.cancel(it->second.io_req_id)) {
++        io_.wait(it->second.io_req_id, true);
+         it->second.state = PrefetchState::CANCELLED;
+         stats_.cancelled_prefetches += 1;
+-        staged_bytes_ = (staged_bytes_ >= it->second.bytes) ? (staged_bytes_ - it->second.bytes) : 0;
+         return true;
+     }
+     return false;
+@@ -340,6 +404,9 @@ void PrefetchEngine::shutdown() {
+         shutting_down_ = true;
+     }
+     cancel_all();
++    std::vector<uint64_t> drain;
++    for (auto& [id,e] : entries_) drain.push_back(id);
++    for (auto id : drain) poll(id,true);
+     std::lock_guard<std::mutex> lock(mtx_);
+     for (auto& [id, e] : entries_) {
+         if (!e.consumed && !e.wasted_counted &&
+diff --git a/storage/bhrama_flash_kv/prefetch_engine.hpp b/storage/bhrama_flash_kv/prefetch_engine.hpp
+index 9372cea..73c9263 100644
+--- a/storage/bhrama_flash_kv/prefetch_engine.hpp
++++ b/storage/bhrama_flash_kv/prefetch_engine.hpp
+@@ -38,10 +38,14 @@ struct PrefetchConfig {
+     size_t     max_pending_requests = 16;
+     uint64_t   max_prefetched_bytes = 64ULL * 1024 * 1024;
+     IOPriority priority             = IOPriority::NORMAL;
++    bool       managed = false; // FlashKV publishes the allocation after event completion.
+     bool       stage_to_vram        = true;
+ };
+ 
+ struct PrefetchStats {
++    uint64_t attempted=0, rejected=0, resident=0, reads=0, transfers=0, transfer_failures=0;
++    uint64_t inflight=0, peak_inflight=0, late=0, demand=0;
++    double read_ms=0, staging_ms=0, transfer_ms=0, blocked_ssd_ms=0, blocked_h2d_ms=0;
+     uint64_t total_requests            = 0;
+     uint64_t successful_prefetches     = 0;
+     uint64_t failed_prefetches         = 0;
+@@ -79,7 +83,8 @@ public:
+     size_t predict_and_prefetch(int32_t current_layer, int32_t total_layers, int32_t token_start);
+ 
+     // Submit a single block prefetch. Returns false if suppressed/rejected.
+-    bool prefetch_block(uint64_t block_id);
++    bool prefetch_block(uint64_t block_id, IOPriority priority = IOPriority::NORMAL, bool promote = false);
++    uint64_t take_device(uint64_t id);
+ 
+     // Advance state machine (and optionally wait for completion).
+     PrefetchState poll(uint64_t block_id, bool wait_for_completion = false);
+@@ -106,6 +111,7 @@ private:
+         uint64_t pinned_alloc_id = 0;
+         uint64_t dev_alloc_id = 0;
+         size_t   bytes = 0;
++        bool promote = false;
+         bool     consumed = false;
+         bool     wasted_counted = false;
+         std::chrono::steady_clock::time_point started_at;
+diff --git a/tests/test_prefetch_engine.cpp b/tests/test_prefetch_engine.cpp
+index 8d71088..02f865b 100644
+--- a/tests/test_prefetch_engine.cpp
++++ b/tests/test_prefetch_engine.cpp
+@@ -1,6 +1,11 @@
++#ifdef NDEBUG
++#undef NDEBUG
++#endif
+ #include "../storage/bhrama_flash_kv/prefetch_engine.hpp"
+ 
++#include "../storage/bhrama_flash_kv/flash_kv.hpp"
+ #include <cassert>
++#include <fstream>
+ #include <cstring>
+ #include <filesystem>
+ #include <iostream>
+@@ -114,6 +119,60 @@ int main() {
+         ssd.shutdown();
+     }
+ 
++    BhramaFlashKVConfig cfg;
++    cfg.enabled = cfg.enable_prefetch = true;
++    cfg.cache_directory = temp_dir/"integration";
++    cfg.vram_budget_bytes = 1;
++    cfg.ram_budget_bytes = 2*8192;
++    {
++        FlashKVCacheStorage cache(cfg);
++        for (int trial=0; trial<5; ++trial) {
++            assert(cache.initialize(4,32,64));
++            for (int l : {1,2,3}) {
++                auto ptr = cache.k_ptr_for_write(l,0);
++                assert(ptr);
++                ptr[0] = 42.f+l;
++            }
++            assert(cache.get_statistics().ssd_used_bytes==8192);
++            auto path = cfg.cache_directory/"blocks"/"block_000001.bfkv";
++            if (trial==1) std::filesystem::remove(path);
++            if (trial==2) {
++                std::fstream file(path,std::ios::binary|std::ios::in|std::ios::out);
++                file.seekp(-1,std::ios::end);
++                file.put(1);
++            }
++            cache.schedule(0,16,0);
++            assert(cache.prefetch_statistics().total_requests==1);
++            if (trial==3) { cache.reset(); continue; }
++            if (trial==4) break; // destruction with pending read
++            cache.schedule(0,16,0);
++            if (!trial) {
++                assert(cache.acquire_block(1,0));
++                assert(cache.prefetch_statistics().useful_prefetches==0);
++                assert(cache.k_ptr_for_read(1,0)[0]==43.f);
++                cache.release_block(1,0);
++                assert(cache.prefetch_statistics().useful_prefetches==1);
++            } else {
++                assert(!cache.acquire_block(1,0));
++                assert(cache.prefetch_statistics().failed_prefetches>=1);
++            }
++            cache.reset();
++        }
++    }
++#ifdef BHRAMA_USE_CUDA
++    cfg.vram_budget_bytes = 8*8192;
++    FlashKVCacheStorage gpu(cfg);
++    assert(gpu.initialize(3,32,64));
++    if (gpu.cuda_transfer_available()) {
++        gpu.k_ptr_for_write(1,0)[0]=77;
++        gpu.schedule(0,16,3);
++        assert(gpu.prefetch_statistics().transfers==1);
++        assert(gpu.k_ptr_for_read(1,0)[0]==77);
++        assert(gpu.prefetch_statistics().wasted_prefetches==1);
++        gpu.schedule(0,16,3);
++        gpu.reset();
++    }
++#endif
+     std::filesystem::remove_all(temp_dir, ec);
+     return 0;
+ }

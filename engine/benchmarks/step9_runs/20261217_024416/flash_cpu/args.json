@@ -1,0 +1,1 @@
+["build_step8_cuda/Release/BhramaEngine.exe", "-m", "C:\\Users\\ASUS\\AppData\\Roaming\\brahma-desk\\models\\Qwen2.5-3B-Instruct-Q4_K_M.gguf", "--host", "127.0.0.1", "--port", "20841", "-c", "512", "-t", "8", "-ngl", "-1", "--load-mode", "auto", "--attention-backend", "cpu", "--flash-kv", "--flash-kv-dir", "benchmarks\\step9_runs\\20261217_024416\\flash_cpu\\cache"]

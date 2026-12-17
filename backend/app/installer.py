@@ -44,13 +44,9 @@ SSD_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 REGISTRY_DB = DATA_DIR / "brahma_desk.sqlite3"
 
 PLACEMENT_OPTIONS: list[dict[str, str]] = [
-    {"id": "auto", "label": "Auto-select (Full GPU or CPU+RAM+SSD+GPU)"},
     {"id": "gpu", "label": "Full GPU"},
-    {"id": "cpu+ram+ssd+gpu", "label": "CPU + RAM + SSD + GPU"},
-    {"id": "cpu+ram+gpu", "label": "CPU + RAM + GPU"},
-    {"id": "hybrid", "label": "CPU + GPU hybrid"},
     {"id": "cpu+ram", "label": "CPU + RAM"},
-    {"id": "cpu", "label": "CPU"},
+    {"id": "cpu+ram+ssd+gpu", "label": "CPU + RAM + SSD + GPU"},
 ]
 GGUF_MAGIC = b"GGUF"
 DOWNLOADS: dict[str, dict[str, Any]] = {}
@@ -61,20 +57,20 @@ DOWNLOAD_LOCK = asyncio.Lock()
 # from Hugging Face at download time instead of trusting guessed values.
 CATALOG: list[dict[str, Any]] = [
     {
-        "id": "qwen3-4b-q4km",
-        "name": "Qwen3 4B · Q4_K_M",
-        "repo_id": "Qwen/Qwen3-4B-GGUF",
-        "filename": "Qwen3-4B-Q4_K_M.gguf",
-        "family": "Qwen3",
-        "parameters_b": 4.0,
+        "id": "qwen25-3b-q4km",
+        "name": "Qwen2.5 3B Instruct · Q4_K_M",
+        "repo_id": "bartowski/Qwen2.5-3B-Instruct-GGUF",
+        "filename": "Qwen2.5-3B-Instruct-Q4_K_M.gguf",
+        "family": "Qwen2.5",
+        "parameters_b": 3.0,
         "quantization": "Q4_K_M",
         "context_default": 8192,
-        "purpose": "General chat and reasoning",
+        "purpose": "Lightweight general assistant",
         "license": "Apache-2.0",
         "minimum_ram_gb": 8,
-        "recommended_ram_gb": 12,
-        "minimum_vram_gb": 4,
-        "recommended_vram_gb": 6,
+        "recommended_ram_gb": 10,
+        "minimum_vram_gb": 3,
+        "recommended_vram_gb": 4,
     },
     {
         "id": "qwen25-coder-7b-q4km",
@@ -92,28 +88,15 @@ CATALOG: list[dict[str, Any]] = [
         "minimum_vram_gb": 6,
         "recommended_vram_gb": 8,
     },
-    {
-        "id": "qwen25-3b-q4km",
-        "name": "Qwen2.5 3B Instruct · Q4_K_M",
-        "repo_id": "bartowski/Qwen2.5-3B-Instruct-GGUF",
-        "filename": "Qwen2.5-3B-Instruct-Q4_K_M.gguf",
-        "family": "Qwen2.5",
-        "parameters_b": 3.0,
-        "quantization": "Q4_K_M",
-        "context_default": 8192,
-        "purpose": "Lightweight general assistant",
-        "license": "Apache-2.0",
-        "minimum_ram_gb": 8,
-        "recommended_ram_gb": 10,
-        "minimum_vram_gb": 3,
-        "recommended_vram_gb": 4,
-    },
 ]
 
 class DownloadRequest(BaseModel):
     model_id: str = Field(min_length=1, max_length=100)
 
 class ConfigureRequest(BaseModel):
+    stream_cuda: bool = False
+    staging_mb: int = Field(default=32, ge=1, le=256)
+    cache_mb: int = Field(default=0, ge=0, le=4096)
     model_id: str = Field(min_length=1, max_length=100)
     context_size: int = Field(default=8192, ge=512, le=131072)
     mode: str = Field(
@@ -526,7 +509,8 @@ async def get_catalog() -> dict[str, Any]:
 async def scan_local_models() -> dict[str, Any]:
     _registry_init()
     registered = _registry_rows()
-    catalog_paths = {str(_model_path(item["id"]).resolve()).casefold() for item in CATALOG}
+    catalog_paths = {str(_model_path(item["id"]).resolve()).casefold()
+                     for item in CATALOG if item["id"] in registered}
     discovered = []
     rejected = []
     candidates: dict[str, Path] = {}
@@ -589,6 +573,13 @@ async def scan_local_models() -> dict[str, Any]:
             with path.open("rb") as stream:
                 if stream.read(4) != GGUF_MAGIC:
                     rejected.append({"filename": path.name, "reason": "GGUF magic header is missing"})
+                    continue
+            if os.getenv("BRAHMA_NATIVE_DESKTOP") == "1":
+                probe = await asyncio.to_thread(
+                    subprocess.run, [os.environ["BRAHMA_PACKAGED_LLAMA_SERVER_EXE"], "--inspect-model", str(path)],
+                    capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                if probe.returncode or b"Selected route: NATIVE" not in probe.stdout.splitlines():
+                    rejected.append({"filename": path.name, "reason": "Native GGUF validation failed"})
                     continue
             digest = await asyncio.to_thread(_sha256, path)
             model_id = "local-" + digest[:12]
@@ -871,6 +862,9 @@ async def configure_inference(request: ConfigureRequest) -> dict[str, Any]:
         "threads": max(1, min((hardware.get("cpu", {}).get("logical_cores") or os.cpu_count() or 4) - 1, 16)),
         "gpu_layers": gpu_layers,
         "ssd_cache_dir": str(SSD_CACHE_DIR),
+        "staging_mb": request.staging_mb,
+        "cache_mb": request.cache_mb,
+        "stream_cuda": request.stream_cuda and mode == "cpu+ram+ssd+gpu",
         "estimated_weight_gb": round(entry["parameters_b"] * 0.75, 2),
         "warning": "The selected settings will be tested by launching BhramaEngine and generating a short response.",
     }
@@ -896,7 +890,7 @@ async def _run_engine_v1_smoke_test(model_id: str) -> dict[str, Any]:
     if not isinstance(config, dict) or config.get("model_id") != model_id:
         raise HTTPException(status_code=409, detail="Configure this model before Engine v1 testing")
 
-    executable = os.getenv("BRAHMA_LLAMA_SERVER_EXE")
+    executable = os.getenv("BRAHMA_PACKAGED_LLAMA_SERVER_EXE") or os.getenv("BRAHMA_LLAMA_SERVER_EXE")
     if not executable:
         _registry_init()
         with sqlite3.connect(REGISTRY_DB, timeout=10) as db:

@@ -4,7 +4,7 @@
 //   - Dequantization & dot-product kernels: F32, F16, Q8_0, Q4_0, Q4_K, Q6_K
 //   - Dense decoder-only Transformer (Llama / Qwen2 / Mistral style: RMSNorm, RoPE, GQA, SwiGLU, KV-cache)
 //   - GGUF vocab tokenizer (BPE merges & SentencePiece score fallback + byte tokens)
-//   - BrahmaDesk / llama-server compatible CLI (--version, -m, --host, --port, -c, -t, -ngl, --no-webui, etc.)
+//   - BrahmaDesk / native CLI (--version, -m, --host, --port, -c, -t, -ngl, --no-webui, etc.)
 //   - WinSock2 HTTP/1.1 server: GET /health, GET /v1/models, POST /v1/chat/completions (SSE stream & JSON)
 
 #ifndef NOMINMAX
@@ -55,9 +55,19 @@
 #include "BhramaEngine_cuda.cuh"
 #endif
 
+#include "core/kv_cache/kv_cache_storage.hpp"
+#include "core/weights/gguf.hpp"
+#include "core/weights/projection_cache.hpp"
+#include <memory>
+#include <charconv>
+#include "storage/bhrama_flash_kv/flash_kv.hpp"
+#include "core/architecture/architecture_detector.hpp"
+#include "core/architecture/architecture_validator.hpp"
+#include "core/architecture/model_compatibility.hpp"
+
 namespace bhrama {
 
-static constexpr const char* ENGINE_VERSION = "BhramaEngine v0.3.0 (native-cpp20+avx2+cuda+cache)";
+static constexpr const char* ENGINE_VERSION = "BhramaEngine v0.3.1 (native-cpp20+avx2+cuda+cache)";
 
 // ---------------------------------------------------------------------------
 // Minimal JSON helpers (self-contained, zero external dependencies)
@@ -283,667 +293,42 @@ private:
 
 } // namespace json
 
-// ---------------------------------------------------------------------------
-// GGML Types & Block Formats
-// ---------------------------------------------------------------------------
-enum class GGMLType : uint32_t {
-    F32     = 0,
-    F16     = 1,
-    Q4_0    = 2,
-    Q4_1    = 3,
-    Q5_0    = 6,
-    Q5_1    = 7,
-    Q8_0    = 8,
-    Q8_1    = 9,
-    Q2_K    = 10,
-    Q3_K    = 11,
-    Q4_K    = 12,
-    Q5_K    = 13,
-    Q6_K    = 14,
-    Q8_K    = 15,
-    BF16    = 30,
-};
-
-static inline float fp16_to_fp32(uint16_t h) {
-    uint32_t sign = (static_cast<uint32_t>(h & 0x8000u)) << 16;
-    uint32_t exp  = (h & 0x7C00u) >> 10;
-    uint32_t mant = (h & 0x03FFu);
-    uint32_t bits = 0;
-    if (exp == 0) {
-        if (mant == 0) {
-            bits = sign;
-        } else {
-            exp = 1;
-            while ((mant & 0x0400u) == 0) {
-                mant <<= 1;
-                --exp;
-            }
-            mant &= 0x03FFu;
-            bits = sign | ((exp + (127 - 15)) << 23) | (mant << 13);
+static architecture::MetadataMap architecture_metadata_view(const GGUFFile& gguf) {
+    architecture::MetadataMap result;
+    result.reserve(gguf.metadata.size());
+    for (const auto& [key, value] : gguf.metadata) {
+        using architecture::MetadataValue;
+        switch (value.type) {
+            case GGUFMetaType::UINT8: case GGUFMetaType::UINT16: case GGUFMetaType::UINT32: case GGUFMetaType::UINT64:
+                result.emplace(key, MetadataValue{static_cast<int64_t>(value.u64)}); break;
+            case GGUFMetaType::INT8: case GGUFMetaType::INT16: case GGUFMetaType::INT32: case GGUFMetaType::INT64:
+                result.emplace(key, MetadataValue{value.i64}); break;
+            case GGUFMetaType::FLOAT32: case GGUFMetaType::FLOAT64:
+                result.emplace(key, MetadataValue{value.f64}); break;
+            case GGUFMetaType::BOOL:
+                result.emplace(key, MetadataValue{value.b}); break;
+            case GGUFMetaType::STRING:
+                result.emplace(key, MetadataValue{value.str}); break;
+            case GGUFMetaType::ARRAY:
+                break;
         }
-    } else if (exp == 31) {
-        bits = sign | 0x7F800000u | (mant << 13);
-    } else {
-        bits = sign | ((exp + (127 - 15)) << 23) | (mant << 13);
     }
-    float f = 0.0f;
-    std::memcpy(&f, &bits, sizeof(f));
-    return f;
+    return result;
 }
 
-static inline float bf16_to_fp32(uint16_t b) {
-    uint32_t bits = static_cast<uint32_t>(b) << 16;
-    float f = 0.0f;
-    std::memcpy(&f, &bits, sizeof(f));
-    return f;
+static std::vector<architecture::TensorDescriptor> architecture_tensor_view(const GGUFFile& gguf) {
+    std::vector<architecture::TensorDescriptor> result;
+    result.reserve(gguf.tensors.size());
+    for (const auto& [name, tensor] : gguf.tensors) {
+        architecture::TensorDescriptor descriptor;
+        descriptor.name = name;
+        descriptor.type = static_cast<int32_t>(tensor.type);
+        descriptor.dimensions.reserve(tensor.n_dims);
+        for (uint32_t i = 0; i < tensor.n_dims; ++i) descriptor.dimensions.push_back(tensor.dims[i]);
+        result.push_back(std::move(descriptor));
+    }
+    return result;
 }
-
-#pragma pack(push, 1)
-struct BlockQ4_0 {
-    uint16_t d;
-    uint8_t qs[16];
-};
-struct BlockQ8_0 {
-    uint16_t d;
-    int8_t qs[32];
-};
-struct BlockQ4_K {
-    uint16_t d;
-    uint16_t dmin;
-    uint8_t scales[12];
-    uint8_t qs[128];
-};
-struct BlockQ6_K {
-    uint8_t ql[128];
-    uint8_t qh[64];
-    int8_t scales[16];
-    uint16_t d;
-};
-#pragma pack(pop)
-
-static_assert(sizeof(BlockQ4_0) == 18, "BlockQ4_0 size");
-static_assert(sizeof(BlockQ8_0) == 34, "BlockQ8_0 size");
-static_assert(sizeof(BlockQ4_K) == 144, "BlockQ4_K size");
-static_assert(sizeof(BlockQ6_K) == 210, "BlockQ6_K size");
-
-static size_t ggml_block_size(GGMLType t) {
-    switch (t) {
-        case GGMLType::F32:  return 1;
-        case GGMLType::F16:  return 1;
-        case GGMLType::BF16: return 1;
-        case GGMLType::Q4_0: return 32;
-        case GGMLType::Q8_0: return 32;
-        case GGMLType::Q4_K: return 256;
-        case GGMLType::Q6_K: return 256;
-        default: return 0;
-    }
-}
-
-static size_t ggml_type_bytes(GGMLType t) {
-    switch (t) {
-        case GGMLType::F32:  return 4;
-        case GGMLType::F16:  return 2;
-        case GGMLType::BF16: return 2;
-        case GGMLType::Q4_0: return sizeof(BlockQ4_0);
-        case GGMLType::Q8_0: return sizeof(BlockQ8_0);
-        case GGMLType::Q4_K: return sizeof(BlockQ4_K);
-        case GGMLType::Q6_K: return sizeof(BlockQ6_K);
-        default: return 0;
-    }
-}
-
-// Dequantize one row of `n` elements into `dst`
-static void dequantize_row(const void* src, GGMLType type, float* dst, int64_t n) {
-    switch (type) {
-        case GGMLType::F32: {
-            std::memcpy(dst, src, static_cast<size_t>(n) * sizeof(float));
-            break;
-        }
-        case GGMLType::F16: {
-            const auto* p = static_cast<const uint16_t*>(src);
-            for (int64_t i = 0; i < n; ++i) dst[i] = fp16_to_fp32(p[i]);
-            break;
-        }
-        case GGMLType::BF16: {
-            const auto* p = static_cast<const uint16_t*>(src);
-            for (int64_t i = 0; i < n; ++i) dst[i] = bf16_to_fp32(p[i]);
-            break;
-        }
-        case GGMLType::Q8_0: {
-            const auto* blocks = static_cast<const BlockQ8_0*>(src);
-            int64_t nb = n / 32;
-            for (int64_t b = 0; b < nb; ++b) {
-                float d = fp16_to_fp32(blocks[b].d);
-                for (int j = 0; j < 32; ++j) {
-                    dst[b * 32 + j] = d * static_cast<float>(blocks[b].qs[j]);
-                }
-            }
-            break;
-        }
-        case GGMLType::Q4_0: {
-            const auto* blocks = static_cast<const BlockQ4_0*>(src);
-            int64_t nb = n / 32;
-            for (int64_t b = 0; b < nb; ++b) {
-                float d = fp16_to_fp32(blocks[b].d);
-                for (int j = 0; j < 16; ++j) {
-                    int x0 = (blocks[b].qs[j] & 0x0F) - 8;
-                    int x1 = (blocks[b].qs[j] >> 4) - 8;
-                    dst[b * 32 + j]      = static_cast<float>(x0) * d;
-                    dst[b * 32 + j + 16] = static_cast<float>(x1) * d;
-                }
-            }
-            break;
-        }
-        case GGMLType::Q4_K: {
-            const auto* blocks = static_cast<const BlockQ4_K*>(src);
-            int64_t nb = n / 256;
-            for (int64_t b = 0; b < nb; ++b) {
-                const float d = fp16_to_fp32(blocks[b].d);
-                const float min_val = fp16_to_fp32(blocks[b].dmin);
-                const uint8_t* q = blocks[b].qs;
-                int is = 0;
-                auto get_scale_min = [&](int j, uint8_t& sc, uint8_t& m) {
-                    if (j < 4) {
-                        sc = blocks[b].scales[j] & 63;
-                        m  = blocks[b].scales[j + 4] & 63;
-                    } else {
-                        sc = (blocks[b].scales[j + 4] & 0xF) | ((blocks[b].scales[j - 4] >> 6) << 4);
-                        m  = (blocks[b].scales[j + 4] >> 4)  | ((blocks[b].scales[j] >> 6) << 4);
-                    }
-                };
-                float* y = dst + b * 256;
-                for (int j = 0; j < 256; j += 64) {
-                    uint8_t sc1, m1, sc2, m2;
-                    get_scale_min(is + 0, sc1, m1);
-                    get_scale_min(is + 1, sc2, m2);
-                    const float d1 = d * sc1, dm1 = min_val * m1;
-                    const float d2 = d * sc2, dm2 = min_val * m2;
-                    for (int l = 0; l < 32; ++l) *y++ = d1 * (q[l] & 0xF) - dm1;
-                    for (int l = 0; l < 32; ++l) *y++ = d2 * (q[l] >> 4)  - dm2;
-                    q += 32;
-                    is += 2;
-                }
-            }
-            break;
-        }
-        case GGMLType::Q6_K: {
-            const auto* blocks = static_cast<const BlockQ6_K*>(src);
-            int64_t nb = n / 256;
-            for (int64_t b = 0; b < nb; ++b) {
-                const float d = fp16_to_fp32(blocks[b].d);
-                const uint8_t* ql = blocks[b].ql;
-                const uint8_t* qh = blocks[b].qh;
-                const int8_t* sc = blocks[b].scales;
-                float* y = dst + b * 256;
-                for (int n_blk = 0; n_blk < 256; n_blk += 128) {
-                    for (int l = 0; l < 32; ++l) {
-                        int is = l / 16;
-                        const int8_t q1 = static_cast<int8_t>((ql[l +  0] & 0xF) | (((qh[l] >> 0) & 3) << 4)) - 32;
-                        const int8_t q2 = static_cast<int8_t>((ql[l + 32] & 0xF) | (((qh[l] >> 2) & 3) << 4)) - 32;
-                        const int8_t q3 = static_cast<int8_t>((ql[l +  0] >> 4)  | (((qh[l] >> 4) & 3) << 4)) - 32;
-                        const int8_t q4 = static_cast<int8_t>((ql[l + 32] >> 4)  | (((qh[l] >> 6) & 3) << 4)) - 32;
-                        y[l +  0] = d * sc[is + 0] * q1;
-                        y[l + 32] = d * sc[is + 2] * q2;
-                        y[l + 64] = d * sc[is + 4] * q3;
-                        y[l + 96] = d * sc[is + 6] * q4;
-                    }
-                    y  += 128;
-                    ql += 64;
-                    qh += 32;
-                    sc += 8;
-                }
-            }
-            break;
-        }
-        default:
-            std::fill_n(dst, n, 0.0f);
-            break;
-    }
-}
-
-// Dot product between a quantized row `src` of type `type` and fp32 vector `x` of length `n`
-static float vec_dot_row(const void* src, GGMLType type, const float* x, int64_t n) {
-    switch (type) {
-        case GGMLType::F32: {
-            const float* w = static_cast<const float*>(src);
-#if defined(__AVX2__) || defined(_MSC_VER)
-            __m256 acc = _mm256_setzero_ps();
-            int64_t i = 0;
-            for (; i + 8 <= n; i += 8) {
-                __m256 vw = _mm256_loadu_ps(w + i);
-                __m256 vx = _mm256_loadu_ps(x + i);
-                acc = _mm256_fmadd_ps(vw, vx, acc);
-            }
-            alignas(32) float tmp8[8];
-            _mm256_store_ps(tmp8, acc);
-            float sum = tmp8[0] + tmp8[1] + tmp8[2] + tmp8[3] + tmp8[4] + tmp8[5] + tmp8[6] + tmp8[7];
-            for (; i < n; ++i) sum += w[i] * x[i];
-            return sum;
-#else
-            float sum = 0.0f;
-            for (int64_t i = 0; i < n; ++i) sum += w[i] * x[i];
-            return sum;
-#endif
-        }
-        case GGMLType::F16: {
-            const uint16_t* w = static_cast<const uint16_t*>(src);
-            float sum = 0.0f;
-            for (int64_t i = 0; i < n; ++i) sum += fp16_to_fp32(w[i]) * x[i];
-            return sum;
-        }
-        case GGMLType::BF16: {
-            const uint16_t* w = static_cast<const uint16_t*>(src);
-            float sum = 0.0f;
-            for (int64_t i = 0; i < n; ++i) sum += bf16_to_fp32(w[i]) * x[i];
-            return sum;
-        }
-        case GGMLType::Q8_0: {
-            const auto* blocks = static_cast<const BlockQ8_0*>(src);
-            int64_t nb = n / 32;
-            float sum = 0.0f;
-            for (int64_t b = 0; b < nb; ++b) {
-                float d = fp16_to_fp32(blocks[b].d);
-                float bsum = 0.0f;
-                const float* xb = x + b * 32;
-                for (int j = 0; j < 32; ++j) bsum += static_cast<float>(blocks[b].qs[j]) * xb[j];
-                sum += d * bsum;
-            }
-            return sum;
-        }
-        case GGMLType::Q4_0: {
-            const auto* blocks = static_cast<const BlockQ4_0*>(src);
-            int64_t nb = n / 32;
-            float sum = 0.0f;
-            for (int64_t b = 0; b < nb; ++b) {
-                float d = fp16_to_fp32(blocks[b].d);
-                float bsum = 0.0f;
-                const float* xb = x + b * 32;
-                for (int j = 0; j < 16; ++j) {
-                    int x0 = (blocks[b].qs[j] & 0x0F) - 8;
-                    int x1 = (blocks[b].qs[j] >> 4) - 8;
-                    bsum += static_cast<float>(x0) * xb[j] + static_cast<float>(x1) * xb[j + 16];
-                }
-                sum += d * bsum;
-            }
-            return sum;
-        }
-        case GGMLType::Q4_K: {
-            const auto* blocks = static_cast<const BlockQ4_K*>(src);
-            int64_t nb = n / 256;
-            float sum = 0.0f;
-            for (int64_t b = 0; b < nb; ++b) {
-                const float d = fp16_to_fp32(blocks[b].d);
-                const float min_val = fp16_to_fp32(blocks[b].dmin);
-                const uint8_t* q = blocks[b].qs;
-                const float* xb = x + b * 256;
-                int is = 0;
-                auto get_scale_min = [&](int j, uint8_t& sc, uint8_t& m) {
-                    if (j < 4) {
-                        sc = blocks[b].scales[j] & 63;
-                        m  = blocks[b].scales[j + 4] & 63;
-                    } else {
-                        sc = (blocks[b].scales[j + 4] & 0xF) | ((blocks[b].scales[j - 4] >> 6) << 4);
-                        m  = (blocks[b].scales[j + 4] >> 4)  | ((blocks[b].scales[j] >> 6) << 4);
-                    }
-                };
-                for (int j = 0; j < 256; j += 64) {
-                    uint8_t sc1, m1, sc2, m2;
-                    get_scale_min(is + 0, sc1, m1);
-                    get_scale_min(is + 1, sc2, m2);
-                    const float d1 = d * sc1, dm1 = min_val * m1;
-                    const float d2 = d * sc2, dm2 = min_val * m2;
-                    float s1 = 0.0f, sx1 = 0.0f;
-                    float s2 = 0.0f, sx2 = 0.0f;
-                    for (int l = 0; l < 32; ++l) {
-                        s1  += static_cast<float>(q[l] & 0xF) * xb[l];
-                        sx1 += xb[l];
-                        s2  += static_cast<float>(q[l] >> 4) * xb[l + 32];
-                        sx2 += xb[l + 32];
-                    }
-                    sum += d1 * s1 - dm1 * sx1 + d2 * s2 - dm2 * sx2;
-                    q += 32;
-                    xb += 64;
-                    is += 2;
-                }
-            }
-            return sum;
-        }
-        case GGMLType::Q6_K: {
-            const auto* blocks = static_cast<const BlockQ6_K*>(src);
-            int64_t nb = n / 256;
-            float sum = 0.0f;
-            for (int64_t b = 0; b < nb; ++b) {
-                const float d = fp16_to_fp32(blocks[b].d);
-                const uint8_t* ql = blocks[b].ql;
-                const uint8_t* qh = blocks[b].qh;
-                const int8_t* sc = blocks[b].scales;
-                const float* xb = x + b * 256;
-                float bsum = 0.0f;
-                for (int n_blk = 0; n_blk < 256; n_blk += 128) {
-                    for (int l = 0; l < 32; ++l) {
-                        int is = l / 16;
-                        const int8_t q1 = static_cast<int8_t>((ql[l +  0] & 0xF) | (((qh[l] >> 0) & 3) << 4)) - 32;
-                        const int8_t q2 = static_cast<int8_t>((ql[l + 32] & 0xF) | (((qh[l] >> 2) & 3) << 4)) - 32;
-                        const int8_t q3 = static_cast<int8_t>((ql[l +  0] >> 4)  | (((qh[l] >> 4) & 3) << 4)) - 32;
-                        const int8_t q4 = static_cast<int8_t>((ql[l + 32] >> 4)  | (((qh[l] >> 6) & 3) << 4)) - 32;
-                        bsum += sc[is + 0] * q1 * xb[l +  0]
-                              + sc[is + 2] * q2 * xb[l + 32]
-                              + sc[is + 4] * q3 * xb[l + 64]
-                              + sc[is + 6] * q4 * xb[l + 96];
-                    }
-                    xb += 128;
-                    ql += 64;
-                    qh += 32;
-                    sc += 8;
-                }
-                sum += d * bsum;
-            }
-            return sum;
-        }
-        default: {
-            thread_local std::vector<float> tmp;
-            if (static_cast<int64_t>(tmp.size()) < n) tmp.resize(static_cast<size_t>(n));
-            dequantize_row(src, type, tmp.data(), n);
-            float sum = 0.0f;
-            for (int64_t i = 0; i < n; ++i) sum += tmp[i] * x[i];
-            return sum;
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// GGUF Reader (Memory-mapped on Windows, vector fallback elsewhere)
-// ---------------------------------------------------------------------------
-enum class GGUFMetaType : uint32_t {
-    UINT8   = 0,
-    INT8    = 1,
-    UINT16  = 2,
-    INT16   = 3,
-    UINT32  = 4,
-    INT32   = 5,
-    FLOAT32 = 6,
-    BOOL    = 7,
-    STRING  = 8,
-    ARRAY   = 9,
-    UINT64  = 10,
-    INT64   = 11,
-    FLOAT64 = 12,
-};
-
-struct GGUFMetaValue {
-    GGUFMetaType type = GGUFMetaType::UINT32;
-    uint64_t u64 = 0;
-    int64_t  i64 = 0;
-    double   f64 = 0.0;
-    bool     b   = false;
-    std::string str;
-    std::vector<std::string> str_arr;
-    std::vector<float>       f32_arr;
-    std::vector<int32_t>     i32_arr;
-
-    int64_t as_int(int64_t def = 0) const {
-        switch (type) {
-            case GGUFMetaType::UINT8:
-            case GGUFMetaType::UINT16:
-            case GGUFMetaType::UINT32:
-            case GGUFMetaType::UINT64: return static_cast<int64_t>(u64);
-            case GGUFMetaType::INT8:
-            case GGUFMetaType::INT16:
-            case GGUFMetaType::INT32:
-            case GGUFMetaType::INT64:  return i64;
-            default: return def;
-        }
-    }
-
-    float as_float(float def = 0.0f) const {
-        if (type == GGUFMetaType::FLOAT32 || type == GGUFMetaType::FLOAT64) return static_cast<float>(f64);
-        return def;
-    }
-};
-
-struct GGUFTensorInfo {
-    std::string name;
-    uint32_t n_dims = 0;
-    uint64_t dims[4] = {1, 1, 1, 1};
-    GGMLType type = GGMLType::F32;
-    uint64_t offset = 0;
-    const uint8_t* data = nullptr;
-
-    int64_t ne0() const { return static_cast<int64_t>(dims[0]); }
-    int64_t ne1() const { return n_dims > 1 ? static_cast<int64_t>(dims[1]) : 1; }
-
-    size_t row_bytes() const {
-        size_t bs = ggml_block_size(type);
-        size_t tb = ggml_type_bytes(type);
-        if (bs == 0 || tb == 0) return 0;
-        return static_cast<size_t>((ne0() / static_cast<int64_t>(bs)) * static_cast<int64_t>(tb));
-    }
-
-    const void* row_ptr(int64_t row) const {
-        return data + static_cast<size_t>(row) * row_bytes();
-    }
-};
-
-class GGUFFile {
-public:
-    uint32_t version = 0;
-    uint64_t alignment = 32;
-    std::unordered_map<std::string, GGUFMetaValue> metadata;
-    std::unordered_map<std::string, GGUFTensorInfo> tensors;
-
-    ~GGUFFile() { close(); }
-
-    void close() {
-#ifdef _WIN32
-        if (mapped_) { UnmapViewOfFile(mapped_); mapped_ = nullptr; }
-        if (hMap_)   { CloseHandle(hMap_); hMap_ = nullptr; }
-        if (hFile_ != INVALID_HANDLE_VALUE) { CloseHandle(hFile_); hFile_ = INVALID_HANDLE_VALUE; }
-#endif
-        buffer_.clear();
-        base_ = nullptr;
-        size_ = 0;
-    }
-
-    bool load(const std::string& path, std::string& err) {
-        close();
-#ifdef _WIN32
-        hFile_ = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (hFile_ == INVALID_HANDLE_VALUE) {
-            err = "Failed to open GGUF file: " + path;
-            return false;
-        }
-        LARGE_INTEGER fsize{};
-        if (!GetFileSizeEx(hFile_, &fsize) || fsize.QuadPart < 16) {
-            err = "GGUF file is empty or unreadable: " + path;
-            close();
-            return false;
-        }
-        size_ = static_cast<size_t>(fsize.QuadPart);
-        hMap_ = CreateFileMappingA(hFile_, nullptr, PAGE_READONLY, 0, 0, nullptr);
-        if (!hMap_) {
-            err = "CreateFileMappingA failed for: " + path;
-            close();
-            return false;
-        }
-        mapped_ = MapViewOfFile(hMap_, FILE_MAP_READ, 0, 0, 0);
-        if (!mapped_) {
-            err = "MapViewOfFile failed for: " + path;
-            close();
-            return false;
-        }
-        base_ = static_cast<const uint8_t*>(mapped_);
-#else
-        std::ifstream ifs(path, std::ios::binary | std::ios::ate);
-        if (!ifs) { err = "Failed to open GGUF file: " + path; return false; }
-        size_ = static_cast<size_t>(ifs.tellg());
-        ifs.seekg(0, std::ios::beg);
-        buffer_.resize(size_);
-        if (!ifs.read(reinterpret_cast<char*>(buffer_.data()), static_cast<std::streamsize>(size_))) {
-            err = "Failed to read GGUF file: " + path;
-            return false;
-        }
-        base_ = buffer_.data();
-#endif
-        return parse(err);
-    }
-
-    const GGUFMetaValue* meta(const std::string& key) const {
-        auto it = metadata.find(key);
-        return it == metadata.end() ? nullptr : &it->second;
-    }
-
-    const GGUFTensorInfo* tensor(const std::string& name) const {
-        auto it = tensors.find(name);
-        return it == tensors.end() ? nullptr : &it->second;
-    }
-
-    const uint8_t* raw_base() const { return base_; }
-    size_t file_size() const { return size_; }
-
-private:
-#ifdef _WIN32
-    HANDLE hFile_ = INVALID_HANDLE_VALUE;
-    HANDLE hMap_ = nullptr;
-    void* mapped_ = nullptr;
-#endif
-    std::vector<uint8_t> buffer_;
-    const uint8_t* base_ = nullptr;
-    size_t size_ = 0;
-
-    struct Cursor {
-        const uint8_t* ptr;
-        size_t rem;
-        template <typename T>
-        bool read(T& out) {
-            if (rem < sizeof(T)) return false;
-            std::memcpy(&out, ptr, sizeof(T));
-            ptr += sizeof(T);
-            rem -= sizeof(T);
-            return true;
-        }
-        bool read_str(std::string& out) {
-            uint64_t len = 0;
-            if (!read(len)) return false;
-            if (len > rem) return false;
-            out.assign(reinterpret_cast<const char*>(ptr), static_cast<size_t>(len));
-            ptr += len;
-            rem -= static_cast<size_t>(len);
-            return true;
-        }
-    };
-
-    bool skip_or_read_value(Cursor& cur, GGUFMetaType type, GGUFMetaValue* dst) {
-        GGUFMetaValue tmp;
-        GGUFMetaValue& v = dst ? *dst : tmp;
-        v.type = type;
-        switch (type) {
-            case GGUFMetaType::UINT8:   { uint8_t x;  if (!cur.read(x)) return false; v.u64 = x; return true; }
-            case GGUFMetaType::INT8:    { int8_t x;   if (!cur.read(x)) return false; v.i64 = x; return true; }
-            case GGUFMetaType::UINT16:  { uint16_t x; if (!cur.read(x)) return false; v.u64 = x; return true; }
-            case GGUFMetaType::INT16:   { int16_t x;  if (!cur.read(x)) return false; v.i64 = x; return true; }
-            case GGUFMetaType::UINT32:  { uint32_t x; if (!cur.read(x)) return false; v.u64 = x; return true; }
-            case GGUFMetaType::INT32:   { int32_t x;  if (!cur.read(x)) return false; v.i64 = x; return true; }
-            case GGUFMetaType::FLOAT32: { float x;    if (!cur.read(x)) return false; v.f64 = x; return true; }
-            case GGUFMetaType::BOOL:    { uint8_t x;  if (!cur.read(x)) return false; v.b = (x != 0); return true; }
-            case GGUFMetaType::STRING:  { return cur.read_str(v.str); }
-            case GGUFMetaType::UINT64:  { return cur.read(v.u64); }
-            case GGUFMetaType::INT64:   { return cur.read(v.i64); }
-            case GGUFMetaType::FLOAT64: { return cur.read(v.f64); }
-            case GGUFMetaType::ARRAY: {
-                uint32_t elem_type_raw = 0;
-                uint64_t count = 0;
-                if (!cur.read(elem_type_raw) || !cur.read(count)) return false;
-                auto elem_type = static_cast<GGUFMetaType>(elem_type_raw);
-                for (uint64_t i = 0; i < count; ++i) {
-                    GGUFMetaValue elem;
-                    if (!skip_or_read_value(cur, elem_type, dst ? &elem : nullptr)) return false;
-                    if (dst) {
-                        if (elem_type == GGUFMetaType::STRING) dst->str_arr.push_back(std::move(elem.str));
-                        else if (elem_type == GGUFMetaType::FLOAT32) dst->f32_arr.push_back(static_cast<float>(elem.f64));
-                        else if (elem_type == GGUFMetaType::INT32) dst->i32_arr.push_back(static_cast<int32_t>(elem.i64));
-                    }
-                }
-                return true;
-            }
-            default:
-                return false;
-        }
-    }
-
-    bool parse(std::string& err) {
-        Cursor cur{base_, size_};
-        char magic[4] = {};
-        if (!cur.read(magic) || std::memcmp(magic, "GGUF", 4) != 0) {
-            err = "Invalid GGUF magic header";
-            return false;
-        }
-        if (!cur.read(version) || (version != 2 && version != 3)) {
-            err = "Unsupported GGUF version: " + std::to_string(version);
-            return false;
-        }
-        uint64_t n_tensors = 0, n_kv = 0;
-        if (!cur.read(n_tensors) || !cur.read(n_kv)) {
-            err = "Truncated GGUF header";
-            return false;
-        }
-
-        for (uint64_t i = 0; i < n_kv; ++i) {
-            std::string key;
-            uint32_t type_raw = 0;
-            if (!cur.read_str(key) || !cur.read(type_raw)) {
-                err = "Truncated GGUF metadata KV";
-                return false;
-            }
-            GGUFMetaValue val;
-            if (!skip_or_read_value(cur, static_cast<GGUFMetaType>(type_raw), &val)) {
-                err = "Failed to parse GGUF metadata value for key: " + key;
-                return false;
-            }
-            if (key == "general.alignment") {
-                alignment = static_cast<uint64_t>(std::max<int64_t>(1, val.as_int(32)));
-            }
-            metadata[std::move(key)] = std::move(val);
-        }
-
-        std::vector<GGUFTensorInfo> list;
-        list.reserve(static_cast<size_t>(n_tensors));
-        for (uint64_t i = 0; i < n_tensors; ++i) {
-            GGUFTensorInfo ti;
-            uint32_t type_raw = 0;
-            if (!cur.read_str(ti.name) || !cur.read(ti.n_dims) || ti.n_dims > 4) {
-                err = "Invalid GGUF tensor info";
-                return false;
-            }
-            for (uint32_t d = 0; d < ti.n_dims; ++d) {
-                if (!cur.read(ti.dims[d])) { err = "Truncated tensor dims"; return false; }
-            }
-            if (!cur.read(type_raw) || !cur.read(ti.offset)) {
-                err = "Truncated tensor type/offset";
-                return false;
-            }
-            ti.type = static_cast<GGMLType>(type_raw);
-            list.push_back(std::move(ti));
-        }
-
-        size_t header_end = static_cast<size_t>(cur.ptr - base_);
-        size_t data_offset = ((header_end + alignment - 1) / alignment) * alignment;
-        if (data_offset > size_) {
-            err = "GGUF tensor data offset exceeds file size";
-            return false;
-        }
-
-        for (auto& ti : list) {
-            size_t abs_off = data_offset + static_cast<size_t>(ti.offset);
-            if (abs_off >= size_) {
-                err = "Tensor offset out of bounds: " + ti.name;
-                return false;
-            }
-            ti.data = base_ + abs_off;
-            tensors[ti.name] = ti;
-        }
-        return true;
-    }
-};
 
 // ---------------------------------------------------------------------------
 // Tokenizer (GGUF vocab + BPE merges / SentencePiece score greedy fallback)
@@ -1150,6 +535,9 @@ struct Tokenizer {
 // ---------------------------------------------------------------------------
 struct ModelConfig {
     std::string arch = "llama";
+    std::string metadata_prefix = "llama";
+    architecture::ModelArchitecture architecture = architecture::ModelArchitecture::Unknown;
+    std::string chat_template = "generic";
     int n_vocab = 32000;
     int n_embd = 0;
     int n_head = 0;
@@ -1163,6 +551,8 @@ struct ModelConfig {
     int q_dim = 0;
     bool neox_rope = false;
 };
+
+enum class AttentionExecutionMode : uint8_t { CPU, CUDA, AUTO };
 
 struct LayerWeights {
     const GGUFTensorInfo* attn_norm = nullptr;
@@ -1197,6 +587,13 @@ struct LayerWeights {
     void* d_w_gate = nullptr;
     void* d_w_up = nullptr;
     void* d_w_down = nullptr;
+    void* d_attn_norm = nullptr;
+    void* d_ffn_norm = nullptr;
+    void* d_q_norm = nullptr;
+    void* d_k_norm = nullptr;
+    void* d_bq = nullptr;
+    void* d_bk = nullptr;
+    void* d_bv = nullptr;
 };
 
 class PersistentThreadPool {
@@ -1206,89 +603,219 @@ public:
 
     void stop() {
         if (workers_.empty()) return;
-        {
-            std::lock_guard<std::mutex> lk(mtx_);
-            stop_ = true;
-            ++gen_;
-        }
-        cv_.notify_all();
+        stop_.store(true, std::memory_order_release);
+        gen_.fetch_add(1, std::memory_order_release);
+        gen_.notify_all();
         for (auto& t : workers_) if (t.joinable()) t.join();
         workers_.clear();
     }
 
     void resize(int n) {
         stop();
-        {
-            std::lock_guard<std::mutex> lk(mtx_);
-            stop_ = false;
-            gen_ = 0;
-            active_ = 0;
-            fn_ = nullptr;
-        }
+        stop_.store(false, std::memory_order_relaxed);
+        gen_.store(0, std::memory_order_relaxed);
+        remaining_.store(0, std::memory_order_relaxed);
+        fn_ = nullptr;
         n = std::max(1, n);
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+        diag_workers_.assign(static_cast<size_t>(n), WorkerStats{});
+        diag_expected_threads_ = n;
+        diag_dispatches_ = diag_inline_calls_ = 0;
+        diag_dispatch_wall_ns_ = diag_caller_work_ns_ = diag_sync_wait_ns_ = 0;
+        diag_active_.store(0, std::memory_order_relaxed);
+        diag_max_active_.store(0, std::memory_order_relaxed);
+        diag_epoch_.fetch_add(1, std::memory_order_relaxed);
+#endif
         if (n <= 1) return;
         workers_.reserve(n - 1);
         for (int i = 1; i < n; ++i) {
-            workers_.emplace_back([this, i]() { worker_loop(i); });
+            workers_.emplace_back([this, i, n]() { worker_loop(i, n); });
         }
     }
 
     int size() const { return static_cast<int>(workers_.size()) + 1; }
 
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+    struct WorkerStats {
+        int captured_threads = 0;
+        uint64_t tasks = 0;
+        uint64_t work_ns = 0;
+        uint64_t idle_ns = 0;
+        uint64_t idle_spins = 0;
+        uint64_t idle_sleeps = 0;
+        uint64_t invalid_partitions = 0;
+    };
+
+    void reset_diagnostics() {
+        diag_dispatches_ = diag_inline_calls_ = 0;
+        diag_dispatch_wall_ns_ = diag_caller_work_ns_ = diag_sync_wait_ns_ = 0;
+        diag_active_.store(0, std::memory_order_relaxed);
+        diag_max_active_.store(0, std::memory_order_relaxed);
+        for (auto& w : diag_workers_) {
+            const int captured_threads = w.captured_threads;
+            w = WorkerStats{};
+            w.captured_threads = captured_threads;
+        }
+        diag_epoch_.fetch_add(1, std::memory_order_release);
+    }
+
+    uint64_t diagnostic_dispatches() const { return diag_dispatches_; }
+    uint64_t diagnostic_inline_calls() const { return diag_inline_calls_; }
+    uint64_t diagnostic_dispatch_wall_ns() const { return diag_dispatch_wall_ns_; }
+    uint64_t diagnostic_caller_work_ns() const { return diag_caller_work_ns_; }
+    uint64_t diagnostic_sync_wait_ns() const { return diag_sync_wait_ns_; }
+    int diagnostic_max_active() const { return diag_max_active_.load(std::memory_order_relaxed); }
+    int diagnostic_expected_threads() const { return diag_expected_threads_; }
+    const std::vector<WorkerStats>& diagnostic_workers() const { return diag_workers_; }
+#endif
+
     void parallel_for(int64_t total, const std::function<void(int64_t, int64_t)>& fn) {
-        int nt = size();
+        const int nt = size();
         if (nt <= 1 || total < 64) {
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+            ++diag_inline_calls_;
+#endif
             fn(0, total);
             return;
         }
-        {
-            std::lock_guard<std::mutex> lk(mtx_);
-            fn_ = &fn;
-            total_ = total;
-            active_ = nt - 1;
-            ++gen_;
-        }
-        cv_.notify_all();
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+        const auto dispatch_start = std::chrono::steady_clock::now();
+        ++diag_dispatches_;
+#endif
+        fn_ = &fn;
+        total_ = total;
+        remaining_.store(nt - 1, std::memory_order_release);
+        gen_.fetch_add(1, std::memory_order_release);
+        gen_.notify_all();
+
         // Worker 0 (calling thread) executes slice 0
-        int64_t r0 = 0;
-        int64_t r1 = total / nt;
+        const int64_t r0 = 0;
+        const int64_t r1 = total / nt;
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+        const auto caller_start = std::chrono::steady_clock::now();
+        const int active_before = diag_active_.fetch_add(1, std::memory_order_relaxed) + 1;
+        int max_active = diag_max_active_.load(std::memory_order_relaxed);
+        while (active_before > max_active &&
+               !diag_max_active_.compare_exchange_weak(max_active, active_before, std::memory_order_relaxed)) {}
+#endif
         fn(r0, r1);
-        std::unique_lock<std::mutex> lk(mtx_);
-        done_cv_.wait(lk, [this]() { return active_ == 0; });
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+        const auto caller_done = std::chrono::steady_clock::now();
+        diag_caller_work_ns_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(caller_done - caller_start).count());
+        diag_active_.fetch_sub(1, std::memory_order_relaxed);
+#endif
+
+        // Spin-wait with pause for low-latency completion
+        int spins = 0;
+        while (remaining_.load(std::memory_order_acquire) > 0) {
+#if defined(__AVX2__) || defined(_MSC_VER)
+            _mm_pause();
+#endif
+            if (++spins > 4096) {
+#ifndef BHRAMA_CPU_DIAG_NO_CALLER_YIELD
+                std::this_thread::yield();
+#endif
+                spins = 0;
+            }
+        }
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+        const auto dispatch_done = std::chrono::steady_clock::now();
+        diag_sync_wait_ns_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(dispatch_done - caller_done).count());
+        diag_dispatch_wall_ns_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(dispatch_done - dispatch_start).count());
+#endif
     }
 
 private:
     std::vector<std::thread> workers_;
-    std::mutex mtx_;
-    std::condition_variable cv_;
-    std::condition_variable done_cv_;
-    bool stop_ = false;
-    uint64_t gen_ = 0;
-    int active_ = 0;
+    alignas(64) std::atomic<bool> stop_{false};
+    alignas(64) std::atomic<uint64_t> gen_{0};
+    alignas(64) std::atomic<int> remaining_{0};
     int64_t total_ = 0;
     const std::function<void(int64_t, int64_t)>* fn_ = nullptr;
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+    std::vector<WorkerStats> diag_workers_;
+    int diag_expected_threads_ = 1;
+    uint64_t diag_dispatches_ = 0;
+    uint64_t diag_inline_calls_ = 0;
+    uint64_t diag_dispatch_wall_ns_ = 0;
+    uint64_t diag_caller_work_ns_ = 0;
+    uint64_t diag_sync_wait_ns_ = 0;
+    std::atomic<uint64_t> diag_epoch_{0};
+    std::atomic<int> diag_active_{0};
+    std::atomic<int> diag_max_active_{0};
+#endif
 
-    void worker_loop(int tid) {
+    void worker_loop(int tid, int nt) {
         uint64_t local_gen = 0;
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+        auto& stats = diag_workers_[static_cast<size_t>(tid)];
+        stats.captured_threads = nt;
+#endif
         while (true) {
-            const std::function<void(int64_t, int64_t)>* fn = nullptr;
-            int64_t total = 0;
-            int nt = size();
-            {
-                std::unique_lock<std::mutex> lk(mtx_);
-                cv_.wait(lk, [this, &local_gen]() { return stop_ || gen_ != local_gen; });
-                if (stop_) return;
-                local_gen = gen_;
-                fn = fn_;
-                total = total_;
+#if defined(BHRAMA_CPU_DIAG_LEGACY_SLEEP)
+            int spins = 0;
+#endif
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+            uint64_t local_spins = 0, local_sleeps = 0;
+            const uint64_t wait_epoch = diag_epoch_.load(std::memory_order_acquire);
+            const auto idle_start = std::chrono::steady_clock::now();
+#endif
+#if defined(BHRAMA_CPU_DIAG_LEGACY_SLEEP)
+            while (gen_.load(std::memory_order_acquire) == local_gen) {
+#if defined(__AVX2__) || defined(_MSC_VER)
+                _mm_pause();
+#endif
+                if (++spins > 2048) {
+#ifndef BHRAMA_CPU_DIAG_NO_WORKER_SLEEP
+                    std::this_thread::sleep_for(std::chrono::microseconds(50));
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+                    ++local_sleeps;
+#endif
+#else
+                    spins = 0;
+#endif
+                }
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+                ++local_spins;
+#endif
             }
-            int64_t r0 = (total * tid) / nt;
-            int64_t r1 = (total * (tid + 1)) / nt;
-            (*fn)(r0, r1);
-            {
-                std::lock_guard<std::mutex> lk(mtx_);
-                if (--active_ == 0) done_cv_.notify_one();
+#else
+            while (gen_.load(std::memory_order_acquire) == local_gen) {
+                gen_.wait(local_gen, std::memory_order_acquire);
             }
+#endif
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+            if (wait_epoch == diag_epoch_.load(std::memory_order_acquire)) {
+                stats.idle_ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - idle_start).count());
+                stats.idle_spins += local_spins;
+                stats.idle_sleeps += local_sleeps;
+            }
+#endif
+            if (stop_.load(std::memory_order_acquire)) return;
+            local_gen = gen_.load(std::memory_order_acquire);
+            const int64_t total = total_;
+            const int64_t r0 = (total * tid) / nt;
+            const int64_t r1 = (total * (tid + 1)) / nt;
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+            if (r0 < 0 || r1 < r0 || r1 > total) {
+                ++stats.invalid_partitions;
+                remaining_.fetch_sub(1, std::memory_order_release);
+                continue;
+            }
+            const auto task_start = std::chrono::steady_clock::now();
+            const int active_now = diag_active_.fetch_add(1, std::memory_order_relaxed) + 1;
+            int max_active = diag_max_active_.load(std::memory_order_relaxed);
+            while (active_now > max_active &&
+                   !diag_max_active_.compare_exchange_weak(max_active, active_now, std::memory_order_relaxed)) {}
+#endif
+            (*fn_)(r0, r1);
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+            const auto task_done = std::chrono::steady_clock::now();
+            stats.work_ns += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(task_done - task_start).count());
+            ++stats.tasks;
+            diag_active_.fetch_sub(1, std::memory_order_relaxed);
+#endif
+            remaining_.fetch_sub(1, std::memory_order_release);
         }
     }
 };
@@ -1296,6 +823,13 @@ private:
 class TransformerEngine {
 public:
     GGUFFile gguf;
+    size_t stream_budget = 0, cache_budget = 0;
+    std::unique_ptr<weights::ProjectionCache> projection_cache;
+    std::unique_ptr<weights::WeightStream> weight_stream;
+    bool stream_cuda = false;
+    void* d_weight_tile = nullptr;
+    mutable uint64_t streamed_cuda_bytes = 0;
+    architecture::ModelCompatibilityReport last_compatibility_report;
     Tokenizer tokenizer;
     ModelConfig cfg;
     int n_threads = 4;
@@ -1304,13 +838,22 @@ public:
     std::string resolved_mode = "cpu";
     std::string ssd_cache_dir;
     std::string gpu_name;
+    size_t gpu_total_vram_bytes = 0;
+    size_t gpu_free_vram_at_load_bytes = 0;
+    size_t gpu_weight_budget_bytes = 0;
     bool cache_loaded_from_ssd = false;
+    bhrama::flash_kv::BhramaFlashKVConfig flash_kv_cfg;
+    AttentionExecutionMode attention_mode = AttentionExecutionMode::AUTO;
     mutable PersistentThreadPool pool{1};
 
     const GGUFTensorInfo* tok_embd = nullptr;
     const GGUFTensorInfo* output_norm = nullptr;
     const GGUFTensorInfo* output_weight = nullptr;
     void* d_output_weight = nullptr;
+    void* d_output_norm = nullptr;
+    void* d_rope_cos = nullptr;
+    void* d_rope_sin = nullptr;
+    size_t gpu_workspace_bytes = 0;
     std::vector<float> output_norm_f32;
     std::vector<float> rope_cos;
     std::vector<float> rope_sin;
@@ -1514,10 +1057,23 @@ public:
             bhrama_cuda::free_device(lw.d_w_gate); lw.d_w_gate = nullptr;
             bhrama_cuda::free_device(lw.d_w_up);   lw.d_w_up = nullptr;
             bhrama_cuda::free_device(lw.d_w_down); lw.d_w_down = nullptr;
+            bhrama_cuda::free_device(lw.d_attn_norm); lw.d_attn_norm = nullptr;
+            bhrama_cuda::free_device(lw.d_ffn_norm); lw.d_ffn_norm = nullptr;
+            bhrama_cuda::free_device(lw.d_q_norm); lw.d_q_norm = nullptr;
+            bhrama_cuda::free_device(lw.d_k_norm); lw.d_k_norm = nullptr;
+            bhrama_cuda::free_device(lw.d_bq); lw.d_bq = nullptr;
+            bhrama_cuda::free_device(lw.d_bk); lw.d_bk = nullptr;
+            bhrama_cuda::free_device(lw.d_bv); lw.d_bv = nullptr;
         }
+        bhrama_cuda::free_device(d_weight_tile); d_weight_tile = nullptr;
         bhrama_cuda::free_device(d_output_weight);
         d_output_weight = nullptr;
+        bhrama_cuda::free_device(d_output_norm); d_output_norm = nullptr;
+        bhrama_cuda::free_device(d_rope_cos); d_rope_cos = nullptr;
+        bhrama_cuda::free_device(d_rope_sin); d_rope_sin = nullptr;
         bhrama_cuda::free_scratch();
+        gpu_workspace_bytes = 0;
+        gpu_total_vram_bytes = gpu_free_vram_at_load_bytes = gpu_weight_budget_bytes = 0;
 #endif
     }
 
@@ -1543,14 +1099,47 @@ public:
         ssd_cache_dir = cache_dir;
         if (!gguf.load(model_path, err)) return false;
 
-        if (const auto* a = gguf.meta("general.architecture")) cfg.arch = a->str;
+        const auto metadata_view = architecture_metadata_view(gguf);
+        const auto tensor_view = architecture_tensor_view(gguf);
+        const auto compatibility = architecture::make_compatibility_report(
+            model_path, metadata_view, tensor_view, gguf.architecture_conflicts);
+        last_compatibility_report = compatibility;
+        if (compatibility.native_status == architecture::NativeSupportStatus::NativeValidated) {
+            for (const auto& [name, tensor] : gguf.tensors) {
+                const auto block_size = ggml_block_size(tensor.type);
+                if (!block_size) { err = "Unsupported native tensor type " + std::to_string(int(tensor.type)) + " in " + name; return false; }
+                if (tensor.ne0() % block_size) { err = "Misaligned quantized row: " + name; return false; }
+                size_t bytes = tensor.row_bytes();
+                for (uint32_t d = 1; d < tensor.n_dims; ++d) {
+                    if (bytes > gguf.file_size() / tensor.dims[d]) { err = "Oversized tensor: " + name; return false; }
+                    bytes *= tensor.dims[d];
+                }
+                if (bytes > gguf.file_size() - size_t(tensor.data - gguf.raw_base())) {
+                    err = "Truncated tensor: " + name;
+                    return false;
+                }
+            }
+        }
+        if (compatibility.selected_route != architecture::ExecutionRoute::Native) {
+            err = architecture::render_compatibility_report(compatibility);
+            return false;
+        }
+        const auto* arch_descriptor = architecture::ArchitectureRegistry::instance().find(compatibility.detection.architecture);
+        if (!arch_descriptor) { err = "Architecture registry descriptor is missing"; return false; }
+        cfg.arch = compatibility.detection.original_identifier;
+        cfg.architecture = compatibility.detection.architecture;
+        cfg.metadata_prefix = compatibility.detection.metadata_namespace.empty() ?
+            arch_descriptor->canonical_name : compatibility.detection.metadata_namespace;
+        cfg.chat_template = arch_descriptor->chat_template.empty() ? "generic" : arch_descriptor->chat_template;
+        if((gguf.meta("split.count") && gguf.meta("split.count")->as_int(1)>1) ||
+           gguf.meta(cfg.metadata_prefix+".attention.sliding_window") || gguf.meta(cfg.metadata_prefix+".rope.scaling.type")) { err = "Sharded or specialized attention layout is unsupported"; return false; }
         auto m_int = [&](const char* suffix, int def) -> int {
-            std::string key = cfg.arch + "." + suffix;
+            std::string key = cfg.metadata_prefix + "." + suffix;
             if (const auto* v = gguf.meta(key)) return static_cast<int>(v->as_int(def));
             return def;
         };
         auto m_flt = [&](const char* suffix, float def) -> float {
-            std::string key = cfg.arch + "." + suffix;
+            std::string key = cfg.metadata_prefix + "." + suffix;
             if (const auto* v = gguf.meta(key)) return v->as_float(def);
             return def;
         };
@@ -1571,8 +1160,14 @@ public:
             return false;
         }
         cfg.head_dim = m_int("attention.key_length", cfg.n_embd / cfg.n_head);
+        if(cfg.n_head_kv<=0 || cfg.n_head%cfg.n_head_kv || cfg.head_dim<=0 || cfg.head_dim%2 ||
+           cfg.n_head>INT_MAX/cfg.head_dim || cfg.n_ff<=0 || cfg.max_seq_len<=0 ||
+           size_t(cfg.n_layer)>gguf.tensors.size()/9) {
+            err="Invalid attention, feed-forward or layer dimensions";
+            return false;
+        }
         cfg.q_dim = cfg.n_head * cfg.head_dim;
-        cfg.neox_rope = (cfg.arch == "qwen2" || cfg.arch == "qwen3" || cfg.arch == "qwen2moe" || cfg.arch == "qwen3moe");
+        cfg.neox_rope = arch_descriptor->uses_neox_rope;
 
         tok_embd      = gguf.tensor("token_embd.weight");
         output_norm   = gguf.tensor("output_norm.weight");
@@ -1584,6 +1179,11 @@ public:
             return false;
         }
 
+        auto shape=[](const GGUFTensorInfo* t,int cols,int rows=1) {
+            return t && t->n_dims<=2 && t->ne0()==cols && t->ne1()==rows;
+        };
+        if(!shape(tok_embd,cfg.n_embd,cfg.n_vocab) || !shape(output_weight,cfg.n_embd,cfg.n_vocab) ||
+           !shape(output_norm,cfg.n_embd)) {err="Invalid embedding or output dimensions";return false;}
         layers.resize(static_cast<size_t>(cfg.n_layer));
         for (int l = 0; l < cfg.n_layer; ++l) {
             std::string p = "blk." + std::to_string(l) + ".";
@@ -1607,6 +1207,15 @@ public:
                 err = "Missing tensor in layer " + std::to_string(l);
                 return false;
             }
+            const int d=cfg.n_embd,q=cfg.q_dim,k=cfg.n_head_kv*cfg.head_dim,f=cfg.n_ff;
+            if(!shape(lw.attn_norm,d) || !shape(lw.ffn_norm,d) || !shape(lw.wq,d,q) ||
+               !shape(lw.wk,d,k) || !shape(lw.wv,d,k) || !shape(lw.wo,q,d) ||
+               !shape(lw.w_gate,d,f) || !shape(lw.w_up,d,f) || !shape(lw.w_down,f,d) ||
+               (lw.bq && !shape(lw.bq,q)) || (lw.bk && !shape(lw.bk,k)) || (lw.bv && !shape(lw.bv,k)) ||
+               (lw.q_norm && !shape(lw.q_norm,cfg.head_dim)) || (lw.k_norm && !shape(lw.k_norm,cfg.head_dim))) {
+                err="Incompatible tensor shapes in layer "+std::to_string(l);
+                return false;
+            }
         }
 
         // Precompute F32 norms, biases, and RoPE sin/cos tables (with optional SSD .bcache)
@@ -1627,10 +1236,21 @@ public:
         char dev_name[128] = {};
         if (want_gpu && bhrama_cuda::init(&free_vram, &total_vram, dev_name, sizeof(dev_name))) {
             gpu_name = dev_name;
+            gpu_total_vram_bytes = total_vram;
+            gpu_free_vram_at_load_bytes = free_vram;
             size_t max_in = static_cast<size_t>(std::max({cfg.n_embd, cfg.q_dim, cfg.n_ff}));
             size_t max_out = static_cast<size_t>(std::max({cfg.n_embd, cfg.q_dim, cfg.n_ff, cfg.n_vocab}));
-            // Keep >= 320 MiB VRAM headroom for display/CUDA runtime
-            size_t budget = (free_vram > 320ull * 1024 * 1024) ? (free_vram - 320ull * 1024 * 1024) : 0;
+            constexpr size_t safety_headroom = 320ull * 1024 * 1024;
+            const size_t attention_reserve = (prefill_mode=="auto" || prefill_mode=="cuda" ? 72ull : 8ull) << 20;
+            const size_t kv_reserve = flash_kv_cfg.enabled
+                ? (flash_kv_cfg.vram_budget_bytes ? static_cast<size_t>(flash_kv_cfg.vram_budget_bytes) : 256ull * 1024 * 1024)
+                : 0;
+            const size_t attention_budget = flash_kv_cfg.enabled ? attention_reserve : 0;
+            const bool reserve_fits = kv_reserve <= std::numeric_limits<size_t>::max() - safety_headroom &&
+                attention_budget <= std::numeric_limits<size_t>::max() - safety_headroom - kv_reserve;
+            const size_t fixed_reserve = reserve_fits ? safety_headroom + kv_reserve + attention_budget : std::numeric_limits<size_t>::max();
+            size_t budget = reserve_fits && free_vram > fixed_reserve ? free_vram - fixed_reserve : 0;
+            gpu_weight_budget_bytes = budget;
             int target_layers = (requested_ngl > 0) ? std::min(requested_ngl, cfg.n_layer) : cfg.n_layer;
             if ((load_mode == "gpu" || load_mode == "auto") && requested_ngl < 0) {
                 target_layers = cfg.n_layer;
@@ -1638,17 +1258,67 @@ public:
                 target_layers = std::max(1, cfg.n_layer / 2);
             }
 
-            if (budget > 0 && bhrama_cuda::alloc_scratch(max_in, max_out)) {
-                size_t used = 0;
+            size_t workspace_bytes = 0;
+            capacity = 1;
+            if ((prefill_mode=="auto" || prefill_mode=="cuda") && flash_kv_cfg.enabled &&
+                attention_mode!=AttentionExecutionMode::CPU) {
+                size_t score_row = size_t(cfg.n_head)*cfg.max_seq_len*sizeof(float);
+                capacity = std::min({prefill_batch,prefill_chunk,128,int(std::max<size_t>(1,(64ull<<20)/score_row))});
+            }
+            bool workspace_ready = false;
+            if (budget && bhrama_cuda::alloc_scratch(max_in,max_out)) {
+                for (;;) {
+                    const size_t n = capacity;
+                    workspace_ready = bhrama_cuda::alloc_activations(n*cfg.n_embd,n*cfg.q_dim,
+                        n*cfg.n_head_kv*cfg.head_dim,n*cfg.n_ff,cfg.n_vocab,budget,&workspace_bytes);
+                    if (workspace_ready || capacity==1) break;
+                    capacity = std::max(1,capacity/2);
+                }
+            }
+            if (!workspace_ready) bhrama_cuda::free_scratch();
+            if (workspace_ready) {
+                if (stream_cuda) {
+                    const auto tile = stream_budget/2;
+                    if (!tile || tile > budget-workspace_bytes ||
+                        !(d_weight_tile = bhrama_cuda::alloc_weight_tile(tile))) {
+                        err = "Cannot reserve CUDA weight tile within VRAM budget";
+                        return false;
+                    }
+                    workspace_bytes += tile;
+                }
+                size_t used = workspace_bytes;
                 auto tensor_bytes = [](const GGUFTensorInfo* t) -> size_t {
                     return t ? t->row_bytes() * static_cast<size_t>(t->ne1()) : 0;
                 };
+                const size_t rope_bytes = rope_cos.size() * sizeof(float) + rope_sin.size() * sizeof(float);
+                const size_t output_norm_bytes = output_norm_f32.size() * sizeof(float);
+                if (used + rope_bytes + output_norm_bytes <= budget) {
+                    d_output_norm = bhrama_cuda::alloc_and_upload(output_norm_f32.data(), output_norm_bytes);
+                    d_rope_cos = bhrama_cuda::alloc_and_upload(rope_cos.data(), rope_cos.size() * sizeof(float));
+                    d_rope_sin = bhrama_cuda::alloc_and_upload(rope_sin.data(), rope_sin.size() * sizeof(float));
+                    if (d_output_norm && d_rope_cos && d_rope_sin) {
+                        used += rope_bytes + output_norm_bytes;
+                    } else {
+                        bhrama_cuda::free_device(d_output_norm); d_output_norm = nullptr;
+                        bhrama_cuda::free_device(d_rope_cos); d_rope_cos = nullptr;
+                        bhrama_cuda::free_device(d_rope_sin); d_rope_sin = nullptr;
+                    }
+                }
+                if (!d_rope_cos || !d_rope_sin) target_layers = 0;
+                gpu_workspace_bytes = workspace_bytes + ((d_output_norm && d_rope_cos && d_rope_sin) ? rope_bytes + output_norm_bytes : 0);
                 for (int l = 0; l < target_layers; ++l) {
                     auto& lw = layers[l];
                     size_t lb = tensor_bytes(lw.wq) + tensor_bytes(lw.wk) + tensor_bytes(lw.wv) +
                                 tensor_bytes(lw.wo) + tensor_bytes(lw.w_gate) + tensor_bytes(lw.w_up) +
                                 tensor_bytes(lw.w_down);
-                    if (used + lb > budget) break;
+                    const size_t aux_bytes = (lw.attn_norm_f32.size() + lw.ffn_norm_f32.size() +
+                        lw.q_norm_f32.size() + lw.k_norm_f32.size() + lw.bq_f32.size() +
+                        lw.bk_f32.size() + lw.bv_f32.size()) * sizeof(float);
+                    const GGUFTensorInfo* layer_tensors[] = {lw.wq, lw.wk, lw.wv, lw.wo, lw.w_gate, lw.w_up, lw.w_down};
+                    const bool supported = std::all_of(std::begin(layer_tensors), std::end(layer_tensors), [](const GGUFTensorInfo* t) {
+                        return t && bhrama_cuda::supports_ggml_type(static_cast<int>(t->type));
+                    });
+                    if (!supported || used > budget || lb > budget - used || aux_bytes > budget - used - lb) break;
                     lw.d_wq     = bhrama_cuda::alloc_and_upload(lw.wq->data, tensor_bytes(lw.wq));
                     lw.d_wk     = bhrama_cuda::alloc_and_upload(lw.wk->data, tensor_bytes(lw.wk));
                     lw.d_wv     = bhrama_cuda::alloc_and_upload(lw.wv->data, tensor_bytes(lw.wv));
@@ -1656,7 +1326,21 @@ public:
                     lw.d_w_gate = bhrama_cuda::alloc_and_upload(lw.w_gate->data, tensor_bytes(lw.w_gate));
                     lw.d_w_up   = bhrama_cuda::alloc_and_upload(lw.w_up->data, tensor_bytes(lw.w_up));
                     lw.d_w_down = bhrama_cuda::alloc_and_upload(lw.w_down->data, tensor_bytes(lw.w_down));
-                    if (!lw.d_wq || !lw.d_wk || !lw.d_wv || !lw.d_wo || !lw.d_w_gate || !lw.d_w_up || !lw.d_w_down) {
+                    auto upload_vec = [](const std::vector<float>& v) -> void* {
+                        return v.empty() ? nullptr : bhrama_cuda::alloc_and_upload(v.data(), v.size() * sizeof(float));
+                    };
+                    lw.d_attn_norm = upload_vec(lw.attn_norm_f32);
+                    lw.d_ffn_norm = upload_vec(lw.ffn_norm_f32);
+                    lw.d_q_norm = upload_vec(lw.q_norm_f32);
+                    lw.d_k_norm = upload_vec(lw.k_norm_f32);
+                    lw.d_bq = upload_vec(lw.bq_f32);
+                    lw.d_bk = upload_vec(lw.bk_f32);
+                    lw.d_bv = upload_vec(lw.bv_f32);
+                    if (!lw.d_wq || !lw.d_wk || !lw.d_wv || !lw.d_wo || !lw.d_w_gate || !lw.d_w_up || !lw.d_w_down ||
+                        !lw.d_attn_norm || !lw.d_ffn_norm ||
+                        (!lw.q_norm_f32.empty() && !lw.d_q_norm) || (!lw.k_norm_f32.empty() && !lw.d_k_norm) ||
+                        (!lw.bq_f32.empty() && !lw.d_bq) || (!lw.bk_f32.empty() && !lw.d_bk) ||
+                        (!lw.bv_f32.empty() && !lw.d_bv)) {
                         bhrama_cuda::free_device(lw.d_wq); lw.d_wq = nullptr;
                         bhrama_cuda::free_device(lw.d_wk); lw.d_wk = nullptr;
                         bhrama_cuda::free_device(lw.d_wv); lw.d_wv = nullptr;
@@ -1664,24 +1348,57 @@ public:
                         bhrama_cuda::free_device(lw.d_w_gate); lw.d_w_gate = nullptr;
                         bhrama_cuda::free_device(lw.d_w_up); lw.d_w_up = nullptr;
                         bhrama_cuda::free_device(lw.d_w_down); lw.d_w_down = nullptr;
+                        bhrama_cuda::free_device(lw.d_attn_norm); lw.d_attn_norm = nullptr;
+                        bhrama_cuda::free_device(lw.d_ffn_norm); lw.d_ffn_norm = nullptr;
+                        bhrama_cuda::free_device(lw.d_q_norm); lw.d_q_norm = nullptr;
+                        bhrama_cuda::free_device(lw.d_k_norm); lw.d_k_norm = nullptr;
+                        bhrama_cuda::free_device(lw.d_bq); lw.d_bq = nullptr;
+                        bhrama_cuda::free_device(lw.d_bk); lw.d_bk = nullptr;
+                        bhrama_cuda::free_device(lw.d_bv); lw.d_bv = nullptr;
                         break;
                     }
-                    used += lb;
+                    used += lb + aux_bytes;
+                    gpu_workspace_bytes += lb + aux_bytes;
                     ++gpu_layers_offloaded;
                 }
                 size_t out_b = tensor_bytes(output_weight);
-                if (gpu_layers_offloaded == cfg.n_layer && used + out_b <= budget) {
+                if (gpu_layers_offloaded == cfg.n_layer && bhrama_cuda::supports_ggml_type(static_cast<int>(output_weight->type)) && used + out_b <= budget) {
                     d_output_weight = bhrama_cuda::alloc_and_upload(output_weight->data, out_b);
+                    if (d_output_weight) gpu_workspace_bytes += out_b;
                 }
             }
-            if (load_mode == "auto") {
-                resolved_mode = (gpu_layers_offloaded == cfg.n_layer) ? "gpu" : "cpu+ram+ssd+gpu";
+            if (gpu_layers_offloaded == 0 && !d_weight_tile) {
+                bhrama_cuda::free_device(d_output_norm); d_output_norm = nullptr;
+                bhrama_cuda::free_device(d_rope_cos); d_rope_cos = nullptr;
+                bhrama_cuda::free_device(d_rope_sin); d_rope_sin = nullptr;
+                bhrama_cuda::free_scratch();
+                gpu_workspace_bytes = 0;
+            }
+            if (load_mode == "auto" || load_mode == "gpu") {
+                resolved_mode = (gpu_layers_offloaded == cfg.n_layer && d_output_weight) ? "gpu" : "cpu+ram+ssd+gpu";
             }
         }
 #else
         (void)want_gpu;
 #endif
-        if (gpu_layers_offloaded < cfg.n_layer) {
+        if (stream_cuda && !d_weight_tile) {
+            err = "--weight-stream-cuda requires CUDA, GPU offload and sufficient free VRAM";
+            return false;
+        }
+        if (stream_budget) {
+            try {
+                projection_cache = std::make_unique<weights::ProjectionCache>(
+                    cache_budget, weights::ProjectionCache::Policy::Fixed);
+                weight_stream = std::make_unique<weights::WeightStream>(model_path, stream_budget);
+                if (weight_stream->file_size() != gguf.file_size()) {
+                    err = "GGUF size changed during load";
+                    return false;
+                }
+            } catch (const std::exception& ex) {
+                err = ex.what();
+                return false;
+            }
+        } else if (gpu_layers_offloaded < cfg.n_layer) {
             // Prefetch RAM-resident pages for smoother CPU/hybrid/SSD-tiered execution
             if (resolved_mode == "cpu+ram" || resolved_mode == "cpu+ram+gpu") {
                 prefetch_memory_range(gguf.raw_base(), gguf.file_size());
@@ -1698,34 +1415,61 @@ public:
         int max_seq = 0;
         int kv_dim = 0;
         int n_layer = 0;
-        std::vector<float> k;
-        std::vector<float> v;
+        int block_size = 16;
+        std::unique_ptr<bhrama::flash_kv::IKVCacheStorage> storage;
 
-        void init(const ModelConfig& c) {
+        void init(const ModelConfig& c, const bhrama::flash_kv::BhramaFlashKVConfig& fcfg = {}) {
+            const int new_kv_dim = c.n_head_kv * c.head_dim;
+            if (storage && max_seq == c.max_seq_len && kv_dim == new_kv_dim && n_layer == c.n_layer) {
+                return;
+            }
             max_seq = c.max_seq_len;
-            kv_dim = c.n_head_kv * c.head_dim;
+            kv_dim = new_kv_dim;
             n_layer = c.n_layer;
-            const size_t need = static_cast<size_t>(n_layer) * max_seq * kv_dim;
-            if (k.size() != need) k.assign(need, 0.0f);
-            if (v.size() != need) v.assign(need, 0.0f);
+            auto effective_cfg = fcfg;
+            if (effective_cfg.enabled && effective_cfg.vram_budget_bytes == 0)
+                effective_cfg.vram_budget_bytes = 256ull * 1024 * 1024;
+            block_size = effective_cfg.enabled ? std::max(1, effective_cfg.block_size_tokens) : std::max(1, max_seq);
+            if (effective_cfg.enabled) {
+                storage = std::make_unique<bhrama::flash_kv::FlashKVCacheStorage>(effective_cfg);
+            } else {
+                storage = std::make_unique<bhrama::flash_kv::ContiguousKVCacheStorage>();
+            }
+            if (!storage->initialize(n_layer, max_seq, kv_dim)) throw std::runtime_error("KV initialization failed");
         }
         void reset() {
-            k.clear();
-            v.clear();
+            if (storage) storage->reset();
+            storage.reset();
             max_seq = 0;
             kv_dim = 0;
             n_layer = 0;
         }
         float* k_ptr(int layer, int pos) {
-            return k.data() + (static_cast<size_t>(layer) * max_seq + pos) * kv_dim;
+            return storage ? storage->k_ptr_for_write(layer, pos) : nullptr;
         }
         float* v_ptr(int layer, int pos) {
-            return v.data() + (static_cast<size_t>(layer) * max_seq + pos) * kv_dim;
+            return storage ? storage->v_ptr_for_write(layer, pos) : nullptr;
+        }
+        const float* k_ptr_read(int layer, int pos) const {
+            auto ptr = storage->k_ptr_for_read(layer, pos);
+            if (!ptr) throw std::runtime_error("Missing key");
+            return ptr;
+        }
+        const float* v_ptr_read(int layer, int pos) const {
+            auto ptr = storage->v_ptr_for_read(layer, pos);
+            if (!ptr) throw std::runtime_error("Missing value");
+            return ptr;
+        }
+        bool acquire(int layer, int token_start) {
+            return storage ? storage->acquire_block(layer, token_start) : false;
+        }
+        void release(int layer, int token_start) {
+            if (storage) storage->release_block(layer, token_start);
         }
     };
 
     struct ForwardScratch {
-        std::vector<float> x, xb, xb2, q, att, hb, hb2, logits;
+        std::vector<float> x, xb, xb2, q, att, hb, hb2, logits, gpu_att;
         void ensure(const ModelConfig& c) {
             if (static_cast<int>(x.size()) != c.n_embd) x.resize(c.n_embd);
             if (static_cast<int>(xb.size()) != c.n_embd) xb.resize(c.n_embd);
@@ -1735,6 +1479,7 @@ public:
             if (static_cast<int>(hb.size()) != c.n_ff) hb.resize(c.n_ff);
             if (static_cast<int>(hb2.size()) != c.n_ff) hb2.resize(c.n_ff);
             if (static_cast<int>(logits.size()) != c.n_vocab) logits.resize(c.n_vocab);
+            if (static_cast<int>(gpu_att.size()) != c.q_dim) gpu_att.resize(c.q_dim);
         }
     };
 
@@ -1743,8 +1488,16 @@ public:
     mutable std::vector<int> cached_tokens_;
     mutable std::vector<float> cached_logits_;
     mutable ForwardScratch scratch_;
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+    mutable uint64_t diag_gemv_calls_ = 0;
+    mutable uint64_t diag_gemv_wall_ns_ = 0;
+    mutable uint64_t diag_attention_calls_ = 0;
+    mutable uint64_t diag_attention_wall_ns_ = 0;
+    std::chrono::steady_clock::time_point diag_request_start_{};
+    uint64_t diag_request_cpu_start_100ns_ = 0;
+#endif
 
-    void matmul(float* out, const GGUFTensorInfo* w, const float* x, void* d_w = nullptr) const {
+    void matmul(float* out, const GGUFTensorInfo* w, const float* x, void* d_w = nullptr, bool allow_tile = false) const {
         const int64_t rows = w->ne1();
         const int64_t cols = w->ne0();
 #ifdef BHRAMA_USE_CUDA
@@ -1754,12 +1507,172 @@ public:
 #else
         (void)d_w;
 #endif
-        pool.parallel_for(rows, [&](int64_t r0, int64_t r1) {
-            for (int64_t r = r0; r < r1; ++r) {
-                out[r] = vec_dot_row(w->row_ptr(r), w->type, x, cols);
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+        const auto gemv_start = std::chrono::steady_clock::now();
+#endif
+        const auto stride = w->row_bytes();
+        auto compute = [&](size_t first, size_t count, const uint8_t* data) {
+#ifdef BHRAMA_USE_CUDA
+            if (allow_tile && d_weight_tile) {
+                // A cache hit can supply a full matrix, larger than the device tile.
+                const size_t capacity_rows = weight_stream->tile_bytes()/stride;
+                if (!capacity_rows) throw std::runtime_error("CUDA weight tile too small");
+                for (size_t i=0; i<count; i+=capacity_rows) {
+                    const size_t n = std::min(capacity_rows, count-i);
+                    if (!bhrama_cuda::upload_weight_tile(d_weight_tile, data+i*stride, n*stride) ||
+                        !bhrama_cuda::matmul_vec(d_weight_tile, int(w->type), n, cols, stride, x, out+first+i))
+                        throw std::runtime_error("CUDA streamed GEMV failed on " + w->name);
+                    streamed_cuda_bytes += n*stride;
+                }
+                return;
             }
-        });
+#endif
+            pool.parallel_for(count, [&](int64_t r0, int64_t r1) {
+                for (int64_t r = r0; r < r1; ++r)
+                    out[first+r] = vec_dot_row(data + r*stride, w->type, x, cols);
+            });
+        };
+        if (weight_stream)
+            projection_cache->project(*weight_stream, w->data - gguf.raw_base(), stride, rows, compute);
+        else
+            compute(0, rows, w->data);
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+        diag_gemv_wall_ns_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - gemv_start).count());
+        ++diag_gemv_calls_;
+#endif
     }
+
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+    void reset_cpu_diagnostics() {
+        diag_gemv_calls_ = diag_gemv_wall_ns_ = 0;
+        diag_attention_calls_ = diag_attention_wall_ns_ = 0;
+        pool.reset_diagnostics();
+        diag_request_start_ = std::chrono::steady_clock::now();
+        diag_request_cpu_start_100ns_ = cpu_diag_process_time_100ns();
+    }
+
+    void reset_inference_cache_for_diagnostics() {
+        std::lock_guard<std::mutex> lock(kv_cache_mtx_);
+        cached_tokens_.clear();
+        cached_logits_.clear();
+        cached_kv_.reset();
+    }
+
+    void print_cpu_diagnostics(std::ostream& out) const {
+        const double request_wall_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - diag_request_start_).count();
+        const uint64_t cpu_now = cpu_diag_process_time_100ns();
+        const double request_cpu_ms = cpu_now >= diag_request_cpu_start_100ns_
+            ? static_cast<double>(cpu_now - diag_request_cpu_start_100ns_) / 10000.0 : 0.0;
+        uint64_t worker_work_ns = 0, worker_idle_ns = 0, worker_tasks = 0;
+        uint64_t worker_idle_spins = 0, worker_idle_sleeps = 0, invalid_partitions = 0;
+        out << "CPU_DIAGNOSTICS {\"threads_requested\":" << n_threads
+            << ",\"pool_threads_expected\":" << pool.diagnostic_expected_threads()
+            << ",\"pool_size_after_resize\":" << pool.size()
+            << ",\"max_concurrent_pool_tasks\":" << pool.diagnostic_max_active()
+            << ",\"gemv_calls\":" << diag_gemv_calls_
+            << ",\"gemv_wall_ms\":" << (diag_gemv_wall_ns_ / 1.0e6)
+            << ",\"attention_calls\":" << diag_attention_calls_
+            << ",\"attention_wall_ms\":" << (diag_attention_wall_ns_ / 1.0e6)
+            << ",\"request_wall_ms\":" << request_wall_ms
+            << ",\"request_process_cpu_ms\":" << request_cpu_ms
+            << ",\"request_process_cpu_util_pct\":" << (request_wall_ms > 0 ? request_cpu_ms / request_wall_ms * 100.0 : 0.0)
+            << ",\"pool_dispatches\":" << pool.diagnostic_dispatches()
+            << ",\"pool_inline_calls\":" << pool.diagnostic_inline_calls()
+            << ",\"pool_dispatch_wall_ms\":" << (pool.diagnostic_dispatch_wall_ns() / 1.0e6)
+            << ",\"caller_work_ms\":" << (pool.diagnostic_caller_work_ns() / 1.0e6)
+            << ",\"caller_sync_wait_ms\":" << (pool.diagnostic_sync_wait_ns() / 1.0e6)
+            << ",\"workers\":[";
+        const auto& workers = pool.diagnostic_workers();
+        for (size_t i = 1; i < workers.size(); ++i) {
+            if (i > 1) out << ',';
+            const auto& w = workers[i];
+            worker_work_ns += w.work_ns;
+            worker_idle_ns += w.idle_ns;
+            worker_tasks += w.tasks;
+            worker_idle_spins += w.idle_spins;
+            worker_idle_sleeps += w.idle_sleeps;
+            invalid_partitions += w.invalid_partitions;
+            out << "{\"tid\":" << i << ",\"captured_threads\":" << w.captured_threads
+                << ",\"tasks\":" << w.tasks
+                << ",\"work_ms\":" << (w.work_ns / 1.0e6)
+                << ",\"idle_wait_ms\":" << (w.idle_ns / 1.0e6)
+                << ",\"idle_spins\":" << w.idle_spins
+                << ",\"idle_sleeps\":" << w.idle_sleeps
+                << ",\"invalid_partitions\":" << w.invalid_partitions << '}';
+        }
+        out << "],\"worker_tasks_total\":" << worker_tasks
+            << ",\"worker_work_ms_total\":" << (worker_work_ns / 1.0e6)
+            << ",\"worker_idle_wait_ms_total\":" << (worker_idle_ns / 1.0e6)
+            << ",\"worker_idle_spins_total\":" << worker_idle_spins
+            << ",\"worker_idle_sleeps_total\":" << worker_idle_sleeps
+            << ",\"invalid_partitions_total\":" << invalid_partitions << "}\n";
+    }
+
+    void run_cpu_kernel_benchmark(int repetitions, int iterations, bool force_scalar) {
+        const GGUFTensorInfo* w = layers.empty() ? nullptr : layers.front().w_gate;
+        if (!w) {
+            std::cerr << "CPU_KERNEL_BENCH_ERROR no gate matrix loaded\n";
+            return;
+        }
+        repetitions = std::max(1, repetitions);
+        iterations = std::max(1, iterations);
+        const int64_t cols = w->ne0();
+        const int64_t rows = w->ne1();
+        std::vector<float> x(static_cast<size_t>(cols));
+        std::vector<float> out(static_cast<size_t>(rows));
+        for (int64_t i = 0; i < cols; ++i) {
+            x[static_cast<size_t>(i)] = std::sin(static_cast<float>(i + 1) * 0.0017f) * 0.5f;
+        }
+
+        g_cpu_diag_force_scalar.store(force_scalar, std::memory_order_relaxed);
+        for (int i = 0; i < 2; ++i) matmul(out.data(), w, x.data());
+
+        std::vector<float> reference(static_cast<size_t>(rows));
+        g_cpu_diag_force_scalar.store(!force_scalar, std::memory_order_relaxed);
+        matmul(reference.data(), w, x.data());
+        g_cpu_diag_force_scalar.store(force_scalar, std::memory_order_relaxed);
+        reset_cpu_diagnostics();
+
+        std::vector<double> samples_ms;
+        samples_ms.reserve(static_cast<size_t>(repetitions));
+        for (int r = 0; r < repetitions; ++r) {
+            const auto start = std::chrono::steady_clock::now();
+            for (int it = 0; it < iterations; ++it) matmul(out.data(), w, x.data());
+            const auto done = std::chrono::steady_clock::now();
+            samples_ms.push_back(std::chrono::duration<double, std::milli>(done - start).count() / iterations);
+        }
+
+        double max_abs = 0.0, sum_sq = 0.0;
+        for (int64_t i = 0; i < rows; ++i) {
+            const double d = static_cast<double>(out[static_cast<size_t>(i)]) - reference[static_cast<size_t>(i)];
+            max_abs = std::max(max_abs, std::abs(d));
+            sum_sq += d * d;
+        }
+        std::vector<double> sorted = samples_ms;
+        std::sort(sorted.begin(), sorted.end());
+        const double mean = std::accumulate(samples_ms.begin(), samples_ms.end(), 0.0) / samples_ms.size();
+        const double median = sorted[sorted.size() / 2];
+        const double rms = rows > 0 ? std::sqrt(sum_sq / rows) : 0.0;
+
+        std::cerr << std::setprecision(9)
+                  << "CPU_KERNEL_BENCH {\"tensor\":\"" << w->name
+                  << "\",\"ggml_type\":" << static_cast<int>(w->type)
+                  << ",\"rows\":" << rows << ",\"cols\":" << cols
+                  << ",\"threads\":" << n_threads
+                  << ",\"simd\":" << (force_scalar ? "false" : "true")
+                  << ",\"warmup_calls\":2,\"iterations_per_repetition\":" << iterations
+                  << ",\"samples_ms_per_gemv\":[";
+        for (size_t i = 0; i < samples_ms.size(); ++i) {
+            if (i) std::cerr << ',';
+            std::cerr << samples_ms[i];
+        }
+        std::cerr << "],\"mean_ms\":" << mean << ",\"median_ms\":" << median
+                  << ",\"max_abs_diff_vs_other_kernel\":" << max_abs
+                  << ",\"rms_diff_vs_other_kernel\":" << rms << "}\n";
+        print_cpu_diagnostics(std::cerr);
+        g_cpu_diag_force_scalar.store(false, std::memory_order_relaxed);
+    }
+#endif
 
     static void rms_norm_f32(float* out, const float* x, const float* w_f32, int n, float eps) {
         float ss = 0.0f;
@@ -1802,7 +1715,47 @@ public:
         for (int i = 0; i < n; ++i) dst[i] += b_f32[i];
     }
 
-    void forward_into(int token, int pos, KVCache& cache, ForwardScratch& s) const {
+    static void print_prefetch(const KVCache& cache) {
+        auto* flash = dynamic_cast<bhrama::flash_kv::FlashKVCacheStorage*>(cache.storage.get());
+        if (!flash || !flash->config().prefetch_stats) return;
+        auto p = flash->prefetch_statistics();
+        auto st = flash->get_statistics();
+        std::cerr << "PREFETCH attempts=" << p.attempted << " queued=" << p.total_requests
+                  << " resident=" << p.resident << " duplicates=" << p.duplicate_requests_avoided
+                  << " cancelled=" << p.cancelled_prefetches << " failed=" << p.failed_prefetches
+                  << " rejected=" << p.rejected << " reads=" << p.reads << " read_bytes=" << p.ssd_bytes_loaded
+                  << " read_ms=" << p.read_ms << " staging_ms=" << p.staging_ms
+                  << " transfers=" << p.transfers << " transfer_bytes=" << p.vram_bytes_staged
+                  << " all_kv_h2d_ms=" << p.transfer_ms << " inflight=" << p.inflight << " peak=" << p.peak_inflight
+                  << " transfer_failures=" << p.transfer_failures << " useful=" << p.useful_prefetches
+                  << " wasted=" << p.wasted_prefetches << " demand=" << p.demand << " late=" << p.late
+                  << " blocked_ssd_ms=" << p.blocked_ssd_ms << " blocked_h2d_ms=" << p.blocked_h2d_ms
+                  << " kv_wait_ms=" << st.staging_ms << " lookups=" << st.lookups << " hits=" << st.hits << "\n";
+    }
+
+    mutable double attention_wall_ms = 0;
+    mutable std::ofstream checkpoints;
+    bool capture(int pos, const float* data, int n, bool device = false) const {
+        if (!checkpoints.is_open() || (pos != 0 && pos != 15 && pos != 16 && pos != 63)) return true;
+#ifdef BHRAMA_USE_CUDA
+        std::vector<float> tmp;
+        if (device) {
+            tmp.resize(n);
+            if (!bhrama_cuda::download(tmp.data(), data, n)) throw std::runtime_error("checkpoint copy");
+            data = tmp.data();
+        }
+#endif
+        checkpoints.write(reinterpret_cast<const char*>(&n), sizeof(n));
+        checkpoints.write(reinterpret_cast<const char*>(data), sizeof(float)*n);
+        if (!checkpoints) throw std::runtime_error("checkpoint write");
+        return true;
+    }
+
+    struct RetryChunk {};
+    mutable std::vector<float> prompt_rows;
+    mutable double write_ms=0, attention_kernel_ms=0;
+    void forward_into(int token, int pos, KVCache& cache, ForwardScratch& s,
+                      const int* rows=nullptr, int batch=1, bool cpu=false, bool final=true, bool last_prompt=false) const {
         const int dim = cfg.n_embd;
         const int q_dim = cfg.q_dim;
         const int kv_dim = cfg.n_head_kv * cfg.head_dim;
@@ -1817,17 +1770,165 @@ public:
         float* hb = s.hb.data();
         float* hb2 = s.hb2.data();
 
-        dequantize_row(tok_embd->row_ptr(token), tok_embd->type, x, dim);
+        if (batch>1) {
+            prompt_rows.resize(size_t(batch)*dim);
+            x = prompt_rows.data();
+            for (int i=0;i<batch;++i)
+                dequantize_row(tok_embd->row_ptr(rows[i]),tok_embd->type,x+size_t(i)*dim,dim);
+        } else dequantize_row(tok_embd->row_ptr(token), tok_embd->type, x, dim);
+        capture(pos, x, dim);
 
+#ifdef BHRAMA_USE_CUDA
+        bool activation_on_device = false;
+        if (!cpu && gpu_layers_offloaded > 0) {
+            auto* d_x = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::X));
+            activation_on_device = d_x && bhrama_cuda::upload(d_x, x, size_t(batch)*dim);
+            if (!activation_on_device) throw std::runtime_error("Failed to upload token activation to CUDA workspace");
+        }
+#endif
+
+        auto* predictor = flash_kv_cfg.enable_prefetch ?
+            dynamic_cast<bhrama::flash_kv::FlashKVCacheStorage*>(cache.storage.get()) : nullptr;
         for (int l = 0; l < cfg.n_layer; ++l) {
+            if (predictor) predictor->schedule(l, pos, attention_mode == AttentionExecutionMode::CPU ? 0 : gpu_layers_offloaded,
+                                              !rows && gpu_layers_offloaded==cfg.n_layer);
             const auto& lw = layers[l];
+#ifdef BHRAMA_USE_CUDA
+            if (activation_on_device && l < gpu_layers_offloaded) {
+                auto* d_x = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::X));
+                auto* d_xb = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::XB));
+                auto* d_xb2 = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::XB2));
+                auto* d_q = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::Q));
+                auto* d_k = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::K));
+                auto* d_v = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::V));
+                auto* d_hb = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::HB));
+                auto* d_hb2 = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::HB2));
+                bool ok = bhrama_cuda::rms_norm_device(d_xb, d_x, static_cast<const float*>(lw.d_attn_norm), dim, batch, cfg.rms_eps) &&
+                    capture(pos, d_xb, dim, true) &&
+                    bhrama_cuda::matmul_vec_device(lw.d_wq, static_cast<int>(lw.wq->type), cfg.q_dim, dim, lw.wq->row_bytes(), d_xb, d_q,batch) &&
+                    bhrama_cuda::matmul_vec_device(lw.d_wk, static_cast<int>(lw.wk->type), kv_dim, dim, lw.wk->row_bytes(), d_xb, d_k,batch) &&
+                    bhrama_cuda::matmul_vec_device(lw.d_wv, static_cast<int>(lw.wv->type), kv_dim, dim, lw.wv->row_bytes(), d_xb, d_v,batch);
+                capture(pos, d_q, q_dim, true);
+                capture(pos, d_k, kv_dim, true);
+                capture(pos, d_v, kv_dim, true);
+                if (ok && lw.d_bq) ok = bhrama_cuda::add_bias_device(d_q, static_cast<const float*>(lw.d_bq), static_cast<size_t>(q_dim),batch);
+                if (ok && lw.d_bk) ok = bhrama_cuda::add_bias_device(d_k, static_cast<const float*>(lw.d_bk), static_cast<size_t>(kv_dim),batch);
+                if (ok && lw.d_bv) ok = bhrama_cuda::add_bias_device(d_v, static_cast<const float*>(lw.d_bv), static_cast<size_t>(kv_dim),batch);
+                if (ok && lw.d_q_norm) ok = bhrama_cuda::rms_norm_device(d_q, d_q, static_cast<const float*>(lw.d_q_norm), cfg.head_dim, batch*cfg.n_head, cfg.rms_eps);
+                if (ok && lw.d_k_norm) ok = bhrama_cuda::rms_norm_device(d_k, d_k, static_cast<const float*>(lw.d_k_norm), cfg.head_dim, batch*cfg.n_head_kv, cfg.rms_eps);
+                const int half = cfg.head_dim / 2;
+                const auto* d_cos = static_cast<const float*>(d_rope_cos) + static_cast<size_t>(pos) * half;
+                const auto* d_sin = static_cast<const float*>(d_rope_sin) + static_cast<size_t>(pos) * half;
+                if (ok) ok = bhrama_cuda::rope_device(d_q, d_cos, d_sin, cfg.n_head, cfg.head_dim, cfg.neox_rope,batch) &&
+                             bhrama_cuda::rope_device(d_k, d_cos, d_sin, cfg.n_head_kv, cfg.head_dim, cfg.neox_rope,batch);
+                capture(pos, d_q, q_dim, true);
+                capture(pos, d_k, kv_dim, true);
+
+                auto* flash = dynamic_cast<bhrama::flash_kv::FlashKVCacheStorage*>(cache.storage.get());
+                auto attention_start = std::chrono::steady_clock::now();
+                bhrama::cuda_attention::AttentionTiming timing{};
+                bool direct = ok && flash && attention_mode != AttentionExecutionMode::CPU &&
+                    flash->run_cuda_attention(l, d_q, cfg.n_head, cfg.n_head_kv, cfg.head_dim,
+                                              pos+batch, d_xb2, rows && prefill_stats ? &timing : nullptr, d_k, d_v,batch,
+                                              !rows && gpu_layers_offloaded==cfg.n_layer, last_prompt);
+                if (rows) {
+                    write_ms += timing.write_ms;
+                    attention_kernel_ms += timing.kernel_ms;
+                }
+                if (!direct && batch>1) {
+                    if (!ok) throw std::runtime_error("CUDA batched projection failed");
+                    throw RetryChunk{};
+                }
+                if (!direct) {
+                    float* k_dst = cache.k_ptr(l, pos);
+                    float* v_dst = cache.v_ptr(l, pos);
+                    const bool kv_acquired = ok && k_dst && v_dst && cache.acquire(l, pos);
+                    if (ok) ok = kv_acquired &&
+                        bhrama_cuda::download(q, d_q, static_cast<size_t>(q_dim)) &&
+                        bhrama_cuda::download(k_dst, d_k, static_cast<size_t>(kv_dim)) &&
+                        bhrama_cuda::download(v_dst, d_v, static_cast<size_t>(kv_dim));
+                    if (kv_acquired) cache.release(l, pos);
+                    if (!ok) throw std::runtime_error("CUDA projection/activation pipeline failed in layer " + std::to_string(l));
+
+                    std::fill(s.xb2.begin(), s.xb2.end(), 0.0f);
+                    const float inv_sqrt_hd = 1.0f / std::sqrt(static_cast<float>(cfg.head_dim));
+                    const int blk_sz = std::max(1, cache.block_size);
+                    for (int h = 0; h < cfg.n_head; ++h) {
+                        const float* qh = q + h * cfg.head_dim;
+                        const int kv_h = h / kv_mul;
+                        float max_att = -std::numeric_limits<float>::infinity();
+                        for (int t0 = 0; t0 <= pos; t0 += blk_sz) {
+                            if (!cache.acquire(l, t0)) throw std::runtime_error("KV block restore failed");
+                            const int t1 = std::min(pos + 1, t0 + blk_sz);
+                            for (int t = t0; t < t1; ++t) {
+                                const float* kh = cache.k_ptr_read(l, t) + kv_h * cfg.head_dim;
+                                float score = 0.0f;
+                                for (int i = 0; i < cfg.head_dim; ++i) score += qh[i] * kh[i];
+                                score *= inv_sqrt_hd;
+                                att[t] = score;
+                                max_att = std::max(max_att, score);
+                            }
+                            cache.release(l, t0);
+                        }
+                        float sum_exp = 0.0f;
+                        for (int t = 0; t <= pos; ++t) { att[t] = std::exp(att[t] - max_att); sum_exp += att[t]; }
+                        const float inv_sum = 1.0f / sum_exp;
+                        float* out_h = s.xb2.data() + h * cfg.head_dim;
+                        for (int t0 = 0; t0 <= pos; t0 += blk_sz) {
+                            if (!cache.acquire(l, t0)) throw std::runtime_error("KV block restore failed");
+                            const int t1 = std::min(pos + 1, t0 + blk_sz);
+                            for (int t = t0; t < t1; ++t) {
+                                const float a = att[t] * inv_sum;
+                                const float* vh = cache.v_ptr_read(l, t) + kv_h * cfg.head_dim;
+                                for (int i = 0; i < cfg.head_dim; ++i) out_h[i] += a * vh[i];
+                            }
+                            cache.release(l, t0);
+                        }
+                    }
+                }
+
+                attention_wall_ms += std::chrono::duration<double,std::milli>(
+                    std::chrono::steady_clock::now()-attention_start).count();
+                ok = (direct || bhrama_cuda::upload(d_xb2, s.xb2.data(), static_cast<size_t>(q_dim))) &&
+                    capture(pos, d_xb2, q_dim, true) &&
+                    bhrama_cuda::matmul_vec_device(lw.d_wo, static_cast<int>(lw.wo->type), dim, q_dim, lw.wo->row_bytes(), d_xb2, d_xb,batch) &&
+                    capture(pos, d_xb, dim, true) &&
+                    bhrama_cuda::add_device(d_x, d_x, d_xb, size_t(batch)*dim) &&
+                    capture(pos, d_x, dim, true) &&
+                    bhrama_cuda::rms_norm_device(d_xb, d_x, static_cast<const float*>(lw.d_ffn_norm), dim, batch, cfg.rms_eps) &&
+                    capture(pos, d_xb, dim, true) &&
+                    bhrama_cuda::matmul_vec_device(lw.d_w_gate, static_cast<int>(lw.w_gate->type), cfg.n_ff, dim, lw.w_gate->row_bytes(), d_xb, d_hb,batch) &&
+                    capture(pos, d_hb, cfg.n_ff, true) &&
+                    bhrama_cuda::matmul_vec_device(lw.d_w_up, static_cast<int>(lw.w_up->type), cfg.n_ff, dim, lw.w_up->row_bytes(), d_xb, d_hb2,batch) &&
+                    capture(pos, d_hb2, cfg.n_ff, true) &&
+                    bhrama_cuda::silu_mul_device(d_hb, d_hb2, size_t(batch)*cfg.n_ff) &&
+                    capture(pos, d_hb, cfg.n_ff, true) &&
+                    bhrama_cuda::matmul_vec_device(lw.d_w_down, static_cast<int>(lw.w_down->type), dim, cfg.n_ff, lw.w_down->row_bytes(), d_hb, d_xb,batch) &&
+                    capture(pos, d_xb, dim, true) &&
+                    bhrama_cuda::add_device(d_x, d_x, d_xb, size_t(batch)*dim);
+                if (!ok) throw std::runtime_error("CUDA FFN/residual pipeline failed in layer " + std::to_string(l));
+                capture(pos, d_x, dim, true);
+                continue;
+            }
+            if (activation_on_device) {
+                auto* d_x = static_cast<const float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::X));
+                if (!bhrama_cuda::download(x, d_x, static_cast<size_t>(dim)))
+                    throw std::runtime_error("Failed to download activation before CPU fallback layer " + std::to_string(l));
+                activation_on_device = false;
+            }
+#endif
             rms_norm_f32(xb, x, lw.attn_norm_f32.data(), dim, cfg.rms_eps);
+            capture(pos, xb, dim);
 
             float* k_dst = cache.k_ptr(l, pos);
             float* v_dst = cache.v_ptr(l, pos);
-            matmul(q,     lw.wq, xb, lw.d_wq);
-            matmul(k_dst, lw.wk, xb, lw.d_wk);
-            matmul(v_dst, lw.wv, xb, lw.d_wv);
+            if (!k_dst || !v_dst || !cache.acquire(l, pos)) throw std::runtime_error("KV write failed");
+            matmul(q,     lw.wq, xb, cpu ? nullptr : lw.d_wq, !cpu);
+            matmul(k_dst, lw.wk, xb, cpu ? nullptr : lw.d_wk, !cpu);
+            matmul(v_dst, lw.wv, xb, cpu ? nullptr : lw.d_wv, !cpu);
+            capture(pos, q, q_dim);
+            capture(pos, k_dst, kv_dim);
+            capture(pos, v_dst, kv_dim);
             add_bias_f32(q,     lw.bq_f32, q_dim);
             add_bias_f32(k_dst, lw.bk_f32, kv_dim);
             add_bias_f32(v_dst, lw.bv_f32, kv_dim);
@@ -1847,20 +1948,43 @@ public:
 
             apply_rope(q,     cfg.n_head, pos);
             apply_rope(k_dst, cfg.n_head_kv, pos);
+            capture(pos, q, q_dim);
+            capture(pos, k_dst, kv_dim);
+            cache.release(l, pos);
 
             std::fill(s.xb2.begin(), s.xb2.end(), 0.0f);
+#ifdef BHRAMA_USE_CUDA
+            bool used_gpu_attention = false;
+            if (!cpu && attention_mode != AttentionExecutionMode::CPU) {
+                auto* flash = dynamic_cast<bhrama::flash_kv::FlashKVCacheStorage*>(cache.storage.get());
+                if (flash && flash->run_cuda_attention(l, q, cfg.n_head, cfg.n_head_kv, cfg.head_dim,
+                                                       pos + 1, s.gpu_att.data())) {
+                    std::copy(s.gpu_att.begin(), s.gpu_att.end(), s.xb2.begin());
+                    used_gpu_attention = true;
+                }
+            }
+            if (!used_gpu_attention) {
+#endif
+            const auto attention_start = std::chrono::steady_clock::now();
             const float inv_sqrt_hd = 1.0f / std::sqrt(static_cast<float>(cfg.head_dim));
+            const int blk_sz = std::max(1, cache.block_size);
             for (int h = 0; h < cfg.n_head; ++h) {
                 const float* qh = q + h * cfg.head_dim;
                 int kv_h = h / kv_mul;
                 float max_att = -std::numeric_limits<float>::infinity();
-                for (int t = 0; t <= pos; ++t) {
-                    const float* kh = cache.k_ptr(l, t) + kv_h * cfg.head_dim;
-                    float score = 0.0f;
-                    for (int i = 0; i < cfg.head_dim; ++i) score += qh[i] * kh[i];
-                    score *= inv_sqrt_hd;
-                    att[t] = score;
-                    if (score > max_att) max_att = score;
+                // Pass 1: K (acquire/release per block)
+                for (int t0 = 0; t0 <= pos; t0 += blk_sz) {
+                    if (!cache.acquire(l, t0)) throw std::runtime_error("KV block restore failed");
+                    const int t1 = std::min(pos + 1, t0 + blk_sz);
+                    for (int t = t0; t < t1; ++t) {
+                        const float* kh = cache.k_ptr_read(l, t) + kv_h * cfg.head_dim;
+                        float score = 0.0f;
+                        for (int i = 0; i < cfg.head_dim; ++i) score += qh[i] * kh[i];
+                        score *= inv_sqrt_hd;
+                        att[t] = score;
+                        if (score > max_att) max_att = score;
+                    }
+                    cache.release(l, t0);
                 }
                 float sum_exp = 0.0f;
                 for (int t = 0; t <= pos; ++t) {
@@ -1869,29 +1993,76 @@ public:
                 }
                 float inv_sum = 1.0f / sum_exp;
                 float* out_h = xb2 + h * cfg.head_dim;
-                for (int t = 0; t <= pos; ++t) {
-                    float a = att[t] * inv_sum;
-                    const float* vh = cache.v_ptr(l, t) + kv_h * cfg.head_dim;
-                    for (int i = 0; i < cfg.head_dim; ++i) out_h[i] += a * vh[i];
+                // Pass 2: V (acquire/release per block)
+                for (int t0 = 0; t0 <= pos; t0 += blk_sz) {
+                    if (!cache.acquire(l, t0)) throw std::runtime_error("KV block restore failed");
+                    const int t1 = std::min(pos + 1, t0 + blk_sz);
+                    for (int t = t0; t < t1; ++t) {
+                        float a = att[t] * inv_sum;
+                        const float* vh = cache.v_ptr_read(l, t) + kv_h * cfg.head_dim;
+                        for (int i = 0; i < cfg.head_dim; ++i) out_h[i] += a * vh[i];
+                    }
+                    cache.release(l, t0);
                 }
             }
+            attention_wall_ms += std::chrono::duration<double,std::milli>(
+                std::chrono::steady_clock::now()-attention_start).count();
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+            diag_attention_wall_ns_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - attention_start).count());
+            ++diag_attention_calls_;
+#endif
+#ifdef BHRAMA_USE_CUDA
+            }
+#endif
 
-            matmul(xb, lw.wo, xb2, lw.d_wo);
+            capture(pos, xb2, q_dim);
+            matmul(xb, lw.wo, xb2, cpu ? nullptr : lw.d_wo, !cpu);
+            capture(pos, xb, dim);
             for (int i = 0; i < dim; ++i) x[i] += xb[i];
+            capture(pos, x, dim);
 
             rms_norm_f32(xb, x, lw.ffn_norm_f32.data(), dim, cfg.rms_eps);
-            matmul(hb,  lw.w_gate, xb, lw.d_w_gate);
-            matmul(hb2, lw.w_up,   xb, lw.d_w_up);
+            capture(pos, xb, dim);
+            matmul(hb,  lw.w_gate, xb, cpu ? nullptr : lw.d_w_gate, !cpu);
+            capture(pos, hb, cfg.n_ff);
+            matmul(hb2, lw.w_up,   xb, cpu ? nullptr : lw.d_w_up, !cpu);
+            capture(pos, hb2, cfg.n_ff);
             for (int i = 0; i < cfg.n_ff; ++i) {
                 float sv = hb[i] / (1.0f + std::exp(-hb[i])); // SiLU
                 hb[i] = sv * hb2[i];
             }
-            matmul(xb, lw.w_down, hb, lw.d_w_down);
+            capture(pos, hb, cfg.n_ff);
+            matmul(xb, lw.w_down, hb, cpu ? nullptr : lw.d_w_down, !cpu);
+            capture(pos, xb, dim);
             for (int i = 0; i < dim; ++i) x[i] += xb[i];
+            capture(pos, x, dim);
         }
 
+#ifdef BHRAMA_USE_CUDA
+        if (!final) return;
+        if (activation_on_device && d_output_weight && d_output_norm) {
+            auto* d_xb = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::XB));
+            auto* d_logits = static_cast<float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::LOGITS));
+            if (!bhrama_cuda::rms_norm_device(d_xb,
+                    static_cast<const float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::X))+size_t(batch-1)*dim,
+                    static_cast<const float*>(d_output_norm), dim, 1, cfg.rms_eps) ||
+                !bhrama_cuda::matmul_vec_device(d_output_weight, static_cast<int>(output_weight->type),
+                    cfg.n_vocab, dim, output_weight->row_bytes(), d_xb, d_logits) ||
+                !bhrama_cuda::download(s.logits.data(), d_logits, static_cast<size_t>(cfg.n_vocab)))
+                throw std::runtime_error("CUDA output projection failed");
+            capture(pos, d_xb, dim, true);
+            capture(pos, s.logits.data(), cfg.n_vocab);
+            return;
+        }
+        if (activation_on_device && !bhrama_cuda::download(x,
+                static_cast<const float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::X))+size_t(batch-1)*dim,
+                static_cast<size_t>(dim)))
+            throw std::runtime_error("Failed to download final GPU activation");
+#endif
         rms_norm_f32(x, x, output_norm_f32.data(), dim, cfg.rms_eps);
-        matmul(s.logits.data(), output_weight, x, d_output_weight);
+        capture(pos, x, dim);
+        matmul(s.logits.data(), output_weight, x, cpu ? nullptr : d_output_weight, !cpu);
+        capture(pos, s.logits.data(), cfg.n_vocab);
     }
 
     static int sample_token(
@@ -1969,20 +2140,59 @@ public:
         return candidates.back().second;
     }
 
-    void generate(
+    std::string prefill_mode = "reference";
+    int prefill_batch = 64, prefill_chunk = 64, capacity = 1;
+    bool prefill_stats = false;
+
+    void prefill(const std::vector<int>& tokens, int& pos, KVCache& cache, ForwardScratch& scratch) const {
+        int limit=1, chunks=0, retries=0, largest=0;
+        write_ms = attention_kernel_ms = 0;
+#ifdef BHRAMA_USE_CUDA
+        if (gpu_layers_offloaded==cfg.n_layer && d_output_weight && d_output_norm) limit=capacity;
+#endif
+        while (pos<int(tokens.size())) {
+            const int n=std::min(limit,int(tokens.size())-pos);
+            try {
+                forward_into(tokens[pos],pos,cache,scratch,tokens.data()+pos,n,prefill_mode=="cpu",
+                             limit==1 || pos+n==int(tokens.size()),pos+n==int(tokens.size()));
+            } catch (const RetryChunk&) {
+                limit=std::max(1,n/2);
+                ++retries;
+                continue;
+            }
+            pos+=n;
+            ++chunks;
+            largest=std::max(largest,n);
+        }
+        if (prefill_stats) std::cerr<<"PREFILL chunks="<<chunks<<" max_batch="<<largest<<" retries="<<retries
+            <<" kv_write_ms="<<write_ms<<" attention_kernel_ms="<<attention_kernel_ms<<"\n";
+    }
+
+    bool generate(
         const std::string& prompt,
         int max_tokens,
         float temperature,
         const std::function<bool(const std::string&)>& on_token,
         int top_k = 40,
         float top_p = 0.9f,
-        float repeat_penalty = 1.1f
+        float repeat_penalty = 1.1f,
+        std::string* error = nullptr
     ) const {
+        try {
         std::vector<int> prompt_tokens = tokenizer.encode(prompt, true);
         if (prompt_tokens.empty()) prompt_tokens.push_back(tokenizer.bos_id);
 
         std::lock_guard<std::mutex> kv_lock(kv_cache_mtx_);
-        cached_kv_.init(cfg);
+        cached_kv_.init(cfg, flash_kv_cfg);
+#ifdef BHRAMA_USE_CUDA
+        const bool report = std::getenv("BHRAMA_METRICS") != nullptr;
+        auto before = cached_kv_.storage->get_statistics();
+        bhrama_cuda::Profile m;
+        m.counts_only = std::getenv("BHRAMA_PROFILE")==nullptr;
+        struct ResetProfile { ~ResetProfile() { bhrama_cuda::profile(nullptr); } } reset_profile;
+        if (report) bhrama_cuda::profile(&m);
+        attention_wall_ms = 0;
+#endif
         scratch_.ensure(cfg);
 
         std::mt19937 rng(static_cast<unsigned int>(
@@ -2001,21 +2211,40 @@ public:
             if (prefix_len > 0 && prefix_len < max_prompt) {
                 // Keep all prefix_len KV entries; evaluate from prefix_len
             } else if (prefix_len == max_prompt && prefix_len > 0) {
-                scratch_.logits = cached_logits_;
+                if (cached_tokens_.size()==max_prompt) scratch_.logits = cached_logits_;
+                else --prefix_len;
             }
         }
 
         int pos = static_cast<int>(prefix_len);
         std::vector<int> history(prompt_tokens.begin(), prompt_tokens.begin() + max_prompt);
-        for (size_t i = prefix_len; i < max_prompt; ++i) {
-            forward_into(prompt_tokens[i], pos, cached_kv_, scratch_);
-            ++pos;
-        }
+        auto prompt_start = std::chrono::steady_clock::now();
+        prefill(history,pos,cached_kv_,scratch_);
+        double prompt_s = std::chrono::duration<double>(std::chrono::steady_clock::now()-prompt_start).count();
+#ifdef BHRAMA_USE_CUDA
+        if(report && prefill_stats && !m.counts_only && !m.failed) std::cerr<<"PROFILE prompt_kernel_ms="<<m.kernel_ms+attention_kernel_ms<<"\n";
+#endif
         cached_tokens_ = history;
         cached_logits_ = scratch_.logits;
 
+        // Optional offline evaluation. Teacher forcing only overwrites the generated suffix.
+        std::vector<int> targets;
+        std::ofstream trace;
+        const char* eval_count=std::getenv("BHRAMA_EVAL_COUNT");
+        if (const char* path=std::getenv("BHRAMA_EVAL_LOGITS");
+            path && eval_count && std::to_string(max_tokens)==eval_count) {
+            trace.open(path,std::ios::binary);
+            if(!trace) throw std::runtime_error("Cannot open evaluation trace");
+            if(const char* text=std::getenv("BHRAMA_EVAL_TEXT")) targets=tokenizer.encode(text,false);
+        }
         for (int step = 0; step < max_tokens && pos < cfg.max_seq_len; ++step) {
-            int next_tok = sample_token(scratch_.logits, temperature, top_k, top_p, repeat_penalty, history, rng);
+            if(trace.is_open()) {
+                int target=step<int(targets.size()) ? targets[step] : -1;
+                trace.write(reinterpret_cast<const char*>(&target),sizeof(target));
+                trace.write(reinterpret_cast<const char*>(scratch_.logits.data()),sizeof(float)*cfg.n_vocab);
+                if(!trace) throw std::runtime_error("Evaluation trace failed");
+            }
+            int next_tok = step<int(targets.size()) ? targets[step] : sample_token(scratch_.logits, temperature, top_k, top_p, repeat_penalty, history, rng);
             if (next_tok == tokenizer.eos_id) break;
             std::string piece = tokenizer.decode(next_tok);
             if (!on_token(piece)) break;
@@ -2023,16 +2252,59 @@ public:
             forward_into(next_tok, pos, cached_kv_, scratch_);
             ++pos;
         }
+#ifdef BHRAMA_USE_CUDA
+        if (flash_kv_cfg.selection_stats) {
+            auto st=cached_kv_.storage->get_statistics();
+            std::cerr<<"SELECTION blocks="<<st.accessed-before.accessed<<" skipped="<<st.skipped-before.skipped
+                     <<" selection_ms="<<st.selection_ms-before.selection_ms
+                     <<" kv_bytes="<<(st.accessed-before.accessed)*cached_kv_.block_size*cfg.n_head_kv*cfg.head_dim*8
+                     <<" ssd_payload="<<(st.restorations-before.restorations)*cached_kv_.block_size*cfg.n_head_kv*cfg.head_dim*8<<"\n";
+        }
+        if (report) {
+            auto st = cached_kv_.storage->get_statistics();
+            std::cerr << "METRICS length=" << max_prompt << " prompt=" << max_prompt-prefix_len << " prompt_s=" << prompt_s
+                      << " h2d=" << m.h2d+st.h2d-before.h2d << " d2h=" << m.d2h+st.d2h-before.d2h
+                      << " hits=" << st.hits-before.hits << " lookups=" << st.lookups-before.lookups
+                      << " direct=" << st.direct-before.direct << " staging_ms=" << st.staging_ms-before.staging_ms
+                      << " attention_ms=" << attention_wall_ms << " writes=" << st.evictions-before.evictions
+                      << " reads=" << st.restorations-before.restorations << "\n";
+        }
+#endif
+        if (weight_stream)
+            std::cerr << "WEIGHT_STREAM staging_bytes=" << 2*weight_stream->tile_bytes()
+                      << " gpu_layers=" << gpu_layers_offloaded << "/" << cfg.n_layer
+                      << " cuda_tile_bytes=" << (d_weight_tile ? stream_budget/2 : 0)
+                      << " cuda_streamed_bytes=" << streamed_cuda_bytes
+                      << " cached_bytes=" << projection_cache->used() << " hits=" << projection_cache->hits()
+                      << " cumulative_tiles=" << weight_stream->reads()
+                      << " cumulative_bytes=" << weight_stream->delivered_bytes()
+                      << " prompt_tokens=" << max_prompt-prefix_len << " prompt_s=" << prompt_s << "\n";
+        if (flash_kv_cfg.prefetch_stats) print_prefetch(cached_kv_);
+        return true;
+        } catch (const std::exception& e) {
+            std::cerr << "[BhramaEngine] inference failed: " << e.what() << "\n";
+#ifdef BHRAMA_USE_CUDA
+            bhrama_cuda::synchronize();
+#endif
+            {
+                std::lock_guard<std::mutex> reset_lock(kv_cache_mtx_);
+                cached_tokens_.clear();
+                cached_logits_.clear();
+                cached_kv_.reset();
+            }
+            if (error) *error = e.what();
+            return false;
+        }
     }
 };
 
 // ---------------------------------------------------------------------------
 // OpenAI-Compatible HTTP/1.1 Server (WinSock2)
 // ---------------------------------------------------------------------------
-static std::string build_prompt_from_messages(const json::Value* messages, const std::string& arch) {
+static std::string build_prompt_from_messages(const json::Value* messages, const std::string& chat_template) {
     if (!messages || messages->type != json::Value::Array) return "";
     std::ostringstream oss;
-    bool use_chatml = (arch == "qwen2" || arch == "qwen3" || arch == "qwen2moe" || arch == "qwen3moe");
+    const bool use_chatml = (chat_template == "chatml");
     for (const auto& m : messages->arr_val) {
         const auto* r = m.get("role");
         const auto* c = m.get("content");
@@ -2133,7 +2405,7 @@ static void handle_client(SOCKET client, const TransformerEngine& engine, const 
         }
 
         const auto* msgs = req.get("messages");
-        std::string prompt = build_prompt_from_messages(msgs, engine.cfg.arch);
+        std::string prompt = build_prompt_from_messages(msgs, engine.cfg.chat_template);
         if (prompt.empty()) {
             if (const auto* p = req.get("prompt")) prompt = p->as_string("");
         }
@@ -2157,21 +2429,29 @@ static void handle_client(SOCKET client, const TransformerEngine& engine, const 
                 ::closesocket(client);
                 return;
             }
-            engine.generate(prompt, max_tokens, temp, [&](const std::string& delta) -> bool {
+            std::string generation_error;
+            const bool generated = engine.generate(prompt, max_tokens, temp, [&](const std::string& delta) -> bool {
                 std::string chunk = "data: {\"id\":\"bhrama-1\",\"object\":\"chat.completion.chunk\",\"model\":\"" +
                     json::escape(alias) + "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" +
                     json::escape(delta) + "\"},\"finish_reason\":null}]}\n\n";
                 return send_str(client, chunk);
-            }, top_k, top_p, repeat_penalty);
+            }, top_k, top_p, repeat_penalty, &generation_error);
+            if (!generated) send_str(client, "event: error\ndata: {\"error\":{\"message\":\"" + json::escape(generation_error) + "\"}}\n\n");
             send_str(client, "data: {\"id\":\"bhrama-1\",\"object\":\"chat.completion.chunk\",\"model\":\"" +
                 json::escape(alias) + "\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n");
             send_str(client, "data: [DONE]\n\n");
         } else {
             std::string full;
-            engine.generate(prompt, max_tokens, temp, [&](const std::string& delta) -> bool {
+            std::string generation_error;
+            const bool generated = engine.generate(prompt, max_tokens, temp, [&](const std::string& delta) -> bool {
                 full += delta;
                 return true;
-            }, top_k, top_p, repeat_penalty);
+            }, top_k, top_p, repeat_penalty, &generation_error);
+            if (!generated) {
+                send_http_json(client, 500, "Inference Failed", "{\"error\":{\"message\":\"" + json::escape(generation_error) + "\"}}");
+                ::closesocket(client);
+                return;
+            }
             std::string resp = "{\"id\":\"bhrama-1\",\"object\":\"chat.completion\",\"model\":\"" +
                 json::escape(alias) + "\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"" +
                 json::escape(full) + "\"},\"finish_reason\":\"stop\"}]}";
@@ -2225,6 +2505,9 @@ static int run_server(const TransformerEngine& engine, const std::string& host, 
               << ", mode=" << engine.load_mode << "->" << engine.resolved_mode
               << (engine.cache_loaded_from_ssd ? ", ssd_cache=hit" : (engine.ssd_cache_dir.empty() ? "" : ", ssd_cache=created"))
               << (engine.gpu_name.empty() ? "" : ", gpu=" + engine.gpu_name)
+              << (engine.gpu_name.empty() ? "" : ", vram_free_at_load_MiB=" + std::to_string(engine.gpu_free_vram_at_load_bytes / (1024.0 * 1024.0)) +
+                    ", vram_weight_budget_MiB=" + std::to_string(engine.gpu_weight_budget_bytes / (1024.0 * 1024.0)) +
+                    ", vram_reserved_by_engine_MiB=" + std::to_string(engine.gpu_workspace_bytes / (1024.0 * 1024.0)))
               << ", embd=" << engine.cfg.n_embd << ", ctx=" << engine.cfg.max_seq_len << ")\n" << std::flush;
 
     std::mutex infer_mtx;
@@ -2247,20 +2530,35 @@ static int run_server(const TransformerEngine& engine, const std::string& host, 
 } // namespace bhrama
 
 // ---------------------------------------------------------------------------
-// Entry Point (llama-server compatible CLI)
+// Entry Point (native CLI)
 // ---------------------------------------------------------------------------
 int main(int argc, char** argv) {
     std::string model_path;
     std::string alias = "local-model";
     std::string host = "127.0.0.1";
     std::string cli_prompt;
+    bool inspect_model = false;
+    bool dump_compatibility_json = false;
     int port = 8080;
     int threads = 4;
     int ctx_size = 2048;
     int max_tokens = 128;
     int ngl = -1;
+    bool stream_cuda = false;
+    size_t stream_budget = 0, cache_budget = 0;
     std::string load_mode = "auto";
+    std::string attention_backend = "auto", prefill_mode="reference";
+    int prefill_batch=64, prefill_chunk=128;
+    bool prefill_stats=false;
     std::string ssd_cache_dir;
+    bhrama::flash_kv::BhramaFlashKVConfig flash_kv_cfg;
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+    bool print_cpu_diag = false;
+    bool cpu_kernel_bench = false;
+    bool cpu_kernel_scalar = false;
+    int cpu_bench_repetitions = 7;
+    int cpu_bench_iterations = 3;
+#endif
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -2270,9 +2568,29 @@ int main(int argc, char** argv) {
         auto next_int = [&](int& dst) {
             if (i + 1 < argc) dst = std::atoi(argv[++i]);
         };
+        if (arg=="--help" || arg=="-h") {
+            std::cout<<"BhramaEngine -m MODEL [-p PROMPT] [-n TOKENS] [-t THREADS] [-c CONTEXT]\n"
+                     <<"  --inspect-model MODEL.gguf  --dump-compatibility-json\n"
+                     <<"  --task generate  --load-mode cpu|gpu|auto  --attention-backend auto|cpu|cuda\n"
+                     <<"  --weight-stream-mb 1..2048 (two CPU staging buffers, total MiB)\n"
+                     <<"  --weight-cache-mb 1..65536 (optional additional CPU weight cache)\n"
+                     <<"  --weight-stream-cuda (use one additional VRAM tile for streamed GEMV)\n"
+                     <<"  Omit -p for a text server. Native options include --flash-kv --prefill-mode auto.\n";
+            return 0;
+        }
         if (arg == "--version" || arg == "-v") {
             std::cout << bhrama::ENGINE_VERSION << "\n";
             return 0;
+        } else if(arg=="--task") {
+            if (i + 1 >= argc || std::string(argv[++i]) != "generate") {
+                std::cerr << "Only --task generate is supported\n";
+                return 2;
+            }
+        } else if(arg=="--inspect-model") {
+            next(model_path);
+            inspect_model = true;
+        } else if(arg=="--dump-compatibility-json") {
+            dump_compatibility_json = true;
         } else if (arg == "-m" || arg == "--model") {
             next(model_path);
         } else if (arg == "--alias") {
@@ -2291,33 +2609,266 @@ int main(int argc, char** argv) {
             next(cli_prompt);
         } else if (arg == "-ngl" || arg == "--n-gpu-layers") {
             next_int(ngl);
+        } else if (arg == "--weight-stream-cuda") {
+            stream_cuda = true;
+        } else if (arg == "--weight-stream-mb" || arg == "--weight-cache-mb") {
+            std::string value;
+            next(value);
+            unsigned mb = 0;
+            const unsigned limit = arg == "--weight-stream-mb" ? 2048 : 65536;
+            auto result = std::from_chars(value.data(), value.data()+value.size(), mb);
+            if (result.ec != std::errc{} || result.ptr != value.data()+value.size() || !mb || mb > limit) {
+                std::cerr << arg << " requires 1.." << limit << " MiB\n";
+                return 2;
+            }
+            (arg == "--weight-stream-mb" ? stream_budget : cache_budget) = size_t(mb) << 20;
         } else if (arg == "--load-mode") {
             next(load_mode);
+        } else if (arg == "--attention-backend") {
+            next(attention_backend);
         } else if (arg == "--ssd-cache-dir") {
             next(ssd_cache_dir);
+        } else if (arg=="--kv-selection") {
+            using bhrama::flash_kv::Selection;
+            std::string mode;
+            next(mode);
+            if(mode=="exact") flash_kv_cfg.selection=Selection::Exact;
+            else if(mode=="importance") flash_kv_cfg.selection=Selection::Importance;
+            else if(mode=="hybrid") flash_kv_cfg.selection=Selection::Hybrid;
+            else if(mode=="recent") flash_kv_cfg.selection=Selection::Recent;
+            else return 1;
+        } else if (arg=="--kv-selection-budget" || arg=="--kv-selection-recent-window") {
+            int n=0;
+            next_int(n);
+            if(n<1) return 1;
+            (arg=="--kv-selection-budget" ? flash_kv_cfg.selection_budget : flash_kv_cfg.recent_window)=n;
+        } else if (arg=="--kv-selection-percent") {
+            int n=0;
+            next_int(n);
+            if(n<1 || n>100) return 1;
+            flash_kv_cfg.selection_percent=n;
+        } else if (arg=="--kv-selection-stats") {
+            flash_kv_cfg.selection_stats=true;
+        } else if (arg=="--kv-block-size") {
+            int n=0;
+            next_int(n);
+            if(n<1 || n>256) return 1;
+            flash_kv_cfg.block_size_tokens=n;
+        } else if (arg=="--prefill-mode") {
+            next(prefill_mode);
+            if (prefill_mode!="reference" && prefill_mode!="cpu" && prefill_mode!="auto" && prefill_mode!="cuda") return 1;
+        } else if (arg=="--prefill-stats") {
+            prefill_stats=true;
+        } else if (arg=="--prefill-batch-size" || arg=="--prefill-chunk-size") {
+            int n=0;
+            next_int(n);
+            if (n<1 || n>4096) return 1;
+            (arg=="--prefill-batch-size" ? prefill_batch : prefill_chunk)=n;
+        } else if (arg == "--kv-prefetch") {
+            std::string mode;
+            next(mode);
+            if (mode != "on" && mode != "off") return 1;
+            flash_kv_cfg.enable_prefetch = mode == "on";
+        } else if (arg == "--kv-prefetch-stats") {
+            flash_kv_cfg.prefetch_stats = true;
+        } else if (arg == "--kv-prefetch-lookahead" || arg == "--kv-prefetch-max-inflight" ||
+                   arg == "--kv-prefetch-vram-mb" || arg == "--kv-prefetch-ram-mb") {
+            int n = 0;
+            next_int(n);
+            if (n < 1 || n > 4096) return 1;
+            if (arg == "--kv-prefetch-lookahead") flash_kv_cfg.prefetch_lookahead_layers = n;
+            else if (arg == "--kv-prefetch-max-inflight") flash_kv_cfg.prefetch_inflight = n;
+            else if (arg == "--kv-prefetch-vram-mb") flash_kv_cfg.prefetch_vram = uint64_t(n)<<20;
+            else flash_kv_cfg.prefetch_ram = uint64_t(n)<<20;
+        } else if (arg == "--flash-kv") {
+            flash_kv_cfg.enabled = true;
+        } else if (arg == "--flash-kv-vram-mb") {
+            int mb = 0;
+            next_int(mb);
+            flash_kv_cfg.vram_budget_bytes = uint64_t(std::max(1, mb))*1024*1024;
+        } else if (arg == "--flash-kv-ram-mb") {
+            int mb = 512;
+            next_int(mb);
+            flash_kv_cfg.ram_budget_bytes = static_cast<uint64_t>(std::max(1, mb)) * 1024ULL * 1024ULL;
+        } else if (arg == "--flash-kv-dir") {
+            std::string dir;
+            next(dir);
+            flash_kv_cfg.cache_directory = dir;
         } else if (arg == "--no-webui") {
             // accepted for BrahmaDesk CLI compatibility
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+        } else if (arg == "--cpu-diagnostics") {
+            print_cpu_diag = true;
+        } else if (arg == "--cpu-kernel-bench") {
+            cpu_kernel_bench = true;
+        } else if (arg == "--cpu-force-scalar") {
+            cpu_kernel_scalar = true;
+        } else if (arg == "--cpu-bench-repetitions") {
+            next_int(cpu_bench_repetitions);
+        } else if (arg == "--cpu-bench-iterations") {
+            next_int(cpu_bench_iterations);
+#endif
+        } else {
+            std::cerr << "Unknown option: " << arg << "\n";
+            return 2;
         }
     }
 
+    if (dump_compatibility_json) {
+        std::cout << bhrama::architecture::compatibility_manifest_json();
+        return 0;
+    }
+    if (inspect_model) {
+        if (model_path.empty()) {
+            std::cerr << "Usage: BhramaEngine.exe --inspect-model <model.gguf>\n";
+            return 1;
+        }
+        bhrama::GGUFFile gguf;
+        std::string inspect_error;
+        if (!gguf.load(model_path, inspect_error)) {
+            std::cerr << "[Architecture] ERROR: " << inspect_error << "\n";
+            return 2;
+        }
+        auto report = bhrama::architecture::make_compatibility_report(
+            model_path, bhrama::architecture_metadata_view(gguf), bhrama::architecture_tensor_view(gguf),
+            gguf.architecture_conflicts);
+        std::cout << bhrama::architecture::render_compatibility_report(report);
+        return 0;
+    }
+
+    if (flash_kv_cfg.selection!=bhrama::flash_kv::Selection::Exact &&
+        (!flash_kv_cfg.enabled || (bool(flash_kv_cfg.selection_budget)==bool(flash_kv_cfg.selection_percent)) || !flash_kv_cfg.recent_window)) {
+        std::cerr<<"Sparse selection requires FlashKV, a block budget and a recent window\n";
+        return 1;
+    }
     if (model_path.empty()) {
-        std::cerr << "Usage: BhramaEngine.exe -m <model.gguf> [--host 127.0.0.1] [--port 8080] [-c 2048] [-t 4] [-ngl -1] [--load-mode auto|cpu|cpu+ram|hybrid|cpu+gpu|cpu+ram+gpu|cpu+ram+ssd+gpu|gpu] [--ssd-cache-dir <dir>] [-p \"prompt\"]\n";
+        std::cerr << "Usage: BhramaEngine.exe -m <model.gguf> [--host 127.0.0.1] [--port 8080] [-c 2048] [-t 4] [-ngl -1] [--load-mode auto|cpu|cpu+ram|hybrid|cpu+gpu|cpu+ram+gpu|cpu+ram+ssd+gpu|gpu] [--attention-backend auto|cpu|cuda] [--flash-kv] [--ssd-cache-dir <dir>] [-p \"prompt\"]\n";
         return 1;
     }
 
     bhrama::TransformerEngine engine;
+    engine.prefill_mode=prefill_mode;
+    engine.prefill_stats=prefill_stats;
+    engine.prefill_batch=prefill_batch;
+    engine.stream_cuda = stream_cuda;
+    if ((stream_cuda || cache_budget) && !stream_budget) {
+        std::cerr << "--weight-stream-cuda or --weight-cache-mb requires --weight-stream-mb\n";
+        return 2;
+    }
+    engine.cache_budget = cache_budget;
+    engine.stream_budget = stream_budget;
+    engine.prefill_chunk=prefill_chunk;
+    engine.flash_kv_cfg = flash_kv_cfg;
+    if (attention_backend == "cpu") engine.attention_mode = bhrama::AttentionExecutionMode::CPU;
+    else if (attention_backend == "cuda") engine.attention_mode = bhrama::AttentionExecutionMode::CUDA;
+    else if (attention_backend == "auto") engine.attention_mode = bhrama::AttentionExecutionMode::AUTO;
+    else {
+        std::cerr << "[BhramaEngine] ERROR: --attention-backend must be auto, cpu, or cuda\n";
+        return 1;
+    }
     std::string err;
     if (!engine.load(model_path, ctx_size, threads, err, ngl, load_mode, ssd_cache_dir)) {
         std::cerr << "[BhramaEngine] ERROR: " << err << "\n";
         return 1;
     }
 
+    const auto& compatibility = engine.last_compatibility_report;
+    std::cerr << "[Architecture] Detected: " << compatibility.detection.original_identifier
+              << " | Registry entry: " << (compatibility.detection.recognized ?
+                    bhrama::architecture::to_string(compatibility.detection.architecture) : "Unknown")
+              << " | Native support: " << bhrama::architecture::to_string(compatibility.native_status)
+              << " | Metadata: " << (compatibility.metadata_validation.state == bhrama::architecture::ValidationState::Valid ? "PASS" : "REVIEW")
+              << " | Tensor layout: " << (compatibility.tensor_validation.state == bhrama::architecture::ValidationState::Valid ? "PASS" : "REVIEW")
+              << " | Execution route: NATIVE\n";
+
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+    if (cpu_kernel_bench) {
+        engine.run_cpu_kernel_benchmark(cpu_bench_repetitions, cpu_bench_iterations, cpu_kernel_scalar);
+        return 0;
+    }
+#endif
+
+#ifdef BHRAMA_USE_CUDA
+    if (const char* path = std::getenv("BHRAMA_CHECK_PREFILL")) {
+        auto& cache=engine.cached_kv_;
+        cache.init(engine.cfg,engine.flash_kv_cfg);
+        std::ofstream out(path,std::ios::binary);
+        std::vector<int> tokens;
+        int pos=0;
+        for(int n : {1,7,16,17,34,67,99,127}) {
+            if(n>engine.cfg.max_seq_len) return 2;
+            while(int(tokens.size())<n) tokens.push_back((100+31*int(tokens.size()))%engine.cfg.n_vocab);
+            engine.prefill(tokens,pos,cache,engine.scratch_);
+            out.write(reinterpret_cast<const char*>(engine.scratch_.logits.data()),engine.cfg.n_vocab*sizeof(float));
+        }
+        const auto bytes=sizeof(float)*engine.cfg.n_head_kv*engine.cfg.head_dim;
+        for(int l=0;l<engine.cfg.n_layer;++l) for(int t=0;t<pos;++t) {
+            if(!cache.acquire(l,t)) return 3;
+            for(auto ptr : {cache.k_ptr_read(l,t),cache.v_ptr_read(l,t)}) {
+                if(!ptr) return 3;
+                out.write(reinterpret_cast<const char*>(ptr),bytes);
+            }
+            cache.release(l,t);
+        }
+        out.close();
+        cache.reset();
+        engine.release_gpu();
+        return out ? 0 : 4;
+    }
+    if (const char* count = std::getenv("BHRAMA_VALIDATE_TOKENS")) {
+        const int n = std::stoi(count);
+        if (n < 1 || n > engine.cfg.max_seq_len) return 2;
+        if (auto path = std::getenv("BHRAMA_TRACE")) {
+            engine.checkpoints.open(path, std::ios::binary);
+            if (!engine.checkpoints) return 2;
+        }
+        auto& cache = engine.cached_kv_;
+        cache.init(engine.cfg, engine.flash_kv_cfg);
+        auto slot = bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::X);
+        bhrama_cuda::Profile m;
+        if (std::getenv("BHRAMA_PROFILE")) bhrama_cuda::profile(&m);
+        for (int i=0; i<n; ++i) {
+            engine.forward_into((100+i*31)%engine.cfg.n_vocab, i, cache, engine.scratch_);
+            if (slot != bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::X)) return 3;
+        }
+        bhrama_cuda::profile(nullptr);
+        auto st = cache.storage->get_statistics();
+        std::cout << "layers=" << engine.gpu_layers_offloaded << " tokens=" << n << " ram=" << st.ram_used_bytes
+                  << " vram=" << st.vram_used_bytes << " ssd=" << st.ssd_used_bytes
+                  << " direct=" << st.direct << " table_and_kv_h2d=" << st.h2d << " kv_d2h=" << st.d2h << " H2D=" << m.h2d << " uploads=" << m.uploads << " upload_ms=" << m.upload_ms
+                  << " D2H=" << m.d2h << " downloads=" << m.downloads << " download_ms=" << m.download_ms
+                  << " kernels=" << m.kernels << " kernel_ms=" << m.kernel_ms << " wait_ms=" << m.wait_ms << "\n";
+        engine.print_prefetch(cache);
+        cache.reset();
+        engine.release_gpu();
+        return m.failed || bhrama_cuda::activation_bytes() != 0 ? 4 : 0;
+    }
+#endif
     if (!cli_prompt.empty()) {
-        engine.generate(cli_prompt, max_tokens, 0.0f, [](const std::string& tok) {
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+        if (print_cpu_diag) {
+            std::string warmup_error;
+            if (!engine.generate("Warmup request. " + cli_prompt, std::min(16, std::max(1, max_tokens)), 0.0f,
+                            [](const std::string&) { return true; }, 40, 0.9f, 1.1f, &warmup_error)) {
+                std::cerr << "[BhramaEngine] warmup failed: " << warmup_error << "\n";
+                return 1;
+            }
+            engine.reset_inference_cache_for_diagnostics();
+            engine.reset_cpu_diagnostics();
+        }
+#endif
+        std::string generation_error;
+        if (!engine.generate(cli_prompt, max_tokens, 0.0f, [](const std::string& tok) {
             std::cout << tok << std::flush;
             return true;
-        });
+        }, 40, 0.9f, 1.1f, &generation_error)) {
+            std::cerr << "[BhramaEngine] ERROR: " << generation_error << "\n";
+            return 1;
+        }
         std::cout << "\n";
+#ifdef BHRAMA_CPU_DIAGNOSTICS
+        if (print_cpu_diag) engine.print_cpu_diagnostics(std::cerr);
+#endif
         return 0;
     }
 

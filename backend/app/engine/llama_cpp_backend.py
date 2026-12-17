@@ -53,7 +53,7 @@ class LlamaCppServerBackend:
 
     @property
     def name(self) -> str:
-        return "llama.cpp-server-owned"
+        return "bhrama-engine" if self._executable.name.lower() == "bhramaengine.exe" else "llama.cpp-server-owned"
 
     async def inspect_model(self, path: Path) -> ModelArtifact:
         candidate = Path(path).expanduser().resolve()
@@ -165,6 +165,15 @@ class LlamaCppServerBackend:
             ssd_cache_dir = settings.extra.get("ssd_cache_dir") if settings.extra else None
             if ssd_cache_dir:
                 cmd.extend(["--ssd-cache-dir", str(ssd_cache_dir)])
+            if settings.mode == "cpu+ram+ssd+gpu":
+                cmd.extend(["--weight-stream-mb", str(settings.extra.get("staging_mb", 32)), "--flash-kv", "--kv-prefetch", "on",
+                            "--prefill-mode", "auto"])
+                if ssd_cache_dir:
+                    cmd.extend(["--flash-kv-dir", str(Path(ssd_cache_dir) / "flashkv")])
+                if settings.extra.get("cache_mb"):
+                    cmd.extend(["--weight-cache-mb", str(settings.extra["cache_mb"])])
+                if settings.extra.get("stream_cuda"):
+                    cmd.append("--weight-stream-cuda")
         return cmd
 
     async def start(
@@ -287,7 +296,7 @@ class LlamaCppServerBackend:
         }
 
         try:
-            async with httpx.AsyncClient(timeout=self._request_timeout) as client:
+            async with httpx.AsyncClient(timeout=3600.0 if self._settings and self._settings.mode == "cpu+ram+ssd+gpu" else self._request_timeout) as client:
                 if not request.stream:
                     response = await client.post(
                         f"{self._base_url}/v1/chat/completions",

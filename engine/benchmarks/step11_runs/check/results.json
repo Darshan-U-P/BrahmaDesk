@@ -1,0 +1,44 @@
+{
+  "reference": {
+    "max": 0.0,
+    "mean": 0.0,
+    "greedy": 8,
+    "kvmax": 0.0,
+    "kvmean": 0.0
+  },
+  "64": {
+    "max": 0.0,
+    "mean": 0.0,
+    "greedy": 8,
+    "kvmax": 0.0,
+    "kvmean": 0.0
+  },
+  "17": {
+    "max": 0.0,
+    "mean": 0.0,
+    "greedy": 8,
+    "kvmax": 0.0,
+    "kvmean": 0.0
+  },
+  "on": {
+    "max": 0.0,
+    "mean": 0.0,
+    "greedy": 8,
+    "kvmax": 0.0,
+    "kvmean": 0.0
+  },
+  "spill": {
+    "max": 0.0,
+    "mean": 0.0,
+    "greedy": 8,
+    "kvmax": 0.0,
+    "kvmean": 0.0
+  },
+  "plain": {
+    "max": 3.24249267578125e-05,
+    "mean": 2.795866521410062e-06,
+    "greedy": 8,
+    "kvmax": 0.00012063980102539062,
+    "kvmean": 1.4414006273000268e-06
+  }
+}

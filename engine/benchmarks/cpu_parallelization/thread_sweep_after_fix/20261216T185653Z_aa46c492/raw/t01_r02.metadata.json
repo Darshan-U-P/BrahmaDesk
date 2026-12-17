@@ -1,0 +1,23 @@
+{
+  "run_id": "t01_r02",
+  "threads": 1,
+  "repetition": 2,
+  "status": "success",
+  "request_exit_code": 0,
+  "http_status": 200,
+  "server_exit_code": null,
+  "server_stopped_intentionally": null,
+  "model_loading_s": 0.577851,
+  "warmup_s": 72.806392,
+  "generated_tokens": 64,
+  "ttft_s": 49.256492,
+  "generation_s": 119.357036,
+  "decode_s": 70.100544,
+  "decode_tok_s": 0.898709,
+  "total_tok_s": 0.536206,
+  "peak_ram_mb": 1930.055,
+  "cpu_util_pct": 98.117,
+  "error": "",
+  "prompt": "Please explain in a detailed, orderly way how a computer executes a program, from loading instructions through arithmetic, branching, and memory access. Use concrete steps and continue the explanation until it is complete.",
+  "cache_reset_after": true
+}

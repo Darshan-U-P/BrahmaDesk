@@ -189,3 +189,19 @@ def test_generate_uses_full_messages_and_streams_chunks(
     chunks = asyncio.run(collect())
     assert "".join(chunk.text for chunk in chunks) == "Hello world"
     assert any(chunk.finished and chunk.finish_reason == "stop" for chunk in chunks)
+
+def test_native_ssd_settings_are_scoped_to_streaming(tmp_path: Path) -> None:
+    model = tmp_path / "test.gguf"
+    model.write_bytes(b"GGUF" + b"x"*32)
+    backend = LlamaCppServerBackend(tmp_path / "BhramaEngine.exe")
+    artifact = asyncio.run(backend.inspect_model(model))
+    extra = dict(cache_mb=512, staging_mb=64, stream_cuda=True, ssd_cache_dir=str(tmp_path))
+    def command(mode):
+        return backend._build_command(artifact, EngineSettings(mode=mode, context_size=2048, extra=extra), port=8901)
+    args = command("cpu+ram+ssd+gpu")
+    assert args[args.index("--weight-stream-mb")+1] == "64"
+    assert args[args.index("--weight-cache-mb")+1] == "512"
+    assert "--weight-stream-cuda" in args and "--flash-kv" in args
+    assert not any(arg.startswith("--weight-") for arg in command("cpu"))
+    extra["cache_mb"] = 0
+    assert "--weight-cache-mb" not in command("cpu+ram+ssd+gpu")

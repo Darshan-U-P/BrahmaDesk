@@ -1,0 +1,13 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <CustomBuild Include="D:\all project\Projects\AI projects\BrahmaDesk\BrahmaDesk-Phase1-Starter\Main\engine\build_cpu\CMakeFiles\6f46850a372be028ea4d204905a7308c\RUN_TESTS_force.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="CMake Rules">
+      <UniqueIdentifier>{851C4BC7-AB27-3B49-9425-74F8B073C8B4}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

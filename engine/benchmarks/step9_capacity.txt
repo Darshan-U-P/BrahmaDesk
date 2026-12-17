@@ -1,0 +1,6 @@
+512 17 False 2224.0 layers=36 tokens=17 ram=37748736 vram=0 ssd=0 direct=0 table_and_kv_h2d=0 kv_d2h=0
+512 17 True 2226.0 layers=36 tokens=17 ram=0 vram=2359296 ssd=0 direct=612 table_and_kv_h2d=5184 kv_d2h=0
+2048 64 False 2226.0 layers=36 tokens=64 ram=150994944 vram=0 ssd=0 direct=0 table_and_kv_h2d=0 kv_d2h=0
+2048 64 True 2230.0 layers=36 tokens=64 ram=0 vram=4718592 ssd=0 direct=2304 table_and_kv_h2d=46080 kv_d2h=0
+8192 128 False 2228.0 layers=36 tokens=128 ram=603979776 vram=0 ssd=0 direct=0 table_and_kv_h2d=0 kv_d2h=0
+8192 128 True 2238.0 layers=36 tokens=128 ram=0 vram=9437184 ssd=0 direct=4608 table_and_kv_h2d=165888 kv_d2h=0

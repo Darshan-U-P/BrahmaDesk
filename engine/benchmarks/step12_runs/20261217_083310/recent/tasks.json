@@ -1,0 +1,50 @@
+[
+  {
+    "length": 489.0,
+    "expected": "LEMON",
+    "output": "LEARN",
+    "match": false
+  },
+  {
+    "length": 489.0,
+    "expected": "LEMON",
+    "output": "LEARN",
+    "match": false
+  },
+  {
+    "length": 495.0,
+    "expected": "37",
+    "output": "30",
+    "match": false
+  },
+  {
+    "length": 495.0,
+    "expected": "37",
+    "output": "30",
+    "match": false
+  },
+  {
+    "length": 490.0,
+    "expected": "42",
+    "output": "47+25=17+80=",
+    "match": false
+  },
+  {
+    "length": 490.0,
+    "expected": "42",
+    "output": "47+25=17+80=",
+    "match": false
+  },
+  {
+    "length": 491.0,
+    "expected": "Lisbon",
+    "output": "London",
+    "match": false
+  },
+  {
+    "length": 491.0,
+    "expected": "Lisbon",
+    "output": "London",
+    "match": false
+  }
+]

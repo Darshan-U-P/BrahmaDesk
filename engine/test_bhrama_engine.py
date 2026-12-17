@@ -11,7 +11,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-ENGINE_EXE = Path(__file__).resolve().parent / "BhramaEngine.exe"
+ENGINE_EXE = Path(os.environ.get("EXE", Path(__file__).resolve().parent / "BhramaEngine.exe"))
 
 
 def _pack_str(s: str) -> bytes:
@@ -53,15 +53,15 @@ def write_tiny_gguf(path: Path) -> None:
     ctx = 64
 
     kvs = [
-        _kv_str("general.architecture", "llama"),
-        _kv_uint32("llama.context_length", ctx),
-        _kv_uint32("llama.embedding_length", dim),
-        _kv_uint32("llama.block_count", n_layer),
-        _kv_uint32("llama.feed_forward_length", n_ff),
-        _kv_uint32("llama.attention.head_count", n_head),
-        _kv_uint32("llama.attention.head_count_kv", n_head_kv),
-        _kv_float32("llama.attention.layer_norm_rms_epsilon", 1e-5),
-        _kv_float32("llama.rope.freq_base", 10000.0),
+        _kv_str("general.architecture", "qwen2"),
+        _kv_uint32("qwen2.context_length", ctx),
+        _kv_uint32("qwen2.embedding_length", dim),
+        _kv_uint32("qwen2.block_count", n_layer),
+        _kv_uint32("qwen2.feed_forward_length", n_ff),
+        _kv_uint32("qwen2.attention.head_count", n_head),
+        _kv_uint32("qwen2.attention.head_count_kv", n_head_kv),
+        _kv_float32("qwen2.attention.layer_norm_rms_epsilon", 1e-5),
+        _kv_float32("qwen2.rope.freq_base", 10000.0),
         _kv_str_array("tokenizer.ggml.tokens", vocab),
         _kv_f32_array("tokenizer.ggml.scores", scores),
         _kv_uint32("tokenizer.ggml.bos_token_id", 1),
@@ -129,7 +129,7 @@ def main() -> None:
     print("[PASS] --version:", ver.stdout.strip())
 
     with tempfile.TemporaryDirectory() as tmp:
-        gguf_path = Path(tmp) / "tiny-llama.gguf"
+        gguf_path = Path(tmp) / "tiny-qwen2.gguf"
         write_tiny_gguf(gguf_path)
 
         # 2. CLI generation check

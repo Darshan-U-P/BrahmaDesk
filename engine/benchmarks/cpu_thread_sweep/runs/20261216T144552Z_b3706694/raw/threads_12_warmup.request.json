@@ -1,0 +1,12 @@
+{
+  "model": "cpu-thread-sweep",
+  "messages": [
+    {
+      "role": "user",
+      "content": "Warmup request. Please explain in a detailed, orderly way how a computer executes a program, from loading instructions through arithmetic, branching, and memory access. Use concrete steps and continue the explanation until it is complete."
+    }
+  ],
+  "max_tokens": 16,
+  "temperature": 0.0,
+  "stream": true
+}

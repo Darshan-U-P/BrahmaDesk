@@ -1,0 +1,84 @@
+{
+  "qwen3_GGUF_cpu": {
+    "max_error": 1.1920928955078125e-07,
+    "matching_top1": 8,
+    "log": "PREFILL chunks=1 max_batch=1 retries=0 kv_write_ms=0 attention_kernel_ms=0\nPREFILL chunks=6 max_batch=1 retries=0 kv_write_ms=0 attention_kernel_ms=0\nPREFILL chunks=9 max_batch=1 retries=0 kv_write_ms=0 attention_kernel_ms=0\nPREFILL chunks=1 max_batch=1 retries=0 kv_write_ms=0 attention_kernel_ms=0\nPREFILL chunks=17 max_batch=1 retries=0 kv_write_ms=0 attention_kernel_ms=0\nPREFILL chunks=33 max_batch=1 retries=0 kv_write_ms=0 attention_kernel_ms=0\nPREFILL chunks=32 max_batch=1 retries=0 kv_write_ms=0 attention_kernel_ms=0\nPREFILL chunks=28 max_batch=1 retries=0 kv_write_ms=0 attention_kernel_ms=0\n"
+  },
+  "qwen3_GGUF_gpu": {
+    "max_error": 1.1920928955078125e-07,
+    "matching_top1": 8,
+    "log": "PREFILL chunks=1 max_batch=1 retries=0 kv_write_ms=0.025568 attention_kernel_ms=0.141088\nPREFILL chunks=1 max_batch=6 retries=0 kv_write_ms=0.022464 attention_kernel_ms=0.04608\nPREFILL chunks=1 max_batch=9 retries=0 kv_write_ms=0.013856 attention_kernel_ms=0.043008\nPREFILL chunks=1 max_batch=1 retries=0 kv_write_ms=0.021248 attention_kernel_ms=0.034816\nPREFILL chunks=1 max_batch=17 retries=0 kv_write_ms=0.024384 attention_kernel_ms=0.113664\nPREFILL chunks=1 max_batch=33 retries=0 kv_write_ms=0.097312 attention_kernel_ms=0.357152\nPREFILL chunks=1 max_batch=32 retries=0 kv_write_ms=0.072448 attention_kernel_ms=0.500736\nPREFILL chunks=1 max_batch=28 retries=0 kv_write_ms=0.060416 attention_kernel_ms=0.554752\n"
+  },
+  "gemma2_probe": [
+    "[BhramaEngine] ERROR: Architecture gemma2 requires a compatible runtime",
+    [
+      "[BhramaEngine] Architecture gemma2 requires a compatible runtime. Selecting llama.cpp.",
+      "[BhramaEngine] runtime=llama task=generate"
+    ]
+  ],
+  "gemma3_probe": [
+    "[BhramaEngine] ERROR: Architecture gemma3 requires a compatible runtime",
+    [
+      "[BhramaEngine] Architecture gemma3 requires a compatible runtime. Selecting llama.cpp.",
+      "[BhramaEngine] runtime=llama task=generate"
+    ]
+  ],
+  "qwen3moe_probe": [
+    "[BhramaEngine] ERROR: Architecture qwen3moe requires a compatible runtime",
+    [
+      "[BhramaEngine] Architecture qwen3moe requires a compatible runtime. Selecting llama.cpp.",
+      "[BhramaEngine] runtime=llama task=generate"
+    ]
+  ],
+  "mixtral_probe": [
+    "[BhramaEngine] ERROR: Architecture mixtral requires a compatible runtime",
+    [
+      "[BhramaEngine] Architecture mixtral requires a compatible runtime. Selecting llama.cpp.",
+      "[BhramaEngine] runtime=llama task=generate"
+    ]
+  ],
+  "llama_probe": [
+    "[BhramaEngine] ERROR: Architecture llama requires a compatible runtime",
+    [
+      "[BhramaEngine] Architecture llama requires a compatible runtime. Selecting llama.cpp.",
+      "[BhramaEngine] runtime=llama task=generate"
+    ]
+  ],
+  "gpt-oss_probe": [
+    "[BhramaEngine] ERROR: Architecture gpt-oss requires a compatible runtime",
+    [
+      "[BhramaEngine] Architecture gpt-oss requires a compatible runtime. Selecting llama.cpp.",
+      "[BhramaEngine] runtime=llama task=generate"
+    ]
+  ],
+  "Qwen3": {
+    "route": "[BhramaEngine] runtime=transformers task=generate",
+    "matches": true,
+    "output": "w30 w37 w48"
+  },
+  "Qwen3MoE": {
+    "route": "[BhramaEngine] runtime=transformers task=generate",
+    "matches": true,
+    "output": "w19 w23 w25"
+  },
+  "Gemma2": {
+    "route": "[BhramaEngine] runtime=transformers task=generate",
+    "matches": true,
+    "output": "w27 w57 w49"
+  },
+  "Gemma3Text": {
+    "route": "[BhramaEngine] runtime=transformers task=generate",
+    "matches": true,
+    "output": "w19 w16 w45"
+  },
+  "Mixtral": {
+    "route": "[BhramaEngine] runtime=transformers task=generate",
+    "matches": true,
+    "output": "w58 w52 w21"
+  },
+  "GPTOSS": {
+    "route": "[BhramaEngine] runtime=transformers task=generate",
+    "matches": true,
+    "output": "w44 w42"
+  }
+}

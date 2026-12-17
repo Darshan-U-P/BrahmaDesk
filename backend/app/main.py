@@ -208,6 +208,9 @@ LLAMA_BASE_URL = os.getenv(
     "http://127.0.0.1:8080",
 ).rstrip("/")
 
+NATIVE_DESKTOP = os.getenv("BRAHMA_NATIVE_DESKTOP") == "1"
+STREAM_CUDA = False
+STREAM_BUDGET = {}
 _SUPPORTED_RUNTIME_EXECUTABLES = {"llama-server.exe", "bhramaengine.exe"}
 
 
@@ -621,7 +624,7 @@ async def start_engine_v1(*, force_owned: bool = False) -> None:
     if EngineSupervisor is None or LlamaCppServerBackend is None or EngineSettings is None:
         raise RuntimeError("llama.cpp server adapter modules are unavailable in this installation")
 
-    if not force_owned and await llama_is_ready():
+    if not NATIVE_DESKTOP and not force_owned and await llama_is_ready():
         # Do not attach EngineSupervisor to a server process it did not launch.
         print(
             f"[Brahma Desk] Reusing existing llama.cpp HTTP endpoint at {LLAMA_BASE_URL}.",
@@ -644,7 +647,8 @@ async def start_engine_v1(*, force_owned: bool = False) -> None:
         gpu_layers = None
 
     supervisor = EngineSupervisor(
-        LlamaCppServerBackend(executable, startup_timeout=LLAMA_STARTUP_TIMEOUT)
+        LlamaCppServerBackend(executable, startup_timeout=LLAMA_STARTUP_TIMEOUT,
+                              request_timeout=1800 if _engine_v1_mode() == "cpu+ram+ssd+gpu" else 120)
     )
     await supervisor.start(
         model_path,
@@ -653,7 +657,7 @@ async def start_engine_v1(*, force_owned: bool = False) -> None:
             mode=_engine_v1_mode(),
             threads=max(1, LLAMA_THREADS),
             gpu_layers=gpu_layers,
-            extra={"ssd_cache_dir": str(SSD_CACHE_DIR)},
+            extra={"ssd_cache_dir": str(SSD_CACHE_DIR), "stream_cuda": STREAM_CUDA, **STREAM_BUDGET},
         ),
     )
     engine_v1_supervisor = supervisor
@@ -661,7 +665,7 @@ async def start_engine_v1(*, force_owned: bool = False) -> None:
     endpoint = health.diagnostics.get("base_url")
     if endpoint:
         LLAMA_BASE_URL = str(endpoint)
-    print("[Brahma Desk] Standard llama.cpp server is ready.", flush=True)
+    print(f"[Brahma Desk] {_runtime_label(executable)} is ready.", flush=True)
 
 
 async def _install_bundled_model_if_needed() -> None:
@@ -742,7 +746,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="Brahma Desk API",
-    version="0.2.0",
+    version="1.0.0-early.2",
     lifespan=lifespan,
 )
 
@@ -771,7 +775,7 @@ app.include_router(installer_router)
 async def load_saved_llama_server_path() -> bool:
     """Restore only a valid runtime/model selection; clean installs need setup."""
     global LLAMA_SERVER_EXE, LLAMA_MODEL_PATH, LLAMA_CONTEXT_SIZE, LLAMA_THREADS
-    global LLAMA_GPU_LAYERS, LLAMA_LOAD_MODE, MODEL_ID
+    global LLAMA_GPU_LAYERS, LLAMA_LOAD_MODE, MODEL_ID, STREAM_CUDA
 
     configured_model = bool(
         os.getenv("LLAMA_MODEL_PATH")
@@ -822,6 +826,8 @@ async def load_saved_llama_server_path() -> bool:
                 LLAMA_CONTEXT_SIZE = int(config.get("context_size", LLAMA_CONTEXT_SIZE))
                 LLAMA_THREADS = int(config.get("threads", LLAMA_THREADS))
                 LLAMA_GPU_LAYERS = str(config.get("gpu_layers", LLAMA_GPU_LAYERS))
+                STREAM_BUDGET.update(staging_mb=config.get("staging_mb", 32), cache_mb=config.get("cache_mb", 0))
+                STREAM_CUDA = bool(config.get("stream_cuda", False))
                 saved_mode = str(config.get("mode", LLAMA_LOAD_MODE)).strip().lower()
                 if saved_mode in VALID_LOAD_MODES:
                     LLAMA_LOAD_MODE = saved_mode
@@ -866,6 +872,9 @@ async def health() -> dict[str, Any]:
             return status
         except Exception as exc:
             status["startup_error"] = str(exc)
+    if NATIVE_DESKTOP:
+        status["engine_backend"] = "bhrama-engine"
+        return status
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
             response = await client.get(f"{LLAMA_BASE_URL}/v1/models")
@@ -1234,6 +1243,8 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
         generation_complete = False
 
         try:
+            if NATIVE_DESKTOP and engine_v1_supervisor is None:
+                raise RuntimeError("Select and activate a supported Qwen2 or Qwen2.5 GGUF in Model Setup.")
             if ENGINE_V1_ENABLED and engine_v1_supervisor is not None and GenerationRequest is not None:
                 # Map the legacy unlimited sentinel to a safe bounded cap for Engine v1.
                 engine_max_tokens = max(1, min(1024, LLAMA_CONTEXT_SIZE - 256)) if request.max_tokens == -1 else request.max_tokens
@@ -1712,7 +1723,7 @@ async def activate_installer_model(model_id: str) -> dict[str, Any]:
     occupied by one, move Brahma Desk's managed server to an available loopback
     port and persist that endpoint for subsequent launches.
     """
-    global LLAMA_MODEL_PATH, LLAMA_CONTEXT_SIZE, LLAMA_THREADS, LLAMA_GPU_LAYERS, LLAMA_LOAD_MODE, MODEL_ID
+    global LLAMA_MODEL_PATH, LLAMA_CONTEXT_SIZE, LLAMA_THREADS, LLAMA_GPU_LAYERS, LLAMA_LOAD_MODE, MODEL_ID, STREAM_CUDA
     global llama_process, llama_process_owned, llama_start_error, engine_v1_supervisor
 
     if __package__:
@@ -1745,6 +1756,8 @@ async def activate_installer_model(model_id: str) -> dict[str, Any]:
         LLAMA_CONTEXT_SIZE = int(config["context_size"])
         LLAMA_THREADS = int(config["threads"])
         LLAMA_GPU_LAYERS = str(config["gpu_layers"])
+        STREAM_BUDGET.update(staging_mb=config.get("staging_mb", 32), cache_mb=config.get("cache_mb", 0))
+        STREAM_CUDA = bool(config.get("stream_cuda", False))
         configured_mode = str(config.get("mode", "auto")).strip().lower()
         LLAMA_LOAD_MODE = configured_mode if configured_mode in VALID_LOAD_MODES else "auto"
         MODEL_ID = model_id
@@ -1837,7 +1850,7 @@ async def activate_installer_model(model_id: str) -> dict[str, Any]:
         "status": "activated",
         "model_id": model_id,
         "model_path": str(model_path),
-        "runtime": "llama.cpp",
+        "runtime": _runtime_label(Path(LLAMA_SERVER_EXE)),
         "generation_test": "passed",
         "sample_output": answer.strip()[:160],
         "context_size": LLAMA_CONTEXT_SIZE,
@@ -1852,6 +1865,9 @@ class InstallerRuntimePathRequest(BaseModel):
 @app.get("/api/installer/runtime")
 async def get_installer_runtime() -> dict[str, Any]:
     global LLAMA_SERVER_EXE
+    if NATIVE_DESKTOP:
+        return {"runtime": "bhrama-engine", "executable_path": LLAMA_SERVER_EXE,
+                "exists": Path(LLAMA_SERVER_EXE).is_file(), "note": "Bundled BhramaEngine"}
     if __package__:
         from . import installer as installer_service
     else:
@@ -1880,6 +1896,8 @@ async def get_installer_runtime() -> dict[str, Any]:
 
 @app.post("/api/installer/runtime/install")
 async def install_installer_runtime() -> dict[str, Any]:
+    if NATIVE_DESKTOP:
+        raise HTTPException(status_code=409, detail="This release uses bundled BhramaEngine.")
     """Install the latest official llama.cpp Windows x64 CPU runtime on demand."""
     global LLAMA_SERVER_EXE
     if __package__:
@@ -1901,6 +1919,8 @@ async def install_installer_runtime() -> dict[str, Any]:
 
 @app.post("/api/installer/runtime")
 async def set_installer_runtime(request: InstallerRuntimePathRequest) -> dict[str, Any]:
+    if NATIVE_DESKTOP:
+        raise HTTPException(status_code=409, detail="This release uses bundled BhramaEngine.")
     global LLAMA_SERVER_EXE
     candidate = Path(request.executable_path).expanduser()
     if not candidate.is_file():

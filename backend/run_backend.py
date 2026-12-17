@@ -13,9 +13,9 @@ import uvicorn
 host = os.getenv("BRAHMA_BACKEND_HOST", "127.0.0.1")
 port = int(os.getenv("BRAHMA_BACKEND_PORT", "8000"))
 
-uvicorn.run(
-    "app.main:app",
-    host=host,
-    port=port,
-    log_level="info",
-)
+from app.main import app
+
+if __name__ == "__main__":
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="info"))
+    app.state.uvicorn_server = server
+    server.run()

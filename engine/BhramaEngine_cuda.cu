@@ -1,15 +1,112 @@
 #include "BhramaEngine_cuda.cuh"
+#include "core/extra_quant.hpp"
 #include <cuda_runtime.h>
 #include <cuda_fp16.h>
 #include <cstdio>
 #include <cstring>
+#include <limits>
+#include <chrono>
 
 namespace bhrama_cuda {
+
+static thread_local Profile* metrics = nullptr;
+void profile(Profile* destination) { metrics = destination; }
+
+// Diagnostic mode only. Serialize samples to keep event intervals disjoint.
+struct Sample {
+    cudaEvent_t start{}, end{};
+    Profile* m = metrics;
+    size_t bytes;
+    bool up;
+    explicit Sample(size_t n = 0, bool upload = false) : bytes(n), up(upload) {
+        if (m && m->counts_only) {
+            if (!bytes) ++m->kernels;
+            else if (up) { ++m->uploads; m->h2d += bytes; }
+            else { ++m->downloads; m->d2h += bytes; }
+            m = nullptr;
+        }
+        if (m && (cudaEventCreate(&start) != cudaSuccess || cudaEventCreate(&end) != cudaSuccess ||
+                  cudaEventRecord(start) != cudaSuccess)) m->failed = true;
+    }
+    ~Sample() {
+        if (!m) return;
+        float ms = 0;
+        if (!m->failed && cudaEventRecord(end) == cudaSuccess) {
+            auto t = std::chrono::steady_clock::now();
+            auto status = cudaEventSynchronize(end);
+            m->wait_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-t).count();
+            if (status != cudaSuccess || cudaEventElapsedTime(&ms,start,end) != cudaSuccess) m->failed = true;
+            else if (!bytes) { ++m->kernels; m->kernel_ms += ms; }
+            else if (up) { ++m->uploads; m->h2d += bytes; m->upload_ms += ms; }
+            else { ++m->downloads; m->d2h += bytes; m->download_ms += ms; }
+        } else m->failed = true;
+        if (start) cudaEventDestroy(start);
+        if (end) cudaEventDestroy(end);
+    }
+};
 
 static float* g_d_x = nullptr;
 static float* g_d_out = nullptr;
 static size_t g_max_x = 0;
 static size_t g_max_out = 0;
+static float* g_activations[static_cast<int>(ActivationSlot::COUNT)] = {};
+static size_t g_activation_sizes[static_cast<int>(ActivationSlot::COUNT)] = {};
+static size_t g_activation_bytes = 0;
+
+__global__ void add_bias_kernel(float* x, const float* bias, size_t n) {
+    const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i < n) x[blockIdx.y*n+i] += bias[i];
+}
+
+__global__ void add_kernel(float* dst, const float* a, const float* b, size_t n) {
+    const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i < n) dst[i] = a[i] + b[i];
+}
+
+__global__ void silu_mul_kernel(float* a, const float* b, size_t n) {
+    const size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i < n) {
+        const float x = a[i];
+        a[i] = (x / (1.0f + expf(-x))) * b[i];
+    }
+}
+
+__global__ void rms_norm_kernel(float* out, const float* x, const float* norm,
+                                int row_width, int rows, float epsilon) {
+    const int row = static_cast<int>(blockIdx.x);
+    if (row >= rows) return;
+    __shared__ float partial[256];
+    float sum = 0.0f;
+    const float* row_x = x + static_cast<size_t>(row) * row_width;
+    for (int i = static_cast<int>(threadIdx.x); i < row_width; i += static_cast<int>(blockDim.x)) sum += row_x[i] * row_x[i];
+    partial[threadIdx.x] = sum;
+    __syncthreads();
+    for (int stride = 128; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) partial[threadIdx.x] += partial[threadIdx.x + stride];
+        __syncthreads();
+    }
+    const float scale = rsqrtf(partial[0] / static_cast<float>(row_width) + epsilon);
+    float* row_out = out + static_cast<size_t>(row) * row_width;
+    for (int i = static_cast<int>(threadIdx.x); i < row_width; i += static_cast<int>(blockDim.x)) row_out[i] = row_x[i] * scale * norm[i];
+}
+
+__global__ void rope_kernel(float* values, const float* cos_row, const float* sin_row,
+                            int n_heads, int head_dim, bool neox_style) {
+    const int half = head_dim / 2;
+    const int pair = static_cast<int>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const int pairs = n_heads * half;
+    if (pair >= pairs) return;
+    const int head = pair / half;
+    const int i = pair - head * half;
+    cos_row += blockIdx.y * half;
+    sin_row += blockIdx.y * half;
+    float* h = values + (blockIdx.y*n_heads + head) * head_dim;
+    const int i0 = neox_style ? i : 2 * i;
+    const int i1 = neox_style ? i + half : 2 * i + 1;
+    const float x0 = h[i0], x1 = h[i1], c = cos_row[i], s = sin_row[i];
+    h[i0] = x0 * c - x1 * s;
+    h[i1] = x0 * s + x1 * c;
+}
 
 #pragma pack(push, 1)
 struct BlockQ4_0 { uint16_t d; uint8_t qs[16]; };
@@ -36,8 +133,17 @@ __device__ __forceinline__ float warp_reduce_sum(float val) {
     return val;
 }
 
+struct PackedHalf {
+    __host__ __device__ float operator()(const uint8_t* p) const {
+        uint16_t bits=uint16_t(p[0]) | uint16_t(p[1]<<8);
+        __half h;
+        memcpy(&h,&bits,2);
+        return __half2float(h);
+    }
+};
+
 // One warp (32 threads) computes one output row.
-template <int WARPS_PER_BLOCK>
+template <int WARPS_PER_BLOCK, int TILE=1>
 __global__ void kernel_gemv(
     const uint8_t* __restrict__ W,
     int ggml_type,
@@ -45,13 +151,16 @@ __global__ void kernel_gemv(
     int64_t cols,
     size_t row_bytes,
     const float* __restrict__ x,
-    float* __restrict__ out
+    float* __restrict__ out, int batch=1
 ) {
     int warp_id = threadIdx.x >> 5;
     int lane = threadIdx.x & 31;
     int64_t row = static_cast<int64_t>(blockIdx.x) * WARPS_PER_BLOCK + warp_id;
     if (row >= rows) return;
 
+    const int first = blockIdx.y*TILE;
+    x += size_t(first)*cols;
+    float sums[TILE] = {};
     const uint8_t* row_ptr = W + static_cast<size_t>(row) * row_bytes;
     float sum = 0.0f;
 
@@ -113,7 +222,11 @@ __global__ void kernel_gemv(
                 uint8_t qbyte = qs[k * 32 + lane];
                 float w0 = d * sc1 * static_cast<float>(qbyte & 0xF) - dmin * m1;
                 float w1 = d * sc2 * static_cast<float>(qbyte >> 4)  - dmin * m2;
-                sum += w0 * xb[k * 64 + lane] + w1 * xb[k * 64 + 32 + lane];
+                #pragma unroll
+                for (int j=0; j<TILE; ++j) {
+                    const float* in = xb + (first+j < batch ? j*cols : 0);
+                    sums[j] += w0*in[k*64+lane] + w1*in[k*64+32+lane];
+                }
             }
         }
     } else if (ggml_type == 14) { // Q6_K (256 weights per block, 32 lanes -> 8 elements/lane)
@@ -138,16 +251,30 @@ __global__ void kernel_gemv(
                 int8_t q3 = static_cast<int8_t>((qlh[lane +  0] >> 4)  | (((qhh[lane] >> 4) & 3) << 4)) - 32;
                 int8_t q4 = static_cast<int8_t>((qlh[lane + 32] >> 4)  | (((qhh[lane] >> 6) & 3) << 4)) - 32;
 
-                sum += d * (sch[is + 0] * q1 * xh[lane +  0] +
-                            sch[is + 2] * q2 * xh[lane + 32] +
-                            sch[is + 4] * q3 * xh[lane + 64] +
-                            sch[is + 6] * q4 * xh[lane + 96]);
+                #pragma unroll
+                for (int j=0; j<TILE; ++j) {
+                    const float* in = xh + (first+j < batch ? j*cols : 0);
+                    sums[j] += d * (sch[is + 0] * q1 * in[lane +  0] +
+                            sch[is + 2] * q2 * in[lane + 32] +
+                            sch[is + 4] * q3 * in[lane + 64] +
+                            sch[is + 6] * q4 * in[lane + 96]);
+                }
             }
         }
+    } else {
+        const auto format=bhrama::quant::layout(ggml_type);
+        if(!format.width) return;
+        for(int64_t start=0;start<cols;start+=format.width,row_ptr+=format.bytes)
+            for(int i=lane;i<format.width;i+=32)
+                sum+=bhrama::quant::element(ggml_type,row_ptr,i,PackedHalf{})*x[start+i];
     }
 
-    sum = warp_reduce_sum(sum);
-    if (lane == 0) out[row] = sum;
+    if(ggml_type!=12 && ggml_type!=14) sums[0]=sum;
+    #pragma unroll
+    for (int j=0; j<TILE; ++j) {
+        float result = warp_reduce_sum(sums[j]);
+        if (!lane && first+j < batch) out[(first+j)*rows+row] = result;
+    }
 }
 
 bool init(size_t* free_bytes_out, size_t* total_bytes_out, char* device_name_out, size_t name_cap) {
@@ -169,7 +296,11 @@ bool init(size_t* free_bytes_out, size_t* total_bytes_out, char* device_name_out
 void* alloc_and_upload(const void* host_ptr, size_t bytes) {
     if (!host_ptr || bytes == 0) return nullptr;
     void* d_ptr = nullptr;
-    if (cudaMalloc(&d_ptr, bytes) != cudaSuccess) return nullptr;
+    auto allocation = cudaMalloc(&d_ptr, bytes);
+    if (allocation != cudaSuccess) {
+        if (allocation == cudaErrorMemoryAllocation) cudaGetLastError();
+        return nullptr;
+    }
     if (cudaMemcpy(d_ptr, host_ptr, bytes, cudaMemcpyHostToDevice) != cudaSuccess) {
         cudaFree(d_ptr);
         return nullptr;
@@ -177,8 +308,24 @@ void* alloc_and_upload(const void* host_ptr, size_t bytes) {
     return d_ptr;
 }
 
+void* alloc_weight_tile(size_t bytes) {
+    void* tile = nullptr;
+    if (!bytes || cudaMalloc(&tile, bytes) != cudaSuccess) return nullptr;
+    return tile;
+}
+
+bool upload_weight_tile(void* dst, const void* src, size_t bytes) {
+    Sample sample(bytes, true);
+    return cudaMemcpy(dst, src, bytes, cudaMemcpyHostToDevice) == cudaSuccess;
+}
+
 void free_device(void* ptr) {
     if (ptr) cudaFree(ptr);
+}
+
+bool supports_ggml_type(int ggml_type) noexcept {
+    return ggml_type == 0 || ggml_type == 1 || ggml_type == 2 || ggml_type == 8 ||
+           ggml_type == 12 || ggml_type == 14 || ggml_type == 30 || bhrama::quant::layout(ggml_type).width!=0;
 }
 
 bool alloc_scratch(size_t max_in_floats, size_t max_out_floats) {
@@ -194,9 +341,103 @@ bool alloc_scratch(size_t max_in_floats, size_t max_out_floats) {
     return true;
 }
 
+bool alloc_activations(
+    size_t n_embd, size_t q_dim, size_t kv_dim, size_t n_ff, size_t n_vocab,
+    size_t total_budget_bytes, size_t* allocated_bytes_out
+) {
+    const size_t counts[static_cast<int>(ActivationSlot::COUNT)] = {
+        n_embd, n_embd, q_dim, q_dim, kv_dim, kv_dim, n_ff, n_ff, n_vocab
+    };
+    size_t requested = 0;
+    for (size_t count : counts) {
+        if (count > (std::numeric_limits<size_t>::max() - requested) / sizeof(float)) return false;
+        requested += count * sizeof(float);
+    }
+    const size_t staging = (g_max_x + g_max_out) * sizeof(float);
+    if (total_budget_bytes && (staging > total_budget_bytes || requested > total_budget_bytes - staging)) return false;
+    for (int i = 0; i < static_cast<int>(ActivationSlot::COUNT); ++i) {
+        if (!counts[i]) continue;
+        if (cudaMalloc(&g_activations[i], counts[i] * sizeof(float)) != cudaSuccess) {
+            for (float*& ptr : g_activations) { if (ptr) cudaFree(ptr); ptr = nullptr; }
+            for (size_t& bytes : g_activation_sizes) bytes = 0;
+            g_activation_bytes = 0;
+            return false;
+        }
+        g_activation_sizes[i] = counts[i] * sizeof(float);
+    }
+    g_activation_bytes = requested;
+    if (allocated_bytes_out) *allocated_bytes_out = staging + requested;
+    return true;
+}
+
+void* activation_buffer(ActivationSlot slot) {
+    const int i = static_cast<int>(slot);
+    if (i < 0 || i >= static_cast<int>(ActivationSlot::COUNT)) return nullptr;
+    return g_activations[i];
+}
+
+size_t activation_bytes() noexcept { return g_activation_bytes; }
+
+bool upload(void* device_dst, const float* host_src, size_t count) {
+    if (!device_dst || !host_src || !count) return false;
+    Sample sample(count * sizeof(float), true);
+    return cudaMemcpy(device_dst, host_src, count * sizeof(float), cudaMemcpyHostToDevice) == cudaSuccess;
+}
+
+bool download(float* host_dst, const void* device_src, size_t count) {
+    if (!host_dst || !device_src || !count) return false;
+    Sample sample(count * sizeof(float), false);
+    return cudaMemcpy(host_dst, device_src, count * sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess;
+}
+
+bool add_bias_device(float* device_values, const float* device_bias, size_t count, int batch) {
+    if (!count) return true;
+    if (!device_values || !device_bias) return false;
+    Sample sample;
+    add_bias_kernel<<<dim3((count+255)/256,batch), 256>>>(device_values, device_bias, count);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool rms_norm_device(float* device_out, const float* device_x, const float* device_norm,
+                     int row_width, int rows, float epsilon) {
+    if (!device_out || !device_x || !device_norm || row_width <= 0 || rows <= 0 || !(epsilon > 0.0f)) return false;
+    Sample sample;
+    rms_norm_kernel<<<rows, 256>>>(device_out, device_x, device_norm, row_width, rows, epsilon);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool rope_device(float* device_values, const float* device_cos, const float* device_sin,
+                 int n_heads, int head_dim, bool neox_style, int batch) {
+    if (!device_values || !device_cos || !device_sin || n_heads <= 0 || head_dim <= 0 || (head_dim & 1)) return false;
+    const int pairs = n_heads * (head_dim / 2);
+    Sample sample;
+    rope_kernel<<<dim3((pairs+255)/256,batch), 256>>>(device_values, device_cos, device_sin, n_heads, head_dim, neox_style);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool add_device(float* device_dst, const float* device_a, const float* device_b, size_t count) {
+    if (!count) return true;
+    if (!device_dst || !device_a || !device_b) return false;
+    Sample sample;
+    add_kernel<<<static_cast<unsigned>((count + 255) / 256), 256>>>(device_dst, device_a, device_b, count);
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool silu_mul_device(float* device_a, const float* device_b, size_t count) {
+    if (!count) return true;
+    if (!device_a || !device_b) return false;
+    Sample sample;
+    silu_mul_kernel<<<static_cast<unsigned>((count + 255) / 256), 256>>>(device_a, device_b, count);
+    return cudaGetLastError() == cudaSuccess;
+}
+
 void free_scratch() {
+    cudaDeviceSynchronize();
     if (g_d_x) { cudaFree(g_d_x); g_d_x = nullptr; }
     if (g_d_out) { cudaFree(g_d_out); g_d_out = nullptr; }
+    for (float*& ptr : g_activations) { if (ptr) cudaFree(ptr); ptr = nullptr; }
+    for (size_t& bytes : g_activation_sizes) bytes = 0;
+    g_activation_bytes = 0;
     g_max_x = 0;
     g_max_out = 0;
 }
@@ -210,7 +451,7 @@ bool matmul_vec(
     const float* h_x,
     float* h_out
 ) {
-    if (!d_weight || !g_d_x || !g_d_out) return false;
+    if (!d_weight || !g_d_x || !g_d_out || !supports_ggml_type(ggml_type)) return false;
     if (static_cast<size_t>(cols) > g_max_x || static_cast<size_t>(rows) > g_max_out) return false;
 
     if (cudaMemcpy(g_d_x, h_x, static_cast<size_t>(cols) * sizeof(float), cudaMemcpyHostToDevice) != cudaSuccess)
@@ -233,5 +474,26 @@ bool matmul_vec(
         return false;
     return true;
 }
+
+bool matmul_vec_device(
+    const void* d_weight, int ggml_type, int64_t rows, int64_t cols, size_t row_bytes,
+    const float* d_x, float* d_out, int batch
+) {
+    if (!d_weight || !d_x || !d_out || rows <= 0 || cols <= 0 || !supports_ggml_type(ggml_type)) return false;
+    constexpr int WARPS_PER_BLOCK = 4;
+    const int threads = WARPS_PER_BLOCK * 32;
+    const int blocks = static_cast<int>((rows + WARPS_PER_BLOCK - 1) / WARPS_PER_BLOCK);
+    Sample sample;
+    if (batch > 1 && (ggml_type == 12 || ggml_type == 14)) {
+        kernel_gemv<WARPS_PER_BLOCK,8><<<dim3(blocks,(batch+7)/8),threads>>>(
+            static_cast<const uint8_t*>(d_weight),ggml_type,rows,cols,row_bytes,d_x,d_out,batch);
+    } else {
+        kernel_gemv<WARPS_PER_BLOCK><<<dim3(blocks,batch),threads>>>(
+            static_cast<const uint8_t*>(d_weight),ggml_type,rows,cols,row_bytes,d_x,d_out,batch);
+    }
+    return cudaGetLastError() == cudaSuccess;
+}
+
+bool synchronize() { return cudaDeviceSynchronize() == cudaSuccess; }
 
 } // namespace bhrama_cuda

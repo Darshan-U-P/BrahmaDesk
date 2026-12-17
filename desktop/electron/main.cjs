@@ -151,6 +151,10 @@ function writeStoragePaths(paths) {
   return payload;
 }
 
+function defaultModels(dataDir) {
+  return fs.existsSync("D:\\model") ? "D:\\model" : path.join(dataDir, "models");
+}
+
 function startPackagedBackend() {
   const executable = path.join(
     process.resourcesPath,
@@ -161,7 +165,8 @@ function startPackagedBackend() {
   const storagePaths = readStoragePaths();
   const effectiveDataDir = storagePaths.dataDir || process.env.BRAHMA_DATA_DIR || app.getPath("userData");
   const bundledBhramaEngine = path.join(process.resourcesPath, "engine", "BhramaEngine.exe");
-  const selectedRuntime = selection.llama_server_path || (fs.existsSync(bundledBhramaEngine) ? bundledBhramaEngine : "");
+  if (!fs.existsSync(bundledBhramaEngine)) throw new Error("Bundled BhramaEngine is missing. Reinstall Brahma Desk.");
+  const selectedRuntime = bundledBhramaEngine;
   const selectedModel = selection.model_path || "";
 
   if (!fs.existsSync(executable)) {
@@ -180,10 +185,12 @@ function startPackagedBackend() {
     BRAHMA_BACKEND_PORT: String(BACKEND_PORT),
     BRAHMA_SHUTDOWN_TOKEN: SHUTDOWN_TOKEN,
     BRAHMA_DATA_DIR: effectiveDataDir,
+    BRAHMA_NATIVE_DESKTOP: "1",
+    BRAHMA_ENGINE_V1_ENABLED: "1",
     BRAHMA_PACKAGED_LLAMA_SERVER_EXE: selectedRuntime,
     BRAHMA_SELECTED_MODEL_PATH: selectedModel,
   };
-  if (storagePaths.modelDir) backendEnv.BRAHMA_MODEL_DIR = storagePaths.modelDir;
+  backendEnv.BRAHMA_MODEL_DIR = storagePaths.modelDir || process.env.BRAHMA_MODEL_DIR || defaultModels(effectiveDataDir);
   if (storagePaths.ssdCacheDir) backendEnv.BRAHMA_SSD_CACHE_DIR = storagePaths.ssdCacheDir;
 
   backendProcess = spawn(executable, [], {
@@ -408,7 +415,7 @@ ipcMain.handle("storage:get-paths", () => {
     ...saved,
     defaults: {
       dataDir: defaultDataDir,
-      modelDir: path.join(effectiveDataDir, "models"),
+      modelDir: defaultModels(effectiveDataDir),
       ssdCacheDir: path.join(effectiveDataDir, "model ssd cache"),
     },
   };
@@ -600,7 +607,7 @@ async function chooseInstallationMode() {
     message: "Choose how Brahma Desk should start.",
     detail:
       "Standard installation keeps your existing conversations, profiles, settings, and downloaded models. " +
-      "Clean installation removes Brahma Desk user data and managed downloaded models, then starts fresh setup with a new recommended model download.",
+      "Clean installation removes Brahma Desk user data and managed downloaded models, then starts fresh setup with manual model selection.",
     buttons: ["Standard installation", "Clean installation", "Cancel setup"],
     defaultId: 0,
     cancelId: 2,

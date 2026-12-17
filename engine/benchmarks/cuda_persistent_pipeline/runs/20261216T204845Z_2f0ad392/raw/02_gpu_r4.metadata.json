@@ -1,0 +1,23 @@
+{
+  "run_id": "02_gpu_r4",
+  "threads": 8,
+  "repetition": 4,
+  "status": "success",
+  "request_exit_code": 0,
+  "http_status": 200,
+  "server_exit_code": null,
+  "server_stopped_intentionally": null,
+  "model_loading_s": 1.043433,
+  "warmup_s": 2.172665,
+  "generated_tokens": 64,
+  "ttft_s": 1.699832,
+  "generation_s": 4.533834,
+  "decode_s": 2.834002,
+  "decode_tok_s": 22.230046,
+  "total_tok_s": 14.116088,
+  "peak_ram_mb": 2047.805,
+  "cpu_util_pct": 97.875,
+  "error": "",
+  "mode": "gpu",
+  "prompt": "Please explain in a detailed, orderly way how a computer executes a program, from loading instructions through arithmetic, branching, and memory access. Use concrete steps and continue the explanation until it is complete."
+}
