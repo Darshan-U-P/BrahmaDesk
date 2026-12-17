@@ -1,57 +1,149 @@
 
+# ============================================================
+# Brahma Desk + BhramaEngine
+# Root Git Ignore
+# ============================================================
+
+# ------------------------------------------------------------
+# Node.js / Frontend dependencies
+# ------------------------------------------------------------
 node_modules/
+**/node_modules/
+
+# ------------------------------------------------------------
+# Python environments and generated files
+# ------------------------------------------------------------
 .venv/
 venv/
+**/.venv/
+**/venv/
 __pycache__/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.vite/
-.next/
-coverage/
-dist/
-release/
-releases/
-out/
-test-results/
-playwright-report/
+**/__pycache__/
 *.pyc
 *.pyo
-*.log
-*.tmp
+.pytest_cache/
+**/.pytest_cache/
+.mypy_cache/
+**/.mypy_cache/
+.ruff_cache/
+**/.ruff_cache/
+*.spec
+
+# ------------------------------------------------------------
+# Frontend build output
+# ------------------------------------------------------------
+.vite/
+**/.vite/
+.next/
+**/.next/
+dist/
+**/dist/
+coverage/
+**/coverage/
+out/
+**/out/
+test-results/
+**/test-results/
+playwright-report/
+**/playwright-report/
 *.tsbuildinfo
+
+# ------------------------------------------------------------
+# Electron / Desktop packaging
+# ------------------------------------------------------------
+release/
+releases/
+**/release/
+**/releases/
+artifacts/
+installer-output/
+
+# ------------------------------------------------------------
+# C++ / CMake / Visual Studio build output
+# ------------------------------------------------------------
+build/
+**/build/
+build-*/
+**/build-*/
+cmake-build-*/
+**/cmake-build-*/
+
+.vs/
+**/.vs/
+CMakeFiles/
+**/CMakeFiles/
+CMakeCache.txt
+**/CMakeCache.txt
+cmake_install.cmake
+**/cmake_install.cmake
+CTestTestfile.cmake
+**/CTestTestfile.cmake
+Testing/
+**/Testing/
+
+*.sln
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.pdb
+*.ilk
+*.obj
+*.o
+*.idb
+*.ipch
+*.pch
+*.tlog/
+*.lastbuildstate
+
+# Specific local engine build directories
+/engine/build-llama/
+/engine/build-serial/
+
+# ------------------------------------------------------------
+# Benchmark and diagnostic output
+# ------------------------------------------------------------
+**/*_runs/
+**/benchmark_runs/
+**/diagnostic_runs/
+
+/brahma-benchmark*.csv
+/brahma_hello_logits.csv
+/brahma_logits.csv
+/engine/qwen-tensor-inventory.txt
+
+# Preserve benchmark scripts and curated reports.
+# Do not ignore engine/benchmarks/*.py or source documentation.
+
+# ------------------------------------------------------------
+# Local models and checkpoints
+# ------------------------------------------------------------
+*.gguf
+**/*.gguf
+
+# Other model files - enable only if these are local-only
+# *.safetensors
+# *.ckpt
+# *.pt
+# *.pth
+# *.onnx
+
+# ------------------------------------------------------------
+# Environment variables and secrets
+# ------------------------------------------------------------
 .env
 .env.*
 !.env.example
+
+# ------------------------------------------------------------
+# Local databases, caches and logs
+# ------------------------------------------------------------
 *.db
 *.sqlite
 *.sqlite3
-*.gguf
+*.log
+*.tmp
 
-# Generated builds and dependencies
-**/node_modules/
-**/dist/
-**/release/
-**/releases/
-**/out/
-**/.venv/
-**/venv/
-**/__pycache__/
-**/.pytest_cache/
-**/.mypy_cache/
-**/.ruff_cache/
-**/.vite/
-**/coverage/
-**/test-results/
-**/playwright-report/
-**/*.tsbuildinfo
-
-# Local databases, caches and logs
-**/Cache/
-**/Code Cache/
-**/GPUCache/
-**/Local Storage/
-**/Session Storage/
 **/*.db
 **/*.sqlite
 **/*.sqlite3
@@ -59,44 +151,32 @@ playwright-report/
 **/*.pyc
 **/*.pyo
 
-# Local models and secrets
-**/*.gguf
-.env
-.env.*
-!.env.example
+**/Cache/
+**/Code Cache/
+**/GPUCache/
+**/Local Storage/
+**/Session Storage/
 
-# Backups and accidental artifacts
-backend/backups/
-rollback-backups/
-
+# ------------------------------------------------------------
 # Runtime data and test fixtures
+# ------------------------------------------------------------
 backend/data/
-backend/app/tests/.test-data/
 backend/backups/
+backend/app/tests/.test-data/
 rollback-backups/
 
-# Python build artifacts
-**/build/
-**/*.spec
-
-# Local backup copies
+# ------------------------------------------------------------
+# Backups and accidental artifacts
+# ------------------------------------------------------------
 *.bak
+*.bak-*
 *.oauth-backup
 *.before-markdown-fix
 
+# Specific local backup files
+/engine/CMakeLists.txt.backup
+/third_party/llama.cpp/tools/cli/cli-context.cpp.brahma-backup
+
 # Accidental file
 /e --show-toplevel
-
-# Timestamped backup files
-*.bak-*
-# Local Brahma Engine build output
-/engine/build-llama/
-/engine/build-serial/
-/engine/CMakeLists.txt.backup
-# Local benchmark and diagnostic output
-/brahma-benchmark*.csv
-/brahma_hello_logits.csv
-/brahma_logits.csv
-/engine/qwen-tensor-inventory.txt
-# Local llama.cpp branding backup
-/third_party/llama.cpp/tools/cli/cli-context.cpp.brahma-backup
+.vscode/
