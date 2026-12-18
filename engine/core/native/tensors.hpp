@@ -1,0 +1,168 @@
+#pragma once
+#include "packed_dot.hpp"
+// Included after the engine's CPU pool and GGUF kernels.
+namespace bhrama::native {
+using V = std::vector<float>;
+using S = std::string;
+inline void check(bool ok, const S &what) {
+    if (!ok)
+        throw std::runtime_error(what);
+}
+inline float silu(float x) { return x / (1 + std::exp(-x)); }
+inline float gelu(float x) { return .5f * x * (1 + std::tanh(.79788456f * x * (1 + .044715f * x * x))); }
+inline V part(const V &x, size_t i, size_t n) {
+    check(i <= x.size() && n <= x.size() - i, "invalid tensor slice");
+    return {x.begin() + i, x.begin() + i + n};
+}
+inline void add(V &x, const V &y, float scale = 1) {
+    check(x.size() == y.size(), "residual size mismatch");
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] += scale * y[i];
+}
+inline void softmax(V &x, float sink = -INFINITY) {
+    check(!x.empty(), "empty softmax");
+    float hi = std::max(sink, *std::max_element(x.begin(), x.end()));
+    float sum = std::exp(sink - hi);
+    for (auto &a : x)
+        sum += a = std::exp(a - hi);
+    check(sum > 0 && std::isfinite(sum), "non-finite attention");
+    for (auto &a : x)
+        a /= sum;
+}
+struct Weights {
+    GGUFFile file;
+    // Retain every mapping for as long as tensor descriptors can be accessed.
+    std::vector<std::unique_ptr<GGUFFile>> shards;
+    PersistentThreadPool &pool;
+    S arch;
+    Weights(const S &path, PersistentThreadPool &p) : pool(p) {
+        S err;
+        if (!file.load(path, err))
+            throw std::runtime_error(err);
+        check(file.architecture_conflicts.empty() && file.meta("general.architecture"),
+              "missing or conflicting architecture");
+        arch = file.meta("general.architecture")->str;
+        validate_payload(file);
+        const auto count = file.meta("split.count") ? file.meta("split.count")->as_int() : 1;
+        check(count > 0 && count <= 1024, "invalid GGUF shard count");
+        if (count == 1)
+            return;
+        auto suffix = [&](int index) {
+            std::ostringstream result;
+            result << "-" << std::setw(5) << std::setfill('0') << index << "-of-" << std::setw(5) << count
+                   << ".gguf";
+            return result.str();
+        };
+        auto total = file.meta("split.tensors.count");
+        check(path.ends_with(suffix(1)) && file.meta("split.no") && file.meta("split.no")->as_int(-1) == 0 &&
+                  total && total->as_int() > 0,
+              "open the first numbered shard with valid split metadata");
+        auto prefix = path.substr(0, path.size() - suffix(1).size());
+        for (int index = 2; index <= count; ++index) {
+            auto next = std::make_unique<GGUFFile>();
+            S filename = prefix + suffix(index);
+            if (!next->load(filename, err))
+                throw std::runtime_error(filename + ": " + err);
+            auto match = [&](S key, int64_t value) {
+                auto m = next->meta(key);
+                return m && m->as_int(-1) == value;
+            };
+            auto identifier = next->meta("general.architecture");
+            check(next->architecture_conflicts.empty() && (!identifier || identifier->str == arch) &&
+                      match("split.count", count) && match("split.no", index - 1) &&
+                      match("split.tensors.count", total->as_int()),
+                  "mismatched GGUF shard " + filename);
+            validate_payload(*next);
+            file.tensors.merge(next->tensors);
+            check(next->tensors.empty(), "duplicate tensor in " + filename);
+            shards.push_back(std::move(next));
+        }
+        check(file.tensors.size() == total->as_int(), "incomplete split model");
+    }
+    static void validate_payload(const GGUFFile &file) {
+        for (auto &[name, t] : file.tensors) {
+            check(t.ne0() <= 16777216 && uintptr_t(t.data) % 2 == 0 &&
+                      (t.type != GGMLType::F32 || uintptr_t(t.data) % 4 == 0),
+                  "invalid width or alignment: " + name);
+            size_t bs = ggml_block_size(t.type);
+            check(bs && t.ne0() % bs == 0 && t.row_bytes(), "unsupported type or alignment: " + name);
+            size_t available = file.file_size() - size_t(t.data - file.raw_base());
+            for (unsigned i = 1; i < t.n_dims; i++)
+                available /= t.dims[i];
+            check(t.row_bytes() <= available, "truncated tensor: " + name);
+        }
+    }
+    int number(S key, int fallback = 0) const {
+        auto m = file.meta(arch + "." + key);
+        if (!m)
+            return fallback;
+        auto x = m->as_int(-1);
+        check(x >= 0 && x <= 1048576, "invalid " + key);
+        return int(x);
+    }
+    float real(S key, float fallback) const {
+        auto m = file.meta(arch + "." + key);
+        return m ? m->as_float(fallback) : fallback;
+    }
+    bool has(S name) const { return file.tensor(name) != nullptr; }
+    const GGUFTensorInfo &get(S name) const {
+        auto t = file.tensor(name);
+        check(t != nullptr, "missing " + name);
+        return *t;
+    }
+    V row(S name, int i = 0) const {
+        auto &t = get(name);
+        check(i >= 0 && i < t.ne1() && t.n_dims <= 2 && t.ne0() <= 16777216, "bad row " + name);
+        V v(t.ne0());
+        dequantize_row(t.row_ptr(i), t.type, v.data(), t.ne0());
+        return v;
+    }
+    V linear(S name, const V &x, int batch = 1, int expert = -1, bool bias = true) const {
+        auto &t = get(name + ".weight");
+        int n = int(t.ne0()), m = int(t.ne1());
+        check(t.n_dims == (expert < 0 ? 2 : 3) && (expert < 0 || expert < t.dims[2]) && batch > 0 &&
+                  size_t(n) * batch == x.size() && size_t(m) * batch <= 67108864,
+              "invalid projection " + name);
+        V out(size_t(m) * batch), b;
+        if (bias && has(name + ".bias")) {
+            b = row(name + ".bias", std::max(0, expert));
+            check(b.size() == m, "invalid bias " + name);
+        }
+        const int64_t offset = int64_t(std::max(0, expert)) * m;
+        pool.parallel_for(m, [&](int64_t start, int64_t end) {
+            V tmp(batch > 1 ? n : 0);
+            for (auto j = start; j < end; ++j) {
+                auto ptr = t.row_ptr(offset + j);
+                if (batch > 1)
+                    dequantize_row(ptr, t.type, tmp.data(), n);
+                for (int i = 0; i < batch; ++i)
+                    out[i * m + j] =
+                        (b.empty() ? 0 : b[j]) +
+                        (batch == 1 ? dot(ptr, t.type, x.data(), n)
+                                    : vec_dot_row(tmp.data(), GGMLType::F32, x.data() + i * n, n));
+            }
+        });
+        return out;
+    }
+    V norm(S name, V x, float eps, bool center = false) const {
+        auto w = row(name + ".weight");
+        V b;
+        if (center)
+            b = row(name + ".bias");
+        check(x.size() % w.size() == 0 && (!center || b.size() == w.size()), "bad norm " + name);
+        for (size_t i = 0; i < x.size(); i += w.size()) {
+            float mean =
+                center ? std::accumulate(x.begin() + i, x.begin() + i + w.size(), 0.f) / w.size() : 0;
+            float sum = 0;
+            for (size_t j = 0; j < w.size(); ++j) {
+                float z = x[i + j] - mean;
+                sum += z * z;
+            }
+            float r = 1 / std::sqrt(sum / w.size() + eps);
+            for (size_t j = 0; j < w.size(); ++j)
+                x[i + j] = (x[i + j] - mean) * r * w[j] + (center ? b[j] : 0);
+        }
+        return x;
+    }
+};
+} // namespace bhrama::native

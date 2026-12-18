@@ -2,6 +2,10 @@
 
 BhramaEngine runs dense Qwen2 and Qwen2.5 text generation in C++20 with optional CUDA offload. It reads single-file GGUF v2/v3 and uses its own tokenizer, sampling and HTTP server. No Python installation or external inference runtime is required.
 
+## Native CPU preview
+
+[Try additional text families and image input](docs/architecture_registry/NATIVE_CPU_PREVIEW.md) with the opt-in `--experimental-cpu` command. The guide separates real-checkpoint smoke tests from synthetic MoE and MLA tests. The default server and desktop continue to use the production registry.
+
 ## Build on Windows
 
 Use Visual Studio 2022 with C++ tools and CMake 3.20 or newer. For CUDA, install the toolkit and Visual Studio integration. Check that configuration detects the CUDA compiler.

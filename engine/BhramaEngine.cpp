@@ -2532,7 +2532,10 @@ static int run_server(const TransformerEngine& engine, const std::string& host, 
 // ---------------------------------------------------------------------------
 // Entry Point (native CLI)
 // ---------------------------------------------------------------------------
+#include "core/native/cli.hpp"
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string_view(argv[1]) == "--experimental-cpu")
+        return bhrama::native::run(argc, argv);
     std::string model_path;
     std::string alias = "local-model";
     std::string host = "127.0.0.1";
@@ -2570,6 +2573,7 @@ int main(int argc, char** argv) {
         };
         if (arg=="--help" || arg=="-h") {
             std::cout<<"BhramaEngine -m MODEL [-p PROMPT] [-n TOKENS] [-t THREADS] [-c CONTEXT]\n"
+                     <<"  BhramaEngine --experimental-cpu -m MODEL -p PROMPT [--image FILE --mmproj PROJECTOR] [-n TOKENS] [-t THREADS]\n"
                      <<"  --inspect-model MODEL.gguf  --dump-compatibility-json\n"
                      <<"  --task generate  --load-mode cpu|gpu|auto  --attention-backend auto|cpu|cuda\n"
                      <<"  --weight-stream-mb 1..2048 (two CPU staging buffers, total MiB)\n"

@@ -1,6 +1,6 @@
 {
   "name": "brahma-desk",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
@@ -8,7 +8,7 @@
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && electron .\"",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "stage:runtime": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-native-runtime.ps1",
+    "stage:runtime": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-native-runtime.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-diffusion.ps1",
     "stage:model": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-bundled-model.ps1",
     "build:backend": "powershell -NoProfile -ExecutionPolicy Bypass -File ../backend/build_backend.ps1",
     "dist:win": "node scripts/setup-art.cjs && npm run stage:runtime && npm run build && npm run build:backend && electron-builder --win nsis --publish never",
@@ -43,7 +43,7 @@
     "icon": "src/assets/lotus-3d.png",
     "asar": true,
     "directories": {
-      "output": "release/v1.0.10",
+      "output": "release/v1.0.11",
       "buildResources": "build"
     },
     "files": [
@@ -53,6 +53,7 @@
       "package.json"
     ],
     "extraResources": [
+      {"from":"build/sd111","to":"diffusion","filter":["sd-cli.exe","*.dll","*.txt"]},
       {
         "from": "../backend/dist/brahma-backend.exe",
         "to": "backend/brahma-backend.exe"
@@ -72,7 +73,7 @@
           ]
         }
       ],
-      "artifactName": "BrahmaDesk-Setup-1.0.10-Early-Access.${ext}",
+      "artifactName": "BrahmaDesk-Setup-1.0.11-Early-Access.${ext}",
       "icon": "src/assets/lotus-3d.png"
     },
     "msi": {

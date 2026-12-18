@@ -1,5 +1,7 @@
 # Native model compatibility
 
+This table describes the default loader and HTTP server. The [experimental CPU CLI](docs/architecture_registry/NATIVE_CPU_PREVIEW.md) has a separate evidence table for additional models and SmolVLM image input.
+
 BhramaEngine reads single-file GGUF v2/v3. Both automatic and explicit native selection use the same checks. External runtime delegation is disabled.
 
 | Status | Architecture | Execution |

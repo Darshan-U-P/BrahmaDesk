@@ -17,7 +17,7 @@ def test_catalog_ids_are_unique_and_paths_are_fixed() -> None:
         path = installer._model_path(item["id"])
         assert path.parent == installer.MODEL_DIR
         assert path.name == item["filename"]
-        assert path.suffix == ".gguf"
+        assert path.suffix == (".safetensors" if item.get("preview") == "diffusion" else ".gguf")
 
 
 def test_unknown_model_cannot_select_arbitrary_path() -> None:

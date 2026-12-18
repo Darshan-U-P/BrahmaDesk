@@ -16,14 +16,14 @@ from pathlib import Path
 from typing import Any
 
 if __package__:
-    from . import semantic
+    from . import semantic, native_preview, diffusion
 else:
-    import semantic
+    import semantic, native_preview, diffusion
 
 import httpx
 from fastapi import Request, BackgroundTasks, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
 try:
@@ -102,6 +102,9 @@ def init_database() -> None:
             role TEXT NOT NULL CHECK(role IN ('user','assistant','system')),
             content TEXT NOT NULL, created_at REAL NOT NULL,
             FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS generated_images (
+            message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+            png BLOB NOT NULL)""")
         db.execute("CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at)")
         db.execute("""CREATE TABLE IF NOT EXISTS schema_migrations (
             version INTEGER PRIMARY KEY,
@@ -365,6 +368,9 @@ class ChatFile(BaseModel):
 
 
 class ChatRequest(BaseModel):
+    illustrate: bool = False
+    preview: str | None = Field(default=None, max_length=32)
+    photo: str | None = Field(default=None, max_length=6_666_672)
     attachment: ChatFile | None = None
     profile_id: str | None = None
     conversation_id: str | None = None
@@ -797,7 +803,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="Brahma Desk API",
-    version="1.0.10",
+    version="1.0.11",
     lifespan=lifespan,
 )
 
@@ -1415,6 +1421,19 @@ def build_generation_payload(request: ChatRequest, chat_messages: list[dict[str,
     }
 
 
+@app.get("/api/chat/images/{message_id}")
+def chat_image(message_id: str):
+    with db_connect() as db:
+        profile = get_active_profile_record(db)["id"]
+        row = db.execute("""SELECT i.png FROM generated_images i
+            JOIN messages m ON i.message_id=m.id
+            JOIN conversations c ON c.id=m.conversation_id
+            WHERE i.message_id=? AND c.profile_id=?""", (message_id, profile)).fetchone()
+    if not row:
+        raise HTTPException(404, "No such image.")
+    return Response(content=row["png"], media_type="image/png", headers={"Cache-Control":"no-store"})
+
+
 @app.post("/api/chat/stream")
 async def chat_stream(request: ChatRequest) -> StreamingResponse:
     if placement_lock.locked():
@@ -1466,12 +1485,12 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
         "",
     )
     saved_memory_result: dict[str, Any] | None = None
-    memory_request = extract_explicit_memory_request(latest_user_message)
+    memory_request = None if request.illustrate else extract_explicit_memory_request(latest_user_message)
     if memory_request is not None:
         memory_content, memory_category = memory_request
         saved_memory_result = save_global_memory(profile_id, memory_content, memory_category)
 
-    recall = profile_settings.get("recall", True) is not False
+    recall = not request.illustrate and profile_settings.get("recall", True) is not False
     if recall and profile_settings.get("adaptive") is True:
         with db_connect() as db:
             if request.conversation_id and request.messages[-1].role == "user" and not memory_request:
@@ -1530,9 +1549,28 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
         try:
             if placement_lock.locked():
                 raise RuntimeError("Model settings are changing. Try again when activation finishes.")
-            if NATIVE_DESKTOP and engine_v1_supervisor is None:
-                raise RuntimeError("Select and activate a supported Qwen2 or Qwen2.5 GGUF in Model Setup.")
-            if ENGINE_V1_ENABLED and engine_v1_supervisor is not None and GenerationRequest is not None:
+            root = Path(os.getenv("BRAHMA_MODEL_DIR", str(DATA_DIR / "models"))).expanduser()
+            png = None
+            if request.illustrate:
+                if request.attachment or request.photo:
+                    raise ValueError("Remove attachments to create an image.")
+                png = await diffusion.render(root, latest_user_message)
+                answer = "[Brahma image]"
+                generation_complete = True
+            elif request.preview or request.photo:
+                # Preserve the newest turn when trimming context for the CLI.
+                text = latest_user_message
+                if request.preview != "vision":
+                    context = "\n".join(m["role"] + ": " + m["content"] for m in chat_messages[:-1])
+                    text = (context[-750:] + "\nUser: " + text + "\nAssistant:") if request.preview != "mamba" else text
+                async for delta in native_preview.generate(root, LLAMA_SERVER_EXE, request.preview, text, request.photo, request.max_tokens):
+                    if delta:
+                        answer += delta
+                        yield f"data: {json.dumps({'delta': delta})}\n\n"
+                generation_complete = bool(answer.strip())
+            elif NATIVE_DESKTOP and engine_v1_supervisor is None:
+                raise RuntimeError("Select a local model in Model Setup.")
+            elif ENGINE_V1_ENABLED and engine_v1_supervisor is not None and GenerationRequest is not None:
                 # Map the legacy unlimited sentinel to a safe bounded cap for Engine v1.
                 engine_max_tokens = max(1, min(1024, LLAMA_CONTEXT_SIZE - 256)) if request.max_tokens == -1 else request.max_tokens
                 messages = payload["messages"]
@@ -1621,6 +1659,8 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
                         answer_id = str(uuid.uuid4())
                         db.execute("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES(?,?,?,?,?)",
                                    (answer_id, conversation_id, "assistant", answer, time.time()))
+                        if png is not None:
+                            db.execute("INSERT INTO generated_images(message_id,png) VALUES(?,?)", (answer_id, png))
                         if track:
                             db.execute("INSERT INTO semantic_turns(user_id,answer_id,chat_id) VALUES(?,?,?)",
                                        (track, answer_id, conversation_id))
@@ -1639,7 +1679,8 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
             error_message = str(exc) if ENGINE_V1_ENABLED else "Generation failed"
             yield f"data: {json.dumps({'error': error_message})}\n\n"
         finally:
-            yield "data: [DONE]\n\n"
+            if not asyncio.current_task().cancelling():
+                yield "data: [DONE]\n\n"
 
     return StreamingResponse(
         generate(),

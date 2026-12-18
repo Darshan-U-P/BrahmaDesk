@@ -12,6 +12,7 @@ type Hardware = {
   model_directory: string; model_directory_free_gb: number | null; limitations: string[];
 };
 type Model = {
+  preview?:string;
   id: string; name: string; repo_id: string; filename: string; family: string;
   parameters_b: number | null; quantization: string; purpose: string; license: string;
   minimum_ram_gb: number; recommended_ram_gb: number; recommendation: string;
@@ -33,13 +34,15 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 const recommendationLabel: Record<string, string> = {
+  preview: "CPU preview",
+  diffusion: "Image generation",
   recommended: "Recommended",
   compatible_with_constraints: "Partial offload",
   unsupported: "Not recommended",
   unknown: "Needs review",
 };
 
-export default function InstallerWizard({onEngineChange,chatBusy}:{onEngineChange?:()=>void;chatBusy?:boolean}={}) {
+export default function InstallerWizard({onEngineChange,chatBusy,onPreview,preview,focusImage}:{focusImage?:boolean;onPreview?:(key:string,name:string)=>void;preview?:string;onEngineChange?:()=>void;chatBusy?:boolean}={}) {
   const [applied,setApplied]=useState<Settings|null>(null);
   function reflectSettings(cfg:Settings){
     if(cfg.context_size)setContextSize(cfg.context_size);
@@ -101,6 +104,7 @@ export default function InstallerWizard({onEngineChange,chatBusy}:{onEngineChang
   const [skipped, setSkipped] = useState<Array<{filename:string; reason:string}>>([]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
+  useEffect(()=>{if(focusImage){setFilter("Image");setQuery("");setSelected("preview-diffusion")}},[focusImage]);
   const initialized = useRef(false);
 
   const refresh = useCallback(async (scan = true) => {
@@ -184,7 +188,7 @@ export default function InstallerWizard({onEngineChange,chatBusy}:{onEngineChang
 
   const visible = models.filter(m =>
     (filter === "All" || (filter === "Installed" && m.installed) ||
-      (filter === "Code" && /coder/i.test(m.name)) || (filter === "Chat" && !/coder/i.test(m.name))) &&
+      (filter === "Code" && /coder/i.test(m.name)) || (filter === "Image" && ["diffusion","vision","projector"].includes(m.preview||"")) || (filter === "Chat" && !/coder/i.test(m.name)&&!["projector","diffusion"].includes(m.preview||""))) &&
     query.toLowerCase().trim().split(/\s+/).every(term =>
       [m.name, m.filename, m.quantization, m.purpose].join(" ").toLowerCase().includes(term))
   ).sort((a,b) => Number(b.installed)-Number(a.installed) || (a.parameters_b ?? 0)-(b.parameters_b ?? 0));
@@ -236,6 +240,7 @@ export default function InstallerWizard({onEngineChange,chatBusy}:{onEngineChang
           stream_cuda:mode==="cpu+ram+ssd+gpu"&&streamCuda,staging_mb:staging,cache_mb:cache}),
       });
       reflectSettings(result.config);
+      onPreview?.("","");
       setApplied(result.config);
       setActiveModel(chosen.id);
       setNotice(chosen.name+" passed a test response and is ready for chat.");
@@ -250,7 +255,7 @@ export default function InstallerWizard({onEngineChange,chatBusy}:{onEngineChang
 
   return <div className="installer-page library">
     <div className="library-head">
-      <div><h1>Model library</h1><p>Run dense Qwen2 and Qwen2.5 models locally with BhramaEngine.</p></div>
+      <div><h1>Model library</h1><p>Chat with local models, ask about photos or create images with Stable Diffusion.</p></div>
       <button className="installer-ghost-button" onClick={() => void scanLocalModels()} disabled={busy}><RefreshCw size={14}/> Scan local files</button>
     </div>
     <details className="machine">
@@ -305,7 +310,7 @@ export default function InstallerWizard({onEngineChange,chatBusy}:{onEngineChang
     <div className="library-layout">
       <section className="library-browser">
         <label className="model-search"><Search size={16}/><input type="search" aria-label="Search models" placeholder="Search by name, size or use case" value={query} onChange={e=>setQuery(e.target.value)} /></label>
-        <div className="library-tabs">{["All","Installed","Chat","Code"].map(f=>
+        <div className="library-tabs">{["All","Installed","Chat","Code","Image"].map(f=>
           <button key={f} aria-pressed={filter===f} onClick={()=>setFilter(f)}>{f}</button>)}
           <span>{visible.length} models</span>
         </div>
@@ -324,7 +329,7 @@ export default function InstallerWizard({onEngineChange,chatBusy}:{onEngineChang
       {chosen && <aside className="model-detail">
         <div className="model-badges">
           <span className={"installer-tag "+chosen.recommendation}>{chosen.repo_id === "local-file" ? "Local file" : recommendationLabel[chosen.recommendation]}</span>
-          {chosen.installed && <span className="on-disk">{activeModel === currentId ? "● Active" : "Installed"}</span>}
+          {chosen.installed && <span className="on-disk">{(preview?preview===chosen.preview:activeModel===currentId) ? "● Active" : "Installed"}</span>}
         </div>
         <h2>{chosen.name}</h2>
         <p>{chosen.parameters_b ? chosen.parameters_b+"B · " : ""}{chosen.quantization} · {chosen.estimated_weight_gb} GiB</p>
@@ -334,7 +339,7 @@ export default function InstallerWizard({onEngineChange,chatBusy}:{onEngineChang
     {activeModel===currentId&&applied&&<p role="status">Active configuration · {applied.mode?.toUpperCase()} · {applied.context_size?.toLocaleString()} tokens</p>}
     {busy&&step==="configure"&&<p role="status">Checking the model and testing your settings. Large files may take a while.</p>}
     {chatBusy&&<p>Finish or stop the current reply before applying settings.</p>}
-    <div className="installer-config-controls"><label>Context length<select disabled={busy} value={contextSize} onChange={e => setContextSize(Number(e.target.value))}><option value={2048}>2,048 tokens</option><option value={4096}>4,096 tokens</option><option value={8192}>8,192 tokens</option><option value={16384}>16,384 tokens</option></select></label><label>Inference placement<select disabled={busy} value={mode} onChange={e => setMode(e.target.value)}><option value="auto">Automatic</option><option value="cpu">CPU</option><option value="gpu">GPU preferred</option><option value="hybrid">CPU + GPU</option><option value="cpu+ram+gpu">CPU + RAM + GPU</option><option value="cpu+ram">CPU + RAM</option><option value="cpu+ram+ssd+gpu">SSD streaming · CPU + RAM + GPU</option></select></label></div>
+    {!chosen.preview && <><div className="installer-config-controls"><label>Context length<select disabled={busy} value={contextSize} onChange={e => setContextSize(Number(e.target.value))}><option value={2048}>2,048 tokens</option><option value={4096}>4,096 tokens</option><option value={8192}>8,192 tokens</option><option value={16384}>16,384 tokens</option></select></label><label>Inference placement<select disabled={busy} value={mode} onChange={e => setMode(e.target.value)}><option value="auto">Automatic</option><option value="cpu">CPU</option><option value="gpu">GPU preferred</option><option value="hybrid">CPU + GPU</option><option value="cpu+ram+gpu">CPU + RAM + GPU</option><option value="cpu+ram">CPU + RAM</option><option value="cpu+ram+ssd+gpu">SSD streaming · CPU + RAM + GPU</option></select></label></div>
     {mode === "cpu+ram+ssd+gpu" && <section className="installer-section">
       <strong>SSD weight streaming</strong>
       <p>FlashKV and prefetch are enabled. Large models can take minutes to respond.</p>
@@ -350,10 +355,11 @@ export default function InstallerWizard({onEngineChange,chatBusy}:{onEngineChang
         </select></label>
       </div>
       <label><input type="checkbox" disabled={busy} checked={streamCuda} onChange={e => setStreamCuda(e.target.checked)} /> Use a {staging / 2} MiB CUDA tile for streamed weights (requires an NVIDIA GPU)</label>
-    </section>}
+    </section>}</>}
         {activeJob ? <div aria-live="polite">
       {activeJob && <div className="installer-download-card"><div className="installer-download-title"><strong>{activeJob.name}</strong><span>{activeJob.progress}%</span><button className="installer-cancel-download" onClick={async () => { try { await api("/api/installer/downloads/" + activeJob.id + "/cancel", { method: "POST" }); await refresh(); } catch (e) { setError(e instanceof Error ? e.message : "Could not cancel download."); } }}>Cancel</button></div><div className="installer-progress"><div style={{ width: activeJob.progress + "%" }}/></div><p>Downloading from Hugging Face. Partial files are retained for resume support.</p></div>}
-        </div> : chosen.installed ?
+        </div> : chosen.installed && chosen.preview ?
+          <button className="installer-primary" disabled={busy||chatBusy} onClick={()=>{if(chosen.preview==="projector"){setQuery("");setFilter("All");setSelected("preview-vision");return}if(chosen.preview==="vision"&&!models.some(m=>m.preview==="projector"&&m.installed)){setQuery("");setFilter("All");setSelected("preview-projector");return}onPreview?.(chosen.preview!,chosen.name)}}><CheckCircle2 size={16}/>{chosen.preview==="diffusion"?"Create image":chosen.preview==="projector"?"View SmolVLM":chosen.preview==="vision"&&!models.some(m=>m.preview==="projector"&&m.installed)?"Get vision projector":preview===chosen.preview?"Open Chat":"Use in Chat"}</button> : chosen.installed ?
           <button className="installer-primary" onClick={()=>{setStep("configure");void validateAndConfigure()}} disabled={busy||chatBusy}>
           <CheckCircle2 size={16}/>{busy && step==="configure" ? "Applying…" : activeModel===currentId ? "Apply settings" : "Validate & activate"}</button> :
           <button className="installer-primary" disabled={busy || chosen.recommendation==="unsupported"} onClick={()=>void beginDownload()}>

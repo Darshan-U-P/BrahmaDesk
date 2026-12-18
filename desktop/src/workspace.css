@@ -154,3 +154,15 @@
 .composer .attach-document:disabled{opacity:.55;cursor:default}
 @media(max-height:760px){.app-shell .welcome-orb{width:76px;height:68px}}
 @media(max-width:1100px){.composer-hints .hint-separator,.composer-hints>span:last-child{display:none}}
+
+.composer-wrap .composer,.composer .composer-bottom,.composer .composer-hints{overflow:visible}
+.chat-tools{position:relative}
+.composer .chat-tools .attach-document{width:35px;height:35px;padding:0;border-radius:50%}
+.chat-tool-menu{position:absolute;z-index:40;left:0;bottom:calc(100% + 12px);width:235px;padding:6px;background:#21222a;border:1px solid #454652;border-radius:16px;box-shadow:0 14px 44px #0007}
+.composer .chat-tool-menu button,.illustration a,.composer .preview-exit{display:flex;align-items:center;gap:12px;background:none;color:#eeeef6;border:0;font:inherit;font-size:14px;border-radius:10px;cursor:pointer;padding:11px;width:100%;text-align:left}
+.composer .chat-tool-menu button:hover,.illustration a:hover,.preview-exit:hover{background:#353541}
+.chat-tool-menu svg{width:18px;height:18px;color:#bcb3ff}
+.composer .preview-exit{width:auto;padding:5px}
+.illustration img{display:block;width:min(100%,480px);height:auto;border-radius:16px}
+.illustration a,.illustration small{width:fit-content;color:#c6bfff}
+.composer .reasoning-control[hidden],.illustration [hidden]{display:none}
