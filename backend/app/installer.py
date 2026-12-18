@@ -55,40 +55,39 @@ DOWNLOAD_LOCK = asyncio.Lock()
 
 # Catalog metadata is intentionally curated. File size and SHA-256 are resolved
 # from Hugging Face at download time instead of trusting guessed values.
-CATALOG: list[dict[str, Any]] = [
-    {
-        "id": "qwen25-3b-q4km",
-        "name": "Qwen2.5 3B Instruct · Q4_K_M",
-        "repo_id": "bartowski/Qwen2.5-3B-Instruct-GGUF",
-        "filename": "Qwen2.5-3B-Instruct-Q4_K_M.gguf",
-        "family": "Qwen2.5",
-        "parameters_b": 3.0,
-        "quantization": "Q4_K_M",
-        "context_default": 8192,
-        "purpose": "Lightweight general assistant",
-        "license": "Apache-2.0",
-        "minimum_ram_gb": 8,
-        "recommended_ram_gb": 10,
-        "minimum_vram_gb": 3,
-        "recommended_vram_gb": 4,
-    },
-    {
-        "id": "qwen25-coder-7b-q4km",
-        "name": "Qwen2.5 Coder 7B · Q4_K_M",
-        "repo_id": "bartowski/Qwen2.5-Coder-7B-Instruct-GGUF",
-        "filename": "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
-        "family": "Qwen2.5 Coder",
-        "parameters_b": 7.0,
-        "quantization": "Q4_K_M",
-        "context_default": 8192,
-        "purpose": "Code generation and software engineering",
-        "license": "Apache-2.0",
-        "minimum_ram_gb": 12,
-        "recommended_ram_gb": 16,
-        "minimum_vram_gb": 6,
-        "recommended_vram_gb": 8,
-    },
+def _qwen(size: float, file_bytes: int, purpose: str, *, coder: bool = False) -> dict[str, Any]:
+    # Single-file Q4_K_M sizes from the upstream file listings. The downloader
+    # still resolves the current revision, size and checksum before transfer.
+    family = "Qwen2.5 Coder" if coder else "Qwen2.5"
+    stem = f"{family.replace(' ', '-')}-{size:g}B-Instruct"
+    ram, vram = {0.5: (4, 2), 1.5: (6, 3), 3: (10, 4), 7: (16, 8),
+                 14: (24, 12), 32: (32, 24), 72: (64, 56)}[size]
+    return {
+        "id": f"qwen25-{'coder-' if coder else ''}{size:g}b-q4km",
+        "name": f"{family} {size:g}B" + ("" if coder else " Instruct"),
+        "repo_id": f"bartowski/{stem}-GGUF", "filename": stem + "-Q4_K_M.gguf",
+        "family": family, "parameters_b": size, "quantization": "Q4_K_M",
+        "context_default": 8192, "purpose": purpose, "file_bytes": file_bytes,
+        "license": "See model license" if size in (3, 72) else "Apache-2.0",
+        "minimum_ram_gb": min(8, ram), "recommended_ram_gb": ram,
+        "minimum_vram_gb": max(1, vram-2), "recommended_vram_gb": vram,
+    }
+
+
+CATALOG = [
+    _qwen(3, 1929903264, "Everyday writing and chat"),
+    _qwen(0.5, 397808192, "Short replies on small devices"),
+    _qwen(1.5, 986048768, "Quick drafts and summaries"),
+    _qwen(7, 4683074240, "General questions and analysis"),
+    _qwen(14, 8988110976, "Longer writing and analysis"),
+    _qwen(32, 19851336576, "Complex prompts on high-memory systems"),
+    _qwen(72, 47415715488, "Large model · SSD streaming unverified"),
+    _qwen(1.5, 986048800, "Small code snippets", coder=True),
+    _qwen(3, 1929903360, "Explain functions and tests", coder=True),
+    _qwen(7, 4683074336, "Code generation and debugging", coder=True),
+    _qwen(14, 8988111072, "Code review and refactoring", coder=True),
 ]
+
 
 class DownloadRequest(BaseModel):
     model_id: str = Field(min_length=1, max_length=100)
@@ -468,12 +467,30 @@ def _recommendation(model: dict[str, Any], hardware: dict[str, Any]) -> tuple[st
 async def get_hardware() -> dict[str, Any]:
     return _hardware_snapshot()
 
+async def _native_issue(path: Path) -> str | None:
+    try:
+        probe = await asyncio.to_thread(
+            subprocess.run, [os.environ["BRAHMA_PACKAGED_LLAMA_SERVER_EXE"], "--inspect-model", str(path)],
+            capture_output=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if probe.returncode == 0 and b"Selected route: NATIVE" in probe.stdout.splitlines():
+            return None
+        if b"Native support: NativePartial" in probe.stdout:
+            return "Native validation is incomplete for this architecture."
+        return "Unsupported architecture or invalid GGUF layout."
+    except (OSError, KeyError, subprocess.TimeoutExpired):
+        return "Could not inspect this file with BhramaEngine."
+
+
 @router.get("/catalog")
 async def get_catalog() -> dict[str, Any]:
     hardware = _hardware_snapshot()
     installed = _registry_rows()
     models = []
+    local_paths = {str(Path(row["path"]).resolve()).casefold() for row in installed.values()
+                   if (row.get("metadata") or {}).get("source") == "local" and Path(row["path"]).is_file()}
     for entry in CATALOG:
+        if str(_model_path(entry["id"]).resolve()).casefold() in local_paths:
+            continue
         status, reasons = _recommendation(entry, hardware)
         path = _model_path(entry["id"])
         models.append({
@@ -482,19 +499,26 @@ async def get_catalog() -> dict[str, Any]:
             "reasons": reasons,
             "installed": path.is_file() and entry["id"] in installed,
             "installed_path": str(path) if path.is_file() else None,
-            "estimated_weight_gb": round(entry["parameters_b"] * 0.75, 2),
+            "estimated_weight_gb": round(entry["file_bytes"] / 1024**3, 2),
         })
     known_ids = {item["id"] for item in CATALOG}
     for model_id, item in installed.items():
         metadata = item.get("metadata") or {}
         if model_id in known_ids or metadata.get("source") != "local":
             continue
+        path = Path(item["path"])
+        if not path.is_file():
+            continue
+        if os.getenv("BRAHMA_NATIVE_DESKTOP") == "1" and await _native_issue(path):
+            continue
+        params = re.search(r"(?:^|[-_ ])(\d+(?:\.\d+)?)B(?:[-_. ]|$)", path.stem, re.I)
+        quant = re.search(r"(?:^|[-_ ])((?:I?Q\d[A-Z0-9_]*|BF16|F16|F32))$", path.stem, re.I)
         size_gb = round(item["size_bytes"] / (1024 ** 3), 2)
         models.append({
             "id": model_id, "name": Path(item["filename"]).stem,
             "repo_id": "local-file", "filename": item["filename"],
-            "family": "Local GGUF", "parameters_b": round(size_gb / 0.75, 2),
-            "quantization": "unknown", "context_default": 4096,
+            "family": "Local GGUF", "parameters_b": float(params[1]) if params else None,
+            "quantization": quant[1].upper() if quant else "unknown", "context_default": 4096,
             "purpose": "Existing local model", "license": "User supplied",
             "minimum_ram_gb": 0, "recommended_ram_gb": 0,
             "minimum_vram_gb": 4, "recommended_vram_gb": 6,
@@ -563,6 +587,8 @@ async def scan_local_models() -> dict[str, Any]:
     if not clean_first_scan:
         for path in _running_llama_model_paths():
             candidates[str(path.resolve()).casefold()] = path
+    known_local = {str(Path(row["path"]).resolve()).casefold(): row for row in registered.values()
+                   if (row.get("metadata") or {}).get("source") == "local"}
     for path in candidates.values():
         if str(path.resolve()).casefold() in catalog_paths:
             continue
@@ -575,19 +601,21 @@ async def scan_local_models() -> dict[str, Any]:
                     rejected.append({"filename": path.name, "reason": "GGUF magic header is missing"})
                     continue
             if os.getenv("BRAHMA_NATIVE_DESKTOP") == "1":
-                probe = await asyncio.to_thread(
-                    subprocess.run, [os.environ["BRAHMA_PACKAGED_LLAMA_SERVER_EXE"], "--inspect-model", str(path)],
-                    capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                if probe.returncode or b"Selected route: NATIVE" not in probe.stdout.splitlines():
-                    rejected.append({"filename": path.name, "reason": "Native GGUF validation failed"})
+                if issue := await _native_issue(path):
+                    rejected.append({"filename": path.name, "reason": issue})
                     continue
-            digest = await asyncio.to_thread(_sha256, path)
+            prior = known_local.get(str(path.resolve()).casefold())
+            # Validation still computes a fresh digest before activation.
+            if prior and prior["size_bytes"] == path.stat().st_size and (prior.get("metadata") or {}).get("mtime_ns") == path.stat().st_mtime_ns:
+                digest = prior["sha256"]
+            else:
+                digest = await asyncio.to_thread(_sha256, path)
             model_id = "local-" + digest[:12]
             existing = registered.get(model_id)
-            if not existing:
+            if not existing or existing.get("path") != str(path) or (existing.get("metadata") or {}).get("mtime_ns") != path.stat().st_mtime_ns:
                 entry = {"id": model_id, "repo_id": "local-file"}
                 _register_model(entry, path, path.stat().st_size, digest, True, {
-                    "source": "local", "validation": "GGUF magic and local SHA-256 calculated",
+                    "source": "local", "mtime_ns": path.stat().st_mtime_ns, "validation": "GGUF magic and local SHA-256 calculated",
                     "official_checksum_verified": False, "origin_trusted": False,
                 })
             discovered.append({
@@ -634,8 +662,9 @@ async def _download_job(job_id: str, entry: dict[str, Any], destination: Path) -
         metadata = await _hf_file_metadata(entry)
         total = metadata["size_bytes"]
         free = shutil.disk_usage(destination.parent).free
-        if free < total + 512 * 1024 * 1024:
-            raise RuntimeError(f"Not enough free disk space. Need approximately {round((total + 512 * 1024 * 1024) / (1024 ** 3), 2)} GB including temporary space.")
+        remaining = total - (partial.stat().st_size if partial.exists() and partial.stat().st_size <= total else 0)
+        if free < remaining + 512 * 1024 * 1024:
+            raise RuntimeError(f"Not enough free disk space. Need approximately {round((remaining + 512 * 1024 * 1024) / (1024 ** 3), 2)} GB including temporary space.")
         job.update(status="downloading", total_bytes=total, expected_sha256=metadata["sha256"])
         _persist_job(job)
         offset = partial.stat().st_size if partial.exists() else 0
@@ -786,6 +815,9 @@ async def validate_model(model_id: str) -> dict[str, Any]:
         magic = stream.read(4)
     if magic != GGUF_MAGIC:
         raise HTTPException(status_code=422, detail="Invalid GGUF header")
+    if os.getenv("BRAHMA_NATIVE_DESKTOP") == "1":
+        if issue := await _native_issue(path):
+            raise HTTPException(status_code=422, detail=issue)
     sha = await asyncio.to_thread(_sha256, path)
     if entry:
         metadata = await _hf_file_metadata(entry)
@@ -802,7 +834,7 @@ async def validate_model(model_id: str) -> dict[str, Any]:
         registry_entry = entry
     else:
         metadata = {
-            "source": "local", "validation": "GGUF magic and local SHA-256 calculated",
+            "source": "local", "mtime_ns": path.stat().st_mtime_ns, "validation": "GGUF magic and local SHA-256 calculated",
             "local_sha256": sha, "local_gguf_header_verified": True,
             "official_checksum_verified": False, "origin_trusted": False,
         }
@@ -834,7 +866,7 @@ async def configure_inference(request: ConfigureRequest) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail="Unknown model configuration")
         size_gb = registered["size_bytes"] / (1024 ** 3)
         entry = {
-            "id": request.model_id, "parameters_b": max(1.0, size_gb / 0.75),
+            "id": request.model_id, "file_bytes": registered["size_bytes"],
             "minimum_vram_gb": 4, "recommended_vram_gb": 6,
         }
     hardware = _hardware_snapshot()
@@ -865,7 +897,7 @@ async def configure_inference(request: ConfigureRequest) -> dict[str, Any]:
         "staging_mb": request.staging_mb,
         "cache_mb": request.cache_mb,
         "stream_cuda": request.stream_cuda and mode == "cpu+ram+ssd+gpu",
-        "estimated_weight_gb": round(entry["parameters_b"] * 0.75, 2),
+        "estimated_weight_gb": round(entry["file_bytes"] / 1024**3, 2),
         "warning": "The selected settings will be tested by launching BhramaEngine and generating a short response.",
     }
     _registry_init()

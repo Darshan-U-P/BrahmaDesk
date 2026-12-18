@@ -1,0 +1,27 @@
+#launch {
+  position:fixed;inset:0;z-index:99999;display:grid;place-items:center;
+  background:radial-gradient(ellipse at 50% 42%,#201f40 0%,#10111e 38%,#0c0d14 74%);
+  color:#f6f5ff;text-align:center;font-family:"Segoe UI",sans-serif;
+  transition:opacity .32s ease;
+}
+#launch.ready {opacity:0;pointer-events:none}
+.launch-center{position:relative;animation:arrive .55s ease-out}
+#launch h1{font-size:34px;letter-spacing:-1.3px;font-weight:600;margin:34px 0 26px}
+.lotus-orbit{position:relative;display:grid;place-items:center;width:164px;height:164px;margin:auto;
+  border-radius:50%;box-shadow:0 0 80px #7462ee33,inset 0 0 42px #736ffd26}
+.lotus-orbit img{width:104px;animation:breathe 3.9s ease-in-out infinite}
+.lotus-orbit i{position:absolute;inset:0;border:1px solid #b4a3ff44;border-radius:50%;animation:orbit 3.9s linear infinite}
+.lotus-orbit i+i{inset:16px;animation-direction:reverse;animation-duration:5s}
+.lotus-orbit i:after{content:"";position:absolute;left:50%;top:-4px;width:7px;height:7px;background:white;border-radius:50%;box-shadow:0 0 14px 3px #b096ff}
+.lotus-orbit i+i:after{top:auto;bottom:-3px;width:5px;height:5px;background:#98faff;box-shadow:0 0 12px #65eeff}
+.launch-track{margin:0 auto 16px;width:196px;height:3px;overflow:hidden;border-radius:4px;background:#ffffff12}
+.launch-track i{display:block;width:55%;height:100%;background:linear-gradient(90deg,transparent,#a497ff,#93f3ff,transparent);animation:drift 1.65s ease-in-out infinite}
+#launch-status{font-size:14px;color:#bdbbd1}
+#launch small{position:absolute;bottom:32px;font-size:10px;letter-spacing:2px;color:#9996b6}
+#launch-skip{position:absolute;top:calc(100% + 18px);left:50%;transform:translateX(-50%);white-space:nowrap;background:#ffffff09;border:1px solid #ffffff22;padding:9px 16px;border-radius:9px;color:#dbd6ff}
+#launch-skip:hover{background:#ffffff19}
+@keyframes arrive{from{opacity:0;transform:translateY(10px)}}
+@keyframes orbit{to{transform:rotate(360deg)}}
+@keyframes breathe{50%{transform:scale(1.06);filter:drop-shadow(0 0 16px #b69aff66)}}
+@keyframes drift{from{transform:translateX(-100%)}to{transform:translateX(195%)}}
+@media(prefers-reduced-motion:reduce){#launch,#launch *{animation:none;transition:none}}

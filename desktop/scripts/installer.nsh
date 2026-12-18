@@ -1,3 +1,49 @@
+!macro customWelcomePage
+  !define MUI_WELCOMEPAGE_TITLE "Welcome to Brahma Desk"
+  !define MUI_WELCOMEPAGE_TEXT "Your local AI workspace.$\r$\n$\r$\nSet up private chats, searchable documents and personal memory on this PC.$\r$\n$\r$\nChoose where to install the app next. You can select a model and storage folders after launch."
+  !define MUI_PAGE_CUSTOMFUNCTION_PRE BrahmaSkipUpdate
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW BrahmaStart
+  !define MUI_PAGE_CUSTOMFUNCTION_LEAVE BrahmaStop
+  !insertmacro MUI_PAGE_WELCOME
+  !define MUI_FINISHPAGE_TITLE "Brahma Desk is ready"
+  !define MUI_FINISHPAGE_TEXT "Open Brahma Desk to choose a local model or return to your workspace."
+
+  Var OrbitFrame
+  Var OrbitOld
+  Function BrahmaSkipUpdate
+    ${If} ${isUpdated}
+      Abort
+    ${EndIf}
+  FunctionEnd
+
+  Function BrahmaStart
+    StrCpy $OrbitFrame 0
+    System::Call 'user32::SystemParametersInfo(i 0x1042, i 0, *i .r0, i 0)'
+    StrCmp $0 0 done
+    Push $OUTDIR
+    SetOutPath "$PLUGINSDIR"
+    File "${BUILD_RESOURCES_DIR}\orbit\frame*.bmp"
+    Pop $0
+    SetOutPath "$0"
+    GetFunctionAddress $0 BrahmaTick
+    nsDialogs::CreateTimer $0 65
+    done:
+  FunctionEnd
+
+  Function BrahmaTick
+    IntOp $OrbitFrame $OrbitFrame + 1
+    IntOp $OrbitFrame $OrbitFrame % 60
+    StrCpy $OrbitOld $mui.WelcomePage.Image.Bitmap
+    ${NSD_SetStretchedImage} $mui.WelcomePage.Image "$PLUGINSDIR\frame$OrbitFrame.bmp" $mui.WelcomePage.Image.Bitmap
+    ${NSD_FreeImage} $OrbitOld
+  FunctionEnd
+
+  Function BrahmaStop
+    GetFunctionAddress $0 BrahmaTick
+    nsDialogs::KillTimer $0
+  FunctionEnd
+!macroend
+
 !macro customInstall
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   nsExec::ExecToLog 'ie4uinit.exe -show'

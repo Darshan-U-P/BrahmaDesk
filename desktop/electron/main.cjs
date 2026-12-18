@@ -504,7 +504,7 @@ function createWindow() {
     height: 920,
     minWidth: 900,
     minHeight: 640,
-    backgroundColor: "#111318",
+    backgroundColor: "#0c0d14",
     title: "Brahma Desk",
     icon: path.join(__dirname, "..", "build", "icon.ico"),
     webPreferences: {
