@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 288" width="920" height="288" role="img" aria-labelledby="title">
+<title id="title">BhramaEngine mean decode speed, Qwen2.5 3B Q4_K_M</title>
+<rect width="920" height="288" rx="18" fill="#11131b"/>
+<g font-family="Segoe UI,Arial,sans-serif" fill="#eff1ff">
+<text x="30" y="40" font-size="21" font-weight="bold">Generation speed</text>
+<text x="890" y="39" font-size="16" text-anchor="end" fill="#bcc3dc">Qwen2.5 3B  ·  Q4_K_M  ·  tokens/s</text>
+<g transform="translate(0 67)" font-size="17">
+<text x="30" y="20">CPU only</text>
+<rect x="250" width="555" height="28" rx="6" fill="#242838"/>
+<rect x="250" width="115.44" height="28" rx="6" fill="#a7b1c9"/>
+<text x="890" y="20" text-anchor="end" font-weight="bold">6.24</text></g>
+<g transform="translate(0 121)" font-size="17">
+<text x="30" y="20">CUDA · CPU attention</text>
+<rect x="250" width="555" height="28" rx="6" fill="#242838"/>
+<rect x="250" width="488.95" height="28" rx="6" fill="#a998ff"/>
+<text x="890" y="20" text-anchor="end" font-weight="bold">26.43</text></g>
+<g transform="translate(0 175)" font-size="17">
+<text x="30" y="20">FlashKV · CPU attention</text>
+<rect x="250" width="555" height="28" rx="6" fill="#242838"/>
+<rect x="250" width="324.68" height="28" rx="6" fill="#67bfda"/>
+<text x="890" y="20" text-anchor="end" font-weight="bold">17.55</text></g>
+<g transform="translate(0 229)" font-size="17">
+<text x="30" y="20">FlashKV · GPU attention</text>
+<rect x="250" width="555" height="28" rx="6" fill="#242838"/>
+<rect x="250" width="452.14" height="28" rx="6" fill="#65dfcf"/>
+<text x="890" y="20" text-anchor="end" font-weight="bold">24.44</text></g>
+</g></svg>
