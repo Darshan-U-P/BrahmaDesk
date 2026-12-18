@@ -487,11 +487,22 @@ ipcMain.handle("updates:download", async () => {
   }
   return updaterState;
 });
-ipcMain.handle("updates:install", () => {
-  if (!app.isPackaged || updaterState.status !== "downloaded") return false;
-  quitting = true;
-  autoUpdater.quitAndInstall(false, true);
-  return true;
+const { prepareUpdate } = require("./prepare-update.cjs");
+let preparingUpdate = false;
+ipcMain.handle("updates:install", async () => {
+  if (!app.isPackaged || updaterState.status !== "downloaded" || preparingUpdate) return false;
+  preparingUpdate = true;
+  try {
+    await prepareUpdate(stopBackend, BACKEND_PORT);
+    quitting = true;
+    autoUpdater.quitAndInstall(false, true);
+    return true;
+  } catch (error) {
+    preparingUpdate = false;
+    quitting = false;
+    log("Update postponed: " + error.message);
+    throw error;
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -504,9 +515,9 @@ function createWindow() {
     height: 920,
     minWidth: 900,
     minHeight: 640,
-    backgroundColor: "#111318",
+    backgroundColor: "#0c0d14",
     title: "Brahma Desk",
-    icon: path.join(__dirname, "..", "build", "icon.ico"),
+    icon: path.join(__dirname, "..", "src", "assets", "lotus-3d.png"),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -574,100 +585,6 @@ function configureUpdater() {
 
 
 // ---------------------------------------------------------------------------
-// First-launch installation choice
-// ---------------------------------------------------------------------------
-
-function installationStatePath() {
-  return path.join(app.getPath("appData"), "brahma-desk-install-state.json");
-}
-
-function readInstallationState() {
-  try {
-    return JSON.parse(fs.readFileSync(installationStatePath(), "utf8"));
-  } catch {
-    return {};
-  }
-}
-
-function writeInstallationState(state) {
-  const target = installationStatePath();
-  fs.writeFileSync(target, JSON.stringify(state, null, 2), "utf8");
-}
-
-async function chooseInstallationMode() {
-  if (!app.isPackaged) return true;
-
-  const version = app.getVersion();
-  const state = readInstallationState();
-  if (state.promptedVersion === version) return true;
-
-  const choice = await dialog.showMessageBox({
-    type: "question",
-    title: "Set up Brahma Desk",
-    message: "Choose how Brahma Desk should start.",
-    detail:
-      "Standard installation keeps your existing conversations, profiles, settings, and downloaded models. " +
-      "Clean installation removes Brahma Desk user data and managed downloaded models, then starts fresh setup with manual model selection.",
-    buttons: ["Standard installation", "Clean installation", "Cancel setup"],
-    defaultId: 0,
-    cancelId: 2,
-    noLink: true,
-  });
-
-  if (choice.response === 2) return false;
-
-  if (choice.response === 1) {
-    const confirmation = await dialog.showMessageBox({
-      type: "warning",
-      title: "Confirm clean installation",
-      message: "Permanently delete Brahma Desk's local data?",
-      detail:
-        "This deletes local conversations, profiles, settings, memories, model registry/configuration, and models downloaded into Brahma Desk's managed model folder. " +
-        "It does not delete GGUF files in unrelated folders or files outside Brahma Desk's data directory. This cannot be undone.",
-      buttons: ["Delete data and continue", "Go back"],
-      defaultId: 1,
-      cancelId: 1,
-      noLink: true,
-    });
-    if (confirmation.response !== 0) return false;
-
-    const dataDir = path.resolve(app.getPath("userData"));
-    const expectedDataDir = path.resolve(path.join(app.getPath("appData"), "brahma-desk"));
-    if (dataDir !== expectedDataDir || dataDir === path.parse(dataDir).root) {
-      throw new Error("Refusing to clean an unexpected data directory: " + dataDir);
-    }
-
-    // Electron owns a lockfile inside userData for the lifetime of this process.
-    // Never remove the active userData directory: Windows can reject unlinking
-    // that lockfile with EBUSY, which prevents the app window from opening.
-    // Clear the directory's contents while preserving Electron's live lockfile.
-    fs.mkdirSync(dataDir, { recursive: true });
-    for (const entry of fs.readdirSync(dataDir, { withFileTypes: true })) {
-      if (entry.name.toLowerCase() === "lockfile") {
-        log("Preserving Electron's active user-data lockfile during clean installation.");
-        continue;
-      }
-      const entryPath = path.join(dataDir, entry.name);
-      try {
-        fs.rmSync(entryPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-      } catch (error) {
-        throw new Error(`Could not clear Brahma Desk data item "${entry.name}": ${error.message}`);
-      }
-    }
-    fs.writeFileSync(
-      path.join(dataDir, "clean-install-pending.json"),
-      JSON.stringify({ createdAt: new Date().toISOString(), version }),
-      "utf8"
-    );
-    log("Clean installation selected; application data was reset while preserving Electron's active lockfile.");
-  }
-
-  writeInstallationState({ promptedVersion: version, selectedMode: choice.response === 1 ? "clean" : "standard" });
-  return true;
-}
-
-
-// ---------------------------------------------------------------------------
 // Application startup
 // ---------------------------------------------------------------------------
 
@@ -676,15 +593,7 @@ app.whenReady().then(async () => {
 
   Menu.setApplicationMenu(null);
   try {
-    if (!isDev) {
-      const continueStartup = await chooseInstallationMode();
-      if (!continueStartup) {
-        quitting = true;
-        app.quit();
-        return;
-      }
-    }
-
+    // Setup owns the application directory. Never erase profile data on startup.
     // Show the UI immediately. Backend startup can take time or fail; neither
     // condition should leave an invisible Electron process in Task Manager.
     createWindow();

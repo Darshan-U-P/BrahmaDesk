@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, Cpu, Download, HardDrive, RefreshCw, ShieldCheck, Sparkles, XCircle } from "lucide-react";
+import { AlertCircle, CheckCircle2, Search, Code2, MessageSquare, ChevronRight, Cpu, Download, HardDrive, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
 import "./installer.css";
 
 const API = "http://127.0.0.1:8000";
-type Settings = { model_id?: string; context_size?: number; mode?: string; stream_cuda?: boolean; staging_mb?: number; cache_mb?: number };
+type Settings = { requested_mode?:string; model_id?: string; context_size?: number; mode?: string; stream_cuda?: boolean; staging_mb?: number; cache_mb?: number };
 type SavedSettings = Settings & { config?: Settings | null; configured?: boolean };
 type Hardware = {
   os: string; os_release: string; architecture: string;
@@ -13,7 +13,7 @@ type Hardware = {
 };
 type Model = {
   id: string; name: string; repo_id: string; filename: string; family: string;
-  parameters_b: number; quantization: string; purpose: string; license: string;
+  parameters_b: number | null; quantization: string; purpose: string; license: string;
   minimum_ram_gb: number; recommended_ram_gb: number; recommendation: string;
   reasons: string[]; installed: boolean; installed_path: string | null; estimated_weight_gb: number;
 };
@@ -34,12 +34,20 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 const recommendationLabel: Record<string, string> = {
   recommended: "Recommended",
-  compatible_with_constraints: "Compatible",
+  compatible_with_constraints: "Partial offload",
   unsupported: "Not recommended",
   unknown: "Needs review",
 };
 
-export default function InstallerWizard() {
+export default function InstallerWizard({onEngineChange,chatBusy}:{onEngineChange?:()=>void;chatBusy?:boolean}={}) {
+  const [applied,setApplied]=useState<Settings|null>(null);
+  function reflectSettings(cfg:Settings){
+    if(cfg.context_size)setContextSize(cfg.context_size);
+    setMode(cfg.requested_mode??cfg.mode??"auto");
+    setStreamCuda(Boolean(cfg.stream_cuda));
+    setStaging(cfg.staging_mb??32);
+    setCache(cfg.cache_mb??0);
+  }
   const [hardware, setHardware] = useState<Hardware | null>(null);
   const [models, setModels] = useState<Model[]>([]);
   const [selected, setSelected] = useState("");
@@ -81,7 +89,7 @@ export default function InstallerWizard() {
         ssdCacheDir: ssdCacheDirInput.trim(),
       });
       setNotice(res.restarted ? "Storage paths saved and backend restarted." : "Storage paths saved. Restart the backend in dev mode to apply.");
-      await refresh();
+      await refresh(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save storage paths.");
     } finally {
@@ -89,17 +97,24 @@ export default function InstallerWizard() {
     }
   }
 
-  const [setupAlreadyConfigured, setSetupAlreadyConfigured] = useState(false);
+  const [activeModel, setActiveModel] = useState("");
+  const [skipped, setSkipped] = useState<Array<{filename:string; reason:string}>>([]);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("All");
+  const initialized = useRef(false);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (scan = true) => {
     setError("");
     try {
-      await api("/api/installer/scan-local", { method: "POST" }).catch(() => undefined);
+      if (scan) {
+        const result = await api<{rejected: typeof skipped}>("/api/installer/scan-local", {method:"POST"});
+        setSkipped(result.rejected);
+      }
       const [catalog, downloads, savedConfig, health] = await Promise.all([
         api<{ hardware: Hardware; models: Model[] }>("/api/installer/catalog"),
         api<{ jobs: Job[] }>("/api/installer/downloads"),
         api<SavedSettings>("/api/installer/configuration").catch((): SavedSettings => ({})),
-        api<{ llama_server?: string; engine_state?: string }>("/api/health").catch(() => ({} as { llama_server?: string; engine_state?: string })),
+        api<{ llama_server?: string; engine_state?: string;active_model_id?:string;placement?:string;switching?:boolean }>("/api/health").catch(() => ({} as { llama_server?: string; engine_state?: string;active_model_id?:string;placement?:string;switching?:boolean })),
       ]);
       setHardware(catalog.hardware);
       setModels(catalog.models);
@@ -108,23 +123,20 @@ export default function InstallerWizard() {
       const configuredModelId = cfg?.model_id && catalog.models.some(m => m.id === cfg.model_id)
         ? cfg.model_id
         : "";
-      if (configuredModelId && cfg) {
-        setSetupAlreadyConfigured(true);
-        setSelected(current => current || configuredModelId);
-        if (typeof cfg.context_size === "number") setContextSize(cfg.context_size);
-        if (cfg.mode) setMode(cfg.mode);
-        setStreamCuda(Boolean(cfg.stream_cuda));
-        setStaging(cfg.staging_mb ?? 32);
-        setCache(cfg.cache_mb ?? 0);
-      } else {
-        setSelected(current => current || catalog.models.find(m => m.installed)?.id || catalog.models.find(m => m.recommendation === "recommended")?.id || catalog.models[0]?.id || "");
+      const ready = health.engine_state === "ready" || health.llama_server === "ok";
+      if(!health.switching){
+        setActiveModel(ready ? health.active_model_id || configuredModelId : "");
+        setApplied(ready&&cfg?{...cfg,mode:health.placement||cfg.mode}:null);
       }
-      const isReady = health.llama_server === "ok" || health.engine_state === "ready";
-      setStep(current => {
-        if (configuredModelId && current === "scan") return "complete";
-        if (configuredModelId && isReady && current === "scan") return "complete";
-        return current === "scan" ? "select" : current;
-      });
+      if (configuredModelId && cfg && !initialized.current) {
+        initialized.current = true;
+        setSelected(current => current || configuredModelId);
+        reflectSettings(cfg);
+      } else {
+        setSelected(current => catalog.models.some(m => m.id === current) ? current : catalog.models.find(m => m.installed)?.id || catalog.models.find(m => m.recommendation === "recommended")?.id || catalog.models[0]?.id || "");
+      }
+      setStep(current => current === "scan" ? "select" : current);
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load installer data.");
     }
@@ -137,7 +149,7 @@ export default function InstallerWizard() {
     let cancelled = false;
     const attempt = async () => {
       try {
-        await refresh();
+        if (await refresh()) return;
       } catch {
         // refresh() sets the error state; schedule another attempt
       }
@@ -163,24 +175,41 @@ export default function InstallerWizard() {
     }
   }, [hardware]);
   useEffect(() => {
+    if (!jobs.some(j => j.status === "queued" || j.status === "downloading")) return;
     const timer = window.setInterval(() => {
       void api<{ jobs: Job[] }>("/api/installer/downloads").then(result => setJobs(result.jobs)).catch(() => undefined);
     }, 1500);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [jobs]);
 
-  const chosen = models.find(model => model.id === selected);
-  const latestJob = jobs.filter(job => job.model_id === selected).sort((a, b) => (b.created_at || 0) - (a.created_at || 0))[0];
+  const visible = models.filter(m =>
+    (filter === "All" || (filter === "Installed" && m.installed) ||
+      (filter === "Code" && /coder/i.test(m.name)) || (filter === "Chat" && !/coder/i.test(m.name))) &&
+    query.toLowerCase().trim().split(/\s+/).every(term =>
+      [m.name, m.filename, m.quantization, m.purpose].join(" ").toLowerCase().includes(term))
+  ).sort((a,b) => Number(b.installed)-Number(a.installed) || (a.parameters_b ?? 0)-(b.parameters_b ?? 0));
+  const chosen = visible.find(m => m.id === selected) ?? visible[0];
+  const currentId = chosen?.id;
+  const finished = useRef("");
+  useEffect(() => {
+    const job = jobs.find(j => j.status === "completed" && models.some(m => m.id === j.model_id && !m.installed));
+    if (job && finished.current !== job.id) {
+      finished.current = job.id;
+      void refresh(false);
+    }
+  }, [jobs, models, refresh]);
+  const latestJob = jobs.filter(job => job.model_id === currentId).sort((a, b) => (b.created_at || 0) - (a.created_at || 0))[0];
   const activeJob = latestJob && (latestJob.status === "queued" || latestJob.status === "downloading") ? latestJob : undefined;
   const failedJob = latestJob?.status === "failed" ? latestJob : undefined;
-  const completedJob = latestJob?.status === "completed" ? latestJob : undefined;
+
 
   async function scanLocalModels() {
     setBusy(true); setError(""); setNotice("");
     try {
       const result = await api<{ discovered: Array<{ filename: string }>; rejected: Array<{ filename: string; reason: string }> }>("/api/installer/scan-local", { method: "POST" });
-      await refresh();
-      setNotice("Found " + result.discovered.length + " local GGUF model(s)." + (result.rejected.length ? " " + result.rejected.length + " file(s) were skipped." : ""));
+      await refresh(false);
+      setSkipped(result.rejected);
+      setNotice("Found " + result.discovered.length + " local GGUF model(s).");
     } catch (e) { setError(e instanceof Error ? e.message : "Local model scan failed."); }
     finally { setBusy(false); }
   }
@@ -191,8 +220,8 @@ export default function InstallerWizard() {
     try {
       await api<Job>("/api/installer/downloads", { method: "POST", body: JSON.stringify({ model_id: chosen.id }) });
       setStep("download");
-      setNotice("Download queued. Keep this page open to follow progress.");
-      await refresh();
+      setNotice("");
+      await refresh(false);
     } catch (e) { setError(e instanceof Error ? e.message : "Download could not start."); }
     finally { setBusy(false); }
   }
@@ -201,43 +230,35 @@ export default function InstallerWizard() {
     if (!chosen) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      await api("/api/installer/validate/" + chosen.id, { method: "POST" });
-      await api("/api/installer/configure", {
+      const result=await api<{config:Settings}>("/api/installer/apply", {
         method: "POST",
-        body: JSON.stringify({ model_id: chosen.id, context_size: contextSize, mode, stream_cuda: streamCuda, staging_mb: staging, cache_mb: cache }),
+        body: JSON.stringify({model_id:chosen.id,context_size:contextSize,mode,
+          stream_cuda:mode==="cpu+ram+ssd+gpu"&&streamCuda,staging_mb:staging,cache_mb:cache}),
       });
-      const result = await api<{ status: string; generation_test: string; sample_output: string }>("/api/installer/activate/" + chosen.id, { method: "POST" });
-      setNotice("Model activated and generation smoke test passed: " + result.sample_output);
+      reflectSettings(result.config);
+      setApplied(result.config);
+      setActiveModel(chosen.id);
+      setNotice(chosen.name+" passed a test response and is ready for chat.");
       setStep("complete");
-      await refresh();
-    } catch (e) { setError(e instanceof Error ? e.message : "Validation or configuration failed."); }
-    finally { setBusy(false); }
+    } catch (e) {
+      if(applied)reflectSettings(applied);
+      await refresh(false);
+      setError(e instanceof Error?e.message:"Could not apply settings.");
+      setStep("select");
+    } finally {setBusy(false);onEngineChange?.()}
   }
 
-  return <div className="installer-page">
-    <div className="installer-hero">
-      <div className="installer-icon"><Sparkles size={23}/></div>
-      <div className="installer-hero-copy">
-        <div className="installer-eyebrow">BRAHMA DESK · v1.00 EARLY ACCESS</div>
-        <h1>Set up your local AI</h1>
-        <p>Choose a dense Qwen2 or Qwen2.5 GGUF for native inference with BhramaEngine.</p>
-      </div>
-      <div className="installer-hero-actions"><button className="installer-ghost-button" onClick={() => void refresh()} disabled={busy}><RefreshCw size={15}/> Rescan hardware</button><button className="installer-ghost-button" onClick={() => void scanLocalModels()} disabled={busy}><HardDrive size={15}/> Scan local GGUF</button></div>
+  return <div className="installer-page library">
+    <div className="library-head">
+      <div><h1>Model library</h1><p>Run dense Qwen2 and Qwen2.5 models locally with BhramaEngine.</p></div>
+      <button className="installer-ghost-button" onClick={() => void scanLocalModels()} disabled={busy}><RefreshCw size={14}/> Scan local files</button>
     </div>
-
-    <div className="installer-steps" aria-label="Setup progress">
-      {(["scan", "select", "download", "configure", "complete"] as const).map((item, index) =>
-        <div key={item} className={"installer-step " + (step === item ? "current" : (["scan", "select", "download", "configure", "complete"].indexOf(step) > index ? "done" : ""))}>
-          <span>{index + 1}</span><small>{({ scan: "Hardware", select: "Model", download: "Download", configure: "Configure", complete: "Review" } as Record<string, string>)[item]}</small>
-        </div>
-      )}
-    </div>
-
-    {error && <div className="installer-alert error"><AlertCircle size={17}/><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss error"><XCircle size={15}/></button></div>}
-    {notice && <div className="installer-alert info"><CheckCircle2 size={17}/><span>{notice}</span></div>}
-
-    <section className="installer-section">
-      <div className="installer-section-heading"><div><span className="installer-kicker">STEP 01</span><h2>Your hardware</h2></div><span className="installer-live"><i/> Local scan</span></div>
+    <details className="machine">
+      <summary><Cpu size={16}/> Hardware &amp; storage
+        {hardware && <span>{hardware.ram_gb ?? "—"} GB RAM · {hardware.model_directory_free_gb ?? "—"} GB free</span>}
+        <ChevronRight size={16}/>
+      </summary>
+      <div className="machine-body">
       {!hardware ? <div className="installer-loading"><RefreshCw size={17} className="installer-spin"/> {error ? "Waiting for backend… retrying automatically" : "Scanning CPU, memory, GPU and disk…"}</div> : <>
         <div className="installer-hardware-grid">
           <article className="installer-metric"><Cpu size={18}/><span>Processor</span><strong>{hardware.cpu.name}</strong><small>{hardware.cpu.logical_cores ?? "?"} logical cores · {hardware.architecture}</small></article>
@@ -274,46 +295,72 @@ export default function InstallerWizard() {
           </div>}
         </div>}
       </>}
-    </section>
-
-    <section className="installer-section">
-      <div className="installer-section-heading"><div><span className="installer-kicker">STEP 02</span><h2>Choose a model</h2></div><span className="installer-muted">{models.length} catalog models</span></div>
-      <div className="installer-model-grid">
-        {models.map(model => <button key={model.id} className={"installer-model-card " + (selected === model.id ? "selected" : "")} onClick={() => { setSelected(model.id); setStep("select"); setNotice(""); }} aria-pressed={selected === model.id}>
-          <div className="installer-model-top"><span className={"installer-tag " + model.recommendation}>{recommendationLabel[model.recommendation] ?? model.recommendation}</span>{model.installed && <span className="installer-installed"><CheckCircle2 size={13}/> Installed</span>}</div>
-          <strong>{model.name}</strong><span className="installer-model-purpose">{model.purpose}</span>
-          <div className="installer-model-meta"><span>{model.parameters_b}B parameters</span><span>{model.quantization}</span><span>~{model.estimated_weight_gb} GB weights</span></div>
-          {model.reasons.map(reason => <small className="installer-reason" key={reason}>{reason}</small>)}
-          <small className="installer-license">License: {model.license}</small>
-        </button>)}
       </div>
-      {chosen && <div className="installer-selected-summary"><div><strong>Selected: {chosen.name}</strong><p>Source: <code>{chosen.repo_id}</code></p><p>File: <code>{chosen.filename}</code></p></div>
-        {chosen.installed ? <button className="installer-primary" onClick={() => { setStep("configure"); void validateAndConfigure(); }} disabled={busy}><CheckCircle2 size={15}/> Validate & configure</button> : <button className="installer-primary" onClick={() => void beginDownload()} disabled={busy || chosen.recommendation === "unsupported"}><Download size={15}/>{busy ? "Starting…" : "Download model"}</button>}
-      </div>}
-    </section>
-
-    {(activeJob || failedJob || completedJob) && <section className="installer-section">
-      <div className="installer-section-heading"><div><span className="installer-kicker">STEP 03</span><h2>Download status</h2></div></div>
-      {activeJob && <div className="installer-download-card"><div className="installer-download-title"><strong>{activeJob.name}</strong><span>{activeJob.progress}%</span><button className="installer-cancel-download" onClick={async () => { try { await api("/api/installer/downloads/" + activeJob.id + "/cancel", { method: "POST" }); await refresh(); } catch (e) { setError(e instanceof Error ? e.message : "Could not cancel download."); } }}>Cancel</button></div><div className="installer-progress"><div style={{ width: activeJob.progress + "%" }}/></div><p>Downloading from Hugging Face. Partial files are retained for resume support.</p></div>}
-      {failedJob && <div className="installer-alert error"><AlertCircle size={17}/><span>{failedJob.error || "Download failed."}</span><button className="installer-retry" onClick={async () => { try { await api("/api/installer/downloads/" + failedJob.id + "/retry", { method: "POST" }); await refresh(); } catch (e) { setError(e instanceof Error ? e.message : "Retry failed."); } }}>Retry</button></div>}
-      {completedJob && <div className="installer-download-card success"><CheckCircle2 size={18}/><div><strong>Download complete</strong><p>GGUF header and checksum checks passed. Continue to validate and configure the model.</p><button className="installer-primary" onClick={() => void validateAndConfigure()} disabled={busy}>{busy ? "Validating…" : "Validate & configure"}</button></div></div>}
-    </section>}
-
-    {step === "complete" && <section className="installer-complete"><CheckCircle2 size={24}/><div><h2>Model setup checks complete</h2><p>The model is registered, the configuration was applied, and BhramaEngine returned text for a smoke-test prompt. This verifies a basic generation path, not model quality or long-context performance.</p><button className="installer-ghost-button" onClick={() => setStep("select")}>Choose another model</button></div></section>}
-    <div className="installer-config-controls"><label>Context length<select value={contextSize} onChange={e => setContextSize(Number(e.target.value))}><option value={2048}>2,048 tokens</option><option value={4096}>4,096 tokens</option><option value={8192}>8,192 tokens</option><option value={16384}>16,384 tokens</option></select></label><label>Inference placement<select value={mode} onChange={e => setMode(e.target.value)}><option value="auto">Automatic</option><option value="cpu">CPU</option><option value="gpu">GPU preferred</option><option value="hybrid">CPU + GPU</option><option value="cpu+ram+gpu">CPU + RAM + GPU</option><option value="cpu+ram">CPU + RAM</option><option value="cpu+ram+ssd+gpu">SSD streaming · CPU + RAM + GPU</option></select></label></div>
+    </details>
+    {error && <div className="installer-alert error"><AlertCircle size={17}/><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss error"><XCircle size={15}/></button></div>}
+    {notice && <div className="installer-alert info"><CheckCircle2 size={17}/><span>{notice}</span></div>}
+    {skipped.length > 0 && <details className="model-file skipped"><summary>{skipped.length} local {skipped.length===1 ? "file" : "files"} skipped</summary>
+      {skipped.map((item,i)=><p key={i}>{item.filename} · {item.reason}</p>)}
+    </details>}
+    <div className="library-layout">
+      <section className="library-browser">
+        <label className="model-search"><Search size={16}/><input type="search" aria-label="Search models" placeholder="Search by name, size or use case" value={query} onChange={e=>setQuery(e.target.value)} /></label>
+        <div className="library-tabs">{["All","Installed","Chat","Code"].map(f=>
+          <button key={f} aria-pressed={filter===f} onClick={()=>setFilter(f)}>{f}</button>)}
+          <span>{visible.length} models</span>
+        </div>
+        {!visible.length && <div className="library-empty">{!hardware ? "Loading models…" : <>No matches. <button onClick={()=>{setQuery("");setFilter("All")}}>Clear filters</button></>}</div>}
+        {visible.map(model => {
+          const code = /coder/i.test(model.name);
+          return <button key={model.id} className="model-row" aria-pressed={model.id===currentId} disabled={busy}
+            onClick={()=>{setSelected(model.id);setStep("select");setNotice("");setError("")}}>
+            <span className={code ? "model-symbol code" : "model-symbol"}>{code ? <Code2 size={18}/> : <MessageSquare size={16}/>}</span>
+            <span className="model-title"><strong>{model.name}</strong><small>{model.purpose}</small></span>
+            <span className="model-size">{model.estimated_weight_gb} GiB<small>{model.quantization}</small></span>
+            {model.installed ? <CheckCircle2 className="on-disk" aria-label="Installed" size={16}/> : <Download size={15} aria-label="Available to download"/>}
+          </button>
+        })}
+      </section>
+      {chosen && <aside className="model-detail">
+        <div className="model-badges">
+          <span className={"installer-tag "+chosen.recommendation}>{chosen.repo_id === "local-file" ? "Local file" : recommendationLabel[chosen.recommendation]}</span>
+          {chosen.installed && <span className="on-disk">{activeModel === currentId ? "● Active" : "Installed"}</span>}
+        </div>
+        <h2>{chosen.name}</h2>
+        <p>{chosen.parameters_b ? chosen.parameters_b+"B · " : ""}{chosen.quantization} · {chosen.estimated_weight_gb} GiB</p>
+        {chosen.reasons.map(reason=><p key={reason}>{reason}</p>)}
+        {chosen.parameters_b === 72 && <p>72B has not been tested. SSD streaming can be slow.</p>}
+        <details className="model-file"><summary>File &amp; license</summary><p>{chosen.installed_path || chosen.filename}</p><p>{chosen.repo_id} · {chosen.license}</p></details>
+    {activeModel===currentId&&applied&&<p role="status">Active configuration · {applied.mode?.toUpperCase()} · {applied.context_size?.toLocaleString()} tokens</p>}
+    {busy&&step==="configure"&&<p role="status">Checking the model and testing your settings. Large files may take a while.</p>}
+    {chatBusy&&<p>Finish or stop the current reply before applying settings.</p>}
+    <div className="installer-config-controls"><label>Context length<select disabled={busy} value={contextSize} onChange={e => setContextSize(Number(e.target.value))}><option value={2048}>2,048 tokens</option><option value={4096}>4,096 tokens</option><option value={8192}>8,192 tokens</option><option value={16384}>16,384 tokens</option></select></label><label>Inference placement<select disabled={busy} value={mode} onChange={e => setMode(e.target.value)}><option value="auto">Automatic</option><option value="cpu">CPU</option><option value="gpu">GPU preferred</option><option value="hybrid">CPU + GPU</option><option value="cpu+ram+gpu">CPU + RAM + GPU</option><option value="cpu+ram">CPU + RAM</option><option value="cpu+ram+ssd+gpu">SSD streaming · CPU + RAM + GPU</option></select></label></div>
     {mode === "cpu+ram+ssd+gpu" && <section className="installer-section">
       <strong>SSD weight streaming</strong>
       <p>FlashKV and prefetch are enabled. Large models can take minutes to respond.</p>
-      <div className="installer-config-controls">
-        <label>Staging buffers<select value={staging} onChange={e => setStaging(Number(e.target.value))}>
+      {activeModel===currentId&&applied&&<p role="status">Active configuration · {applied.mode?.toUpperCase()} · {applied.context_size?.toLocaleString()} tokens</p>}
+    {busy&&step==="configure"&&<p role="status">Checking the model and testing your settings. Large files may take a while.</p>}
+    {chatBusy&&<p>Finish or stop the current reply before applying settings.</p>}
+    <div className="installer-config-controls">
+        <label>Staging buffers<select disabled={busy} value={staging} onChange={e => setStaging(Number(e.target.value))}>
           {[8, 16, 32, 64, 128, 256].map(n => <option key={n} value={n}>{n} MiB</option>)}
         </select></label>
-        <label>Extra RAM for weights<select value={cache} onChange={e => setCache(Number(e.target.value))}>
+        <label>Extra RAM for weights<select disabled={busy} value={cache} onChange={e => setCache(Number(e.target.value))}>
           {[0, 256, 512, 1024, 2048, 4096].map(n => <option key={n} value={n}>{n ? n + " MiB" : "Off"}</option>)}
         </select></label>
       </div>
-      <label><input type="checkbox" checked={streamCuda} onChange={e => setStreamCuda(e.target.checked)} /> Use a {staging / 2} MiB CUDA tile for streamed weights (requires an NVIDIA GPU)</label>
+      <label><input type="checkbox" disabled={busy} checked={streamCuda} onChange={e => setStreamCuda(e.target.checked)} /> Use a {staging / 2} MiB CUDA tile for streamed weights (requires an NVIDIA GPU)</label>
     </section>}
-    <footer className="installer-footer">Brahma Desk keeps model files and registry data on this device. Downloads connect to Hugging Face; model licenses and repository availability may change.</footer>
+        {activeJob ? <div aria-live="polite">
+      {activeJob && <div className="installer-download-card"><div className="installer-download-title"><strong>{activeJob.name}</strong><span>{activeJob.progress}%</span><button className="installer-cancel-download" onClick={async () => { try { await api("/api/installer/downloads/" + activeJob.id + "/cancel", { method: "POST" }); await refresh(); } catch (e) { setError(e instanceof Error ? e.message : "Could not cancel download."); } }}>Cancel</button></div><div className="installer-progress"><div style={{ width: activeJob.progress + "%" }}/></div><p>Downloading from Hugging Face. Partial files are retained for resume support.</p></div>}
+        </div> : chosen.installed ?
+          <button className="installer-primary" onClick={()=>{setStep("configure");void validateAndConfigure()}} disabled={busy||chatBusy}>
+          <CheckCircle2 size={16}/>{busy && step==="configure" ? "Applying…" : activeModel===currentId ? "Apply settings" : "Validate & activate"}</button> :
+          <button className="installer-primary" disabled={busy || chosen.recommendation==="unsupported"} onClick={()=>void beginDownload()}>
+          <Download size={16}/>{busy ? "Working…" : "Download · "+chosen.estimated_weight_gb+" GiB"}</button>}
+      {failedJob && <div className="installer-alert error"><AlertCircle size={17}/><span>{failedJob.error || "Download failed."}</span><button className="installer-retry" onClick={async () => { try { await api("/api/installer/downloads/" + failedJob.id + "/retry", { method: "POST" }); await refresh(false); } catch (e) { setError(e instanceof Error ? e.message : "Retry failed."); } }}>Retry</button></div>}
+      </aside>}
+    </div>
+    <footer className="installer-footer">Catalog files come from Hugging Face. Hardware estimates are a guide. Activation checks the actual file.</footer>
   </div>;
 }

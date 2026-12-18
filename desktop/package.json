@@ -1,6 +1,6 @@
 {
   "name": "brahma-desk",
-  "version": "1.0.0-early.2",
+  "version": "1.0.10",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
@@ -11,7 +11,7 @@
     "stage:runtime": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-native-runtime.ps1",
     "stage:model": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-bundled-model.ps1",
     "build:backend": "powershell -NoProfile -ExecutionPolicy Bypass -File ../backend/build_backend.ps1",
-    "dist:win": "npm run stage:runtime && npm run build && npm run build:backend && electron-builder --win nsis --publish never",
+    "dist:win": "node scripts/setup-art.cjs && npm run stage:runtime && npm run build && npm run build:backend && electron-builder --win nsis --publish never",
     "dist:dir": "npm run stage:runtime && npm run build && electron-builder --dir --publish never"
   },
   "dependencies": {
@@ -40,15 +40,16 @@
   "build": {
     "appId": "com.brahmadesk.app",
     "productName": "Brahma Desk",
-    "icon": "build/icon.png",
+    "icon": "src/assets/lotus-3d.png",
     "asar": true,
     "directories": {
-      "output": "release/v1.00-early-access-2",
+      "output": "release/v1.0.10",
       "buildResources": "build"
     },
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "src/assets/lotus-3d.png",
       "package.json"
     ],
     "extraResources": [
@@ -71,8 +72,8 @@
           ]
         }
       ],
-      "artifactName": "BrahmaDesk-Setup-v1.00-Early-Access.${ext}",
-      "icon": "build/icon.png"
+      "artifactName": "BrahmaDesk-Setup-1.0.10-Early-Access.${ext}",
+      "icon": "src/assets/lotus-3d.png"
     },
     "msi": {
       "oneClick": false,
@@ -99,6 +100,7 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Brahma Desk",
       "runAfterFinish": true,
+      "installerSidebar": "build/orbit/frame0.bmp",
       "include": "scripts/installer.nsh"
     }
   }
