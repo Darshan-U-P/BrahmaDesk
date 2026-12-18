@@ -517,7 +517,7 @@ function createWindow() {
     minHeight: 640,
     backgroundColor: "#0c0d14",
     title: "Brahma Desk",
-    icon: path.join(__dirname, "..", "build", "icon.ico"),
+    icon: path.join(__dirname, "..", "src", "assets", "lotus-3d.png"),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,

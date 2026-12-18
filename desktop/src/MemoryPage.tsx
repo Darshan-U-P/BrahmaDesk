@@ -96,7 +96,7 @@ export default function MemoryPage({profile,personalize,openSource}:{openSource:
       <div><h1>Memory</h1><p>Saved locally for {profile.display_name}. Only this profile can use these memories.</p></div>
       <button className="installer-primary" disabled={legacy||busy||!!draft||!loaded} onClick={()=>{setSection("notes");setRemove("");setDraft(blank)}}><Plus size={16}/>Add memory</button>
     </div>
-    {legacy && <div role="alert" className="memory-tip">An older local service is running. Saved notes are read-only. Restart Windows and run the latest installer to restore full memory features.</div>}
+    {legacy && <div role="alert" className="memory-tip">An older local service is running. Saved notes are read-only. Close Brahma Desk and run the latest installer. If the service stays open, end brahma-backend.exe in Task Manager after closing the app.</div>}
     {prefs && <section className="memory-tip">
       <Brain size={20}/><div style={{flex:1}}>
         <strong>{prefs.recall?"Memory on":"Recall paused"} · {prefs.recall&&prefs.adaptive?"Learning on":"Learning off"} · {prefs.history&&prefs.recall?"Chat recall on":"Chat recall off"}</strong>

@@ -105,7 +105,7 @@ class EngineSupervisor:
                 self._state = EngineState.READY
                 self._last_error = None
                 return health
-            except EngineError:
+            except (EngineError, asyncio.CancelledError):
                 # A backend may have spawned its owned process before discovering
                 # that startup did not complete. Always ask it to clean up; adapters
                 # must stop only resources they own. Preserve the original startup

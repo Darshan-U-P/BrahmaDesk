@@ -7,7 +7,7 @@ async function prepareUpdate(stopBackend, port) {
   await new Promise((resolve, reject) => {
     const probe = net.createServer();
     probe.once("error", () => reject(new Error(
-      "The local service is still running. Restart Windows and retry the update before opening another copy of Brahma Desk."
+      "The local service is still running. Close other copies of Brahma Desk and retry. If needed, close the app and check Task Manager for a remaining brahma-backend.exe process."
     )));
     probe.listen({ host: "127.0.0.1", port, exclusive: true }, () => probe.close(resolve));
   });

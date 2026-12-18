@@ -1,3 +1,25 @@
+# Older updaters could leave a PyInstaller worker running after Electron exited.
+# Check before uninstalling anything, including elevated and silent updates.
+!macro customInit
+  Push $0
+  Push $1
+  brahmaWaitStart:
+    StrCpy $1 12
+  brahmaWait:
+    ${nsProcess::FindProcess} "brahma-backend.exe" $0
+    StrCmp $0 0 0 brahmaReady
+    Sleep 500
+    IntOp $1 $1 - 1
+    IntCmp $1 0 brahmaLocked brahmaLocked brahmaWait
+  brahmaLocked:
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "The Brahma Desk service is still running. Close Brahma Desk and choose Retry. If the app is already closed, end brahma-backend.exe in Task Manager first." /SD IDCANCEL IDRETRY brahmaWaitStart
+    SetErrorLevel 1618
+    Quit
+  brahmaReady:
+    Pop $1
+    Pop $0
+!macroend
+
 !macro customWelcomePage
   !define MUI_WELCOMEPAGE_TITLE "Welcome to Brahma Desk"
   !define MUI_WELCOMEPAGE_TEXT "Your local AI workspace.$\r$\n$\r$\nSet up private chats, searchable documents and personal memory on this PC.$\r$\n$\r$\nChoose where to install the app next. You can select a model and storage folders after launch."

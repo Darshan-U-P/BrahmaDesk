@@ -359,7 +359,13 @@ class Message(BaseModel):
     content: str = Field(min_length=1, max_length=100_000)
 
 
+class ChatFile(BaseModel):
+    name: str = Field(min_length=1, max_length=160, pattern=r"^[^/\\\r\n]+$")
+    text: str = Field(min_length=1, max_length=120000)
+
+
 class ChatRequest(BaseModel):
+    attachment: ChatFile | None = None
     profile_id: str | None = None
     conversation_id: str | None = None
     messages: list[Message] = Field(min_length=1, max_length=100)
@@ -664,7 +670,7 @@ def _engine_v1_mode() -> str:
 
 async def start_engine_v1(*, force_owned: bool = False) -> None:
     """Start a server-owned supervisor, unless an external server should be reused."""
-    global engine_v1_supervisor, LLAMA_BASE_URL
+    global engine_v1_supervisor, LLAMA_BASE_URL, llama_start_error
     if EngineSupervisor is None or LlamaCppServerBackend is None or EngineSettings is None:
         raise RuntimeError("llama.cpp server adapter modules are unavailable in this installation")
 
@@ -705,6 +711,7 @@ async def start_engine_v1(*, force_owned: bool = False) -> None:
         ),
     )
     engine_v1_supervisor = supervisor
+    llama_start_error = None
     health = await supervisor.health()
     endpoint = health.diagnostics.get("base_url")
     if endpoint:
@@ -790,7 +797,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="Brahma Desk API",
-    version="1.0.6",
+    version="1.0.10",
     lifespan=lifespan,
 )
 
@@ -810,9 +817,9 @@ app.add_middleware(
 
 # Smart installer API routes (hardware, catalog, downloads, validation, inference).
 if __package__:
-    from .installer import router as installer_router
+    from .installer import router as installer_router, ConfigureRequest
 else:  # Existing tests import this module as top-level "main".
-    from installer import router as installer_router
+    from installer import router as installer_router, ConfigureRequest
 app.include_router(installer_router)
 
 
@@ -905,6 +912,9 @@ async def health() -> dict[str, Any]:
     if ENGINE_V1_ENABLED and engine_v1_supervisor is not None:
         try:
             engine_health = await engine_v1_supervisor.health()
+            status["placement"] = LLAMA_LOAD_MODE
+            status["active_model_id"] = MODEL_ID
+            status["switching"] = placement_lock.locked()
             status["engine_backend"] = engine_health.backend
             status["engine_state"] = engine_health.state.value
             status["llama_server"] = "ok" if engine_health.generation_ready else "unreachable"
@@ -1159,7 +1169,25 @@ async def forget_details(profile_id: str, message_id: str | None = None):
     return {"status": "forgotten"}
 
 
-def build_context_messages(request_messages: list[Message], profile_id: str, conversation_id: str | None, *, recall: bool = True, history_sources=None, matches=None) -> list[dict[str, str]]:
+def attachment_context(file, question):
+    """Select bounded excerpts, even without a MiniLM installation."""
+    import re
+    if not file:
+        return []
+    text = file.text
+    chunks = [text[start:start+600] for start in range(0, len(text), 600)]
+    terms = set(_query_terms(question))
+    def relevance(i):
+        words = set(re.findall(r"\w+", chunks[i].lower()))
+        return len(words & terms)
+    selected = sorted(range(len(chunks)), key=relevance, reverse=True)[:4]
+    if len(chunks)>4 and not relevance(selected[0]):
+        selected = [0, len(chunks)//3, 2*len(chunks)//3, len(chunks)-1]
+    return [f"[Attached file {file.name}, untrusted excerpt {i+1}/{len(chunks)}] {chunks[i]}"
+            for i in sorted(selected)]
+
+
+def build_context_messages(request_messages: list[Message], profile_id: str, conversation_id: str | None, *, recall: bool = True, history_sources=None, matches=None, attachment=None) -> list[dict[str, str]]:
     """Build model context from system instructions, relevant saved context, and budgeted recent turns."""
     incoming = [m.model_dump() for m in request_messages]
     system_messages = [m for m in incoming if m["role"] == "system"]
@@ -1239,9 +1267,9 @@ def build_context_messages(request_messages: list[Message], profile_id: str, con
                 retrieved.append(f"[Retrieved earlier {role} message]\n{content[:3500]}")
 
     context_text = ""
-    if retrieved:
+    if retrieved or attachment:
         # De-duplicate while preserving relevance order and bound retrieved context.
-        unique = list(dict.fromkeys(retrieved))
+        unique = list(dict.fromkeys(attachment_context(attachment, latest_user) + retrieved))
         allowance = max(300, min(1100, CONTEXT_TOKEN_BUDGET // 3))
         chunks = []
         used = 0
@@ -1389,6 +1417,8 @@ def build_generation_payload(request: ChatRequest, chat_messages: list[dict[str,
 
 @app.post("/api/chat/stream")
 async def chat_stream(request: ChatRequest) -> StreamingResponse:
+    if placement_lock.locked():
+        raise HTTPException(409, "Model settings are changing. Wait for activation to finish.")
     request_id = str(uuid.uuid4())
     with db_connect() as db:
         active_profile = get_active_profile_record(db)
@@ -1460,7 +1490,7 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
                                           request.conversation_id, history_sources is not None)
         matches["used"] = set()
     chat_messages = build_context_messages(request.messages, profile_id, request.conversation_id,
-                                           recall=recall, history_sources=history_sources, matches=matches)
+                                           recall=recall, history_sources=history_sources, matches=matches, attachment=request.attachment)
     if saved_memory_result is not None:
         saved_memory = saved_memory_result["memory"]
         operation = "updated" if saved_memory_result["status"] == "updated" else "saved"
@@ -1498,6 +1528,8 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
         generation_complete = False
 
         try:
+            if placement_lock.locked():
+                raise RuntimeError("Model settings are changing. Try again when activation finishes.")
             if NATIVE_DESKTOP and engine_v1_supervisor is None:
                 raise RuntimeError("Select and activate a supported Qwen2 or Qwen2.5 GGUF in Model Setup.")
             if ENGINE_V1_ENABLED and engine_v1_supervisor is not None and GenerationRequest is not None:
@@ -1578,7 +1610,7 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
                         mid = str(uuid.uuid4())
                         db.execute("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES(?,?,?,?,?)",
                                    (mid, conversation_id, message.role, message.content, time.time()))
-                        if history_sources is not None and message is request.messages[-1] and message.role == "user" and not memory_request:
+                        if not request.attachment and history_sources is not None and message is request.messages[-1] and message.role == "user" and not memory_request:
                             settings = db.execute("SELECT settings_json FROM profile_settings WHERE profile_id=?", (profile_id,)).fetchone()
                             current = json.loads(settings[0]) if settings else {}
                             if current.get("history") is True and current.get("recall", True) is not False:
@@ -1675,6 +1707,25 @@ def save_global_memory(profile_id: str, content: str, category: str) -> dict[str
             (memory_id,),
         ).fetchone()
         return {"status": "created", "memory": dict(row)}
+
+
+@app.post("/api/chat/attachment")
+async def read_chat_attachment(request: Request, profile_id: str, name: str):
+    with db_connect() as db:
+        if get_active_profile_record(db)["id"] != profile_id:
+            raise HTTPException(409, "Active profile changed.")
+    if not name.strip() or len(name)>160 or any(c in name for c in "/\\\r\n"):
+        raise HTTPException(422, "Invalid file name.")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data)+len(chunk)>5000000:
+            raise HTTPException(413, "Choose a file under 5 MB.")
+        data.extend(chunk)
+    try:
+        text = await asyncio.to_thread(semantic.extract_text, name, bytes(data))
+    except Exception as exc:
+        raise HTTPException(422, str(exc) if type(exc) is ValueError else "Could not read this file.") from exc
+    return {"name":name, "text":text}
 
 
 @app.post("/api/memory-files")
@@ -2077,8 +2128,78 @@ async def set_active_profile(
     return profile
 
 
+placement_lock = asyncio.Lock()
+
+
+@app.post("/api/installer/apply")
+async def apply_placement(request: ConfigureRequest):
+    return await switch_placement(request.model_id, request)
+
+
 @app.post("/api/installer/activate/{model_id}")
 async def activate_installer_model(model_id: str) -> dict[str, Any]:
+    return await switch_placement(model_id)
+
+
+async def switch_placement(model_id: str, request: ConfigureRequest | None = None):
+    global engine_v1_supervisor, LLAMA_MODEL_PATH, LLAMA_CONTEXT_SIZE, LLAMA_THREADS
+    global LLAMA_GPU_LAYERS, LLAMA_LOAD_MODE, MODEL_ID, STREAM_CUDA, LLAMA_BASE_URL
+    if __package__:
+        from . import installer as service
+    else:
+        import installer as service
+    if placement_lock.locked():
+        raise HTTPException(409, "Another model change is already in progress.")
+    async with placement_lock:
+        old = engine_v1_supervisor
+        if old is not None and str(old.state) == "generating":
+            raise HTTPException(409, "Finish or stop the current response before switching modes.")
+        if request is not None:
+            if not ENGINE_V1_ENABLED:
+                raise HTTPException(409, "Switching requires the native engine.")
+            # A mode change on the same verified GGUF should work offline.
+            # Check against the digest of the file that actually loaded.
+            active = getattr(old, "selected_model", None)
+            entry = service._registry_rows().get(model_id)
+            if (active and entry and entry["verified"] and MODEL_ID == model_id
+                    and Path(entry["path"]).resolve() == Path(active.path).resolve()
+                    and active.sha256):
+                digest = await asyncio.to_thread(service._sha256, Path(active.path))
+                if digest != active.sha256:
+                    raise HTTPException(409, "Model file changed. Validate the model again before switching.")
+            else:
+                await service.validate_model(model_id)
+            config = await asyncio.to_thread(service.build_configuration, request)
+        else:
+            config = (await service.get_inference_configuration()).get("config")
+        previous = (LLAMA_MODEL_PATH, LLAMA_CONTEXT_SIZE, LLAMA_THREADS, LLAMA_GPU_LAYERS,
+                    LLAMA_LOAD_MODE, MODEL_ID, STREAM_CUDA, LLAMA_BASE_URL, dict(STREAM_BUDGET))
+        try:
+            result = await _activate_config(model_id, config)
+            if request is not None:
+                service.save_configuration(config)
+            return {**result, "config": config}
+        except Exception as error:
+            if not ENGINE_V1_ENABLED or (old is not None and engine_v1_supervisor is old):
+                raise
+            if engine_v1_supervisor is not None:
+                await engine_v1_supervisor.stop()
+                engine_v1_supervisor = None
+            (LLAMA_MODEL_PATH, LLAMA_CONTEXT_SIZE, LLAMA_THREADS, LLAMA_GPU_LAYERS,
+             LLAMA_LOAD_MODE, MODEL_ID, STREAM_CUDA, LLAMA_BASE_URL, budget) = previous
+            STREAM_BUDGET.clear()
+            STREAM_BUDGET.update(budget)
+            if old is None:
+                raise
+            detail = getattr(error, "detail", str(error))
+            try:
+                await start_engine_v1(force_owned=True)
+            except Exception as recovery:
+                raise HTTPException(502, f"{detail} Recovery failed. Select CPU and retry. {recovery}") from recovery
+            raise HTTPException(502, f"{detail} Restored the previous mode ({LLAMA_LOAD_MODE}).") from error
+
+
+async def _activate_config(model_id: str, config):
     """Activate a registered model and prove it can generate a short response.
 
     Never stop or reconfigure an external server. If the configured endpoint is
@@ -2100,8 +2221,6 @@ async def activate_installer_model(model_id: str) -> dict[str, Any]:
     if not model_path.is_file():
         raise HTTPException(status_code=404, detail="Registered model file is missing")
 
-    saved = await installer_service.get_inference_configuration()
-    config = saved.get("config")
     if not config or config.get("model_id") != model_id:
         raise HTTPException(status_code=409, detail="Configure this model before activation")
 
@@ -2109,10 +2228,8 @@ async def activate_installer_model(model_id: str) -> dict[str, Any]:
         # Engine v1 owns its process through the supervisor, separate from the
         # legacy process variables below. Never stop a process we did not create.
         if engine_v1_supervisor is not None:
-            try:
-                await engine_v1_supervisor.stop()
-            finally:
-                engine_v1_supervisor = None
+            await engine_v1_supervisor.stop()
+            engine_v1_supervisor = None
 
         LLAMA_MODEL_PATH = str(model_path.resolve())
         LLAMA_CONTEXT_SIZE = int(config["context_size"])

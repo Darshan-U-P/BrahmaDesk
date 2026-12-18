@@ -98,3 +98,23 @@ def test_office_files(setup):
     page[NameObject("/Contents")] = writer._add_object(data)
     writer.write(pdf)
     assert "Orchid" in semantic.prepare_file("notes.pdf", pdf.getvalue())[0]
+
+
+def test_transient_attachment(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATABASE_PATH", tmp_path / "attachment.db")
+    main.init_database()
+    client = TestClient(main.app)
+    pid = client.get("/api/active-profile").json()["id"]
+    url = "/api/chat/attachment"
+    params = {"profile_id":pid, "name":"report.txt"}
+    text = "Other content. " * 500 + "The vault color is orange."
+    result = client.post(url, params=params, content=text)
+    assert result.status_code == 200
+    file = main.ChatFile(**result.json())
+    question = main.Message(role="user", content="What color is the vault?")
+    assert "orange" in str(main.build_context_messages([question], pid, None, recall=False, attachment=file))
+    assert "orange" not in str(main.build_context_messages([question], pid, None))
+    assert client.get("/api/memories").json()["files"] == []
+    assert client.post(url, params=dict(params,profile_id="wrong"), content=text).status_code == 409
+    assert client.post(url, params=dict(params,name="test.exe"), content=text).status_code == 422
+    assert client.post(url, params=params, content=b"x"*5000001).status_code == 413

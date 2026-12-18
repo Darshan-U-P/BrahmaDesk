@@ -1,7 +1,7 @@
 // Generate Windows wizard artwork from the same lotus used in the app.
 const fs = require("node:fs");
 const { Resvg } = require("@resvg/resvg-js");
-const logo = fs.readFileSync("src/assets/lotus-logo.png").toString("base64");
+const logo = fs.readFileSync("src/assets/lotus-3d.png").toString("base64");
 fs.mkdirSync("build/orbit", {recursive:true});
 const w=164, h=314, stride=w*3;
 for(let i=0;i<60;i++){

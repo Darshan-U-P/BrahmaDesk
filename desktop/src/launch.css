@@ -9,7 +9,7 @@
 #launch h1{font-size:34px;letter-spacing:-1.3px;font-weight:600;margin:34px 0 26px}
 .lotus-orbit{position:relative;display:grid;place-items:center;width:164px;height:164px;margin:auto;
   border-radius:50%;box-shadow:0 0 80px #7462ee33,inset 0 0 42px #736ffd26}
-.lotus-orbit img{width:104px;animation:breathe 3.9s ease-in-out infinite}
+.lotus-orbit img{width:126px;animation:breathe 3.9s ease-in-out infinite}
 .lotus-orbit i{position:absolute;inset:0;border:1px solid #b4a3ff44;border-radius:50%;animation:orbit 3.9s linear infinite}
 .lotus-orbit i+i{inset:16px;animation-direction:reverse;animation-duration:5s}
 .lotus-orbit i:after{content:"";position:absolute;left:50%;top:-4px;width:7px;height:7px;background:white;border-radius:50%;box-shadow:0 0 14px 3px #b096ff}

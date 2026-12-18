@@ -1,6 +1,6 @@
 {
   "name": "brahma-desk",
-  "version": "1.0.6",
+  "version": "1.0.10",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
@@ -40,15 +40,16 @@
   "build": {
     "appId": "com.brahmadesk.app",
     "productName": "Brahma Desk",
-    "icon": "build/icon.png",
+    "icon": "src/assets/lotus-3d.png",
     "asar": true,
     "directories": {
-      "output": "release/v1.0.6",
+      "output": "release/v1.0.10",
       "buildResources": "build"
     },
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "src/assets/lotus-3d.png",
       "package.json"
     ],
     "extraResources": [
@@ -71,8 +72,8 @@
           ]
         }
       ],
-      "artifactName": "BrahmaDesk-Setup-1.0.6-Early-Access.${ext}",
-      "icon": "build/icon.png"
+      "artifactName": "BrahmaDesk-Setup-1.0.10-Early-Access.${ext}",
+      "icon": "src/assets/lotus-3d.png"
     },
     "msi": {
       "oneClick": false,

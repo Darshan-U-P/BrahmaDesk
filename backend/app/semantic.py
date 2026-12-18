@@ -220,7 +220,7 @@ def run(connect, pid, query=None, chat_id=None, history=False):
         return empty
 
 
-def prepare_file(name, data):
+def extract_text(name, data):
     import io
     import json
     import zipfile
@@ -247,6 +247,12 @@ def prepare_file(name, data):
     text = text.strip()
     if not text or "\0" in text or len(text)>120000:
         raise ValueError("Use a document with selectable text and up to 120,000 characters.")
+    return text
+
+
+def prepare_file(name, data):
+    import json
+    text = extract_text(name, data)
     with LOCK:
         tokenizer, _ = encoder()
         # Keep overlapping windows within the encoder's token budget.

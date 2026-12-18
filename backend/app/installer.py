@@ -856,6 +856,12 @@ async def get_placement_options() -> dict[str, Any]:
 
 @router.post("/configure")
 async def configure_inference(request: ConfigureRequest) -> dict[str, Any]:
+    config = build_configuration(request)
+    save_configuration(config)
+    return {"status": "configured", "config": config}
+
+
+def build_configuration(request: ConfigureRequest) -> dict[str, Any]:
     entry = next((m for m in CATALOG if m["id"] == request.model_id), None)
     registered = _registry_rows().get(request.model_id)
     if not registered:
@@ -889,7 +895,7 @@ async def configure_inference(request: ConfigureRequest) -> dict[str, Any]:
     config = {
         "model_id": request.model_id,
         "model_path": registered["path"],
-        "mode": mode,
+        "mode": mode, "requested_mode": request.mode,
         "context_size": context,
         "threads": max(1, min((hardware.get("cpu", {}).get("logical_cores") or os.cpu_count() or 4) - 1, 16)),
         "gpu_layers": gpu_layers,
@@ -900,11 +906,13 @@ async def configure_inference(request: ConfigureRequest) -> dict[str, Any]:
         "estimated_weight_gb": round(entry["file_bytes"] / 1024**3, 2),
         "warning": "The selected settings will be tested by launching BhramaEngine and generating a short response.",
     }
+    return config
+
+
+def save_configuration(config: dict[str, Any]) -> None:
     _registry_init()
     with sqlite3.connect(REGISTRY_DB, timeout=10) as db:
         db.execute("INSERT INTO installer_settings(key,value_json,updated_at) VALUES('inference',?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at", (json.dumps(config), time.time()))
-    return {"status": "configured", "config": config}
-
 @router.get("/configuration")
 async def get_inference_configuration() -> dict[str, Any]:
     _registry_init()
