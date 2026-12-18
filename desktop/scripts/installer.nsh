@@ -44,6 +44,22 @@
   FunctionEnd
 !macroend
 
+# The assisted wizard already shows its directory page for ordinary installs.
+# Updates skip that page. Supply it only for interactive updates and restore
+# the builder's destination sanitizer before the install step.
+!macro customPageAfterChangeDir
+  !undef MUI_PAGE_CUSTOMFUNCTION_PRE
+  !define MUI_PAGE_CUSTOMFUNCTION_PRE BrahmaUpdateDirectory
+  !define MUI_DIRECTORYPAGE_TEXT_TOP "Keep the current location or browse to another drive. Your chats, settings and model folders stay in place."
+  !insertmacro MUI_PAGE_DIRECTORY
+  !define MUI_PAGE_CUSTOMFUNCTION_PRE instFilesPre
+  Function BrahmaUpdateDirectory
+    ${IfNot} ${isUpdated}
+      Abort
+    ${EndIf}
+  FunctionEnd
+!macroend
+
 !macro customInstall
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   nsExec::ExecToLog 'ie4uinit.exe -show'

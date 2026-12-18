@@ -1,6 +1,6 @@
 {
   "name": "brahma-desk",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
@@ -43,7 +43,7 @@
     "icon": "build/icon.png",
     "asar": true,
     "directories": {
-      "output": "release/v1.0.5",
+      "output": "release/v1.0.6",
       "buildResources": "build"
     },
     "files": [
@@ -71,7 +71,7 @@
           ]
         }
       ],
-      "artifactName": "BrahmaDesk-Setup-1.0.5-Early-Access.${ext}",
+      "artifactName": "BrahmaDesk-Setup-1.0.6-Early-Access.${ext}",
       "icon": "build/icon.png"
     },
     "msi": {
