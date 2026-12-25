@@ -28,6 +28,8 @@ int32_t FlashKVCacheStorage::block_start_for(int pos) const noexcept {
 
 bool FlashKVCacheStorage::initialize(int n_layer, int max_seq_len, int kv_dim) {
     std::lock_guard<std::mutex> lock(mtx_);
+    if (cfg_.enable_prefetch && (cfg_.prefetch_inflight <= 0 || cfg_.prediction.minimum > cfg_.prediction.maximum))
+        return false;
     if (n_layer <= 0 || max_seq_len <= 0 || kv_dim <= 0) return false;
 
     // Clean up any previous state
@@ -73,12 +75,18 @@ bool FlashKVCacheStorage::initialize(int n_layer, int max_seq_len, int kv_dim) {
     ranking_.clear();
     if(cfg_.selection!=Selection::Exact) ranking_.resize(n_layer_);
     // CUDA is optional for FlashKV. Keep RAM/SSD operational if initialization fails.
-    cuda_tx_ = std::make_unique<CUDATransferEngine>();
-    CUDATransferConfig xcfg{};
-    xcfg.vram_budget_bytes = cfg_.vram_budget_bytes ? cfg_.vram_budget_bytes : 256ULL * 1024 * 1024;
-    if (!cuda_tx_->initialize(xcfg)) cuda_tx_.reset();
+    if (cfg_.allow_cuda) {
+        cuda_tx_ = std::make_unique<CUDATransferEngine>();
+        CUDATransferConfig xcfg{};
+        xcfg.vram_budget_bytes = cfg_.vram_budget_bytes;
+        if (!cuda_tx_->initialize(xcfg)) cuda_tx_.reset();
+    }
 #endif
 
+    extra_ = {};
+    history_ = {};
+    gpu_ms_ = previous_h2d_ = 0;
+    previous_bytes_ = 0;
     ssd_ = std::make_unique<SSDStorageBackend>();
     if (!ssd_->initialize(cfg_.cache_directory)) {
 #ifdef BHRAMA_USE_CUDA
@@ -99,9 +107,11 @@ bool FlashKVCacheStorage::initialize(int n_layer, int max_seq_len, int kv_dim) {
             tx = cuda_tx_.get();
 #endif
             pending_.reserve(cfg_.prefetch_inflight);
-            extra_ = {};
+            candidates_.reserve(cfg_.prefetch_inflight);
+            history_.layers.resize(n_layer_);
             pf_ = std::make_unique<PrefetchEngine>(*block_mgr_, *tier_mgr_, *eviction_mgr_, *io_, tx);
             PrefetchConfig options;
+            options.budget = cfg_.budget;
             options.max_pending_requests = cfg_.prefetch_inflight;
             options.max_prefetched_bytes = cfg_.prefetch_ram;
             options.managed = true;
@@ -135,7 +145,30 @@ PrefetchStats FlashKVCacheStorage::prefetch_statistics() const {
     st.resident += extra_.resident;
     st.attempted += extra_.resident + extra_.rejected;
     if (io_) st.read_ms = io_->get_statistics().avg_read_latency_ms * st.reads;
+    if (ssd_)
+        st.logical = ssd_->reads();
+    if (io_)
+        st.queue = io_->get_statistics();
+    if (tier_mgr_)
+        st.evictions = tier_mgr_->stats().total_evictions;
+    st.demand_ms = extra_.demand_ms;
+    st.observed_misses = extra_.observed_misses;
+    st.timed = extra_.timed;
+    st.horizon_max = extra_.horizon_max;
+    st.horizon_sum = extra_.horizon_sum;
+    st.horizon_count = extra_.horizon_count;
+    st.pressure += extra_.pressure;
     return st;
+}
+
+bool FlashKVCacheStorage::restore_demand(uint64_t id) {
+    const double begin = now_ms();
+    bool ok = eviction_mgr_->restore_to_ram(id);
+    double elapsed = now_ms() - begin;
+    extra_.demand_ms += elapsed;
+    if (ok)
+        smooth(history_.restore, elapsed);
+    return ok;
 }
 
 bool FlashKVCacheStorage::can_stage() const {
@@ -154,14 +187,28 @@ void FlashKVCacheStorage::discard(uint64_t id) {
 void FlashKVCacheStorage::finish_prediction(uint64_t id, bool wait) {
     auto it = std::find(pending_.begin(), pending_.end(), id);
     if (it == pending_.end()) return;
+    const auto hint = pf_->forecast(id);
+    const double begin = now_ms();
     auto state = pf_->poll(id, false);
     if (wait && (state == PrefetchState::QUEUED || state == PrefetchState::READING_FROM_SSD ||
                  state == PrefetchState::TRANSFERRING_TO_VRAM)) {
         ++extra_.late;
+        if (cfg_.prediction.mode == Policy::Full) {
+            auto m = block_mgr_->get_metadata(id);
+            if (m)
+                ++history_.observe(id, int(m->tier)).late;
+        }
         state = pf_->poll(id,true);
     }
     if (state == PrefetchState::QUEUED || state == PrefetchState::READING_FROM_SSD ||
         state == PrefetchState::TRANSFERRING_TO_VRAM) return;
+    if (wait)
+        extra_.demand_ms += now_ms() - begin;
+    if (hint.deadline > 0 &&
+        (state == PrefetchState::AVAILABLE_IN_RAM || state == PrefetchState::AVAILABLE_IN_VRAM)) {
+        ++extra_.timed;
+        extra_.observed_misses += now_ms() > hint.deadline;
+    }
     pending_.erase(it);
 #ifdef BHRAMA_USE_CUDA
     if (state == PrefetchState::AVAILABLE_IN_VRAM) {
@@ -184,7 +231,16 @@ void FlashKVCacheStorage::finish_prediction(uint64_t id, bool wait) {
 }
 
 void FlashKVCacheStorage::consumed(uint64_t id) {
-    if (pf_ && pf_->consume_block(id)) pf_->notify_evicted(id);
+    if (!pf_)
+        return;
+    bool hit = pf_->consume_block(id);
+    if (cfg_.prediction.mode == Policy::Full) {
+        auto m = block_mgr_->get_metadata(id);
+        if (m)
+            history_.touch(id, m->layer_id, int(m->tier), hit);
+    }
+    if (hit)
+        pf_->notify_evicted(id);
 }
 
 void FlashKVCacheStorage::schedule(int layer, int pos, int gpu_layers, bool decode) {
@@ -195,15 +251,78 @@ void FlashKVCacheStorage::schedule(int layer, int pos, int gpu_layers, bool deco
         pf_->cancel_all();
         while(!pending_.empty()) finish_prediction(pending_.back(),true);
     }
-    for (size_t i = pending_.size(); i; --i) finish_prediction(pending_[i-1], false);
+    const auto &policy = cfg_.prediction;
+    const bool advanced = policy.mode != Policy::Fixed;
+    const double now = now_ms();
+    const double layer_ms = advanced ? history_.sample(layer, pos, now) : 0;
+    for (size_t i = pending_.size(); i; --i) {
+        auto id = pending_[i - 1];
+        if (policy.mode == Policy::Full) {
+            auto h = pf_->forecast(id);
+            if (h.pos != pos || h.layer < layer)
+                pf_->cancel(id, true);
+        }
+        finish_prediction(id, false);
+    }
     const auto bytes = block_mgr_->bytes_per_block();
     const auto tiers = tier_mgr_->stats();
+    const int fixed = cfg_.prefetch_lookahead_layers;
+    int depth = std::min(n_layer_ - 1 - layer, fixed);
+    double read = 0, stage = 0;
+    size_t limit = size_t(cfg_.prefetch_inflight);
+    candidates_.clear();
+    if (advanced) {
+        auto q = io_->get_statistics();
+        auto p = pf_->get_statistics();
+        read = q.read_ema;
+        stage = p.restore_ema;
+#ifdef BHRAMA_USE_CUDA
+        if (cuda_tx_ && layer + 1 < gpu_layers) {
+            auto tx = cuda_tx_->get_statistics();
+            if (tx.h2d_bytes_transferred > previous_bytes_) {
+                smooth(gpu_ms_,
+                       (tx.h2d_latency_ms - previous_h2d_) * bytes / (tx.h2d_bytes_transferred - previous_bytes_));
+                previous_h2d_ = tx.h2d_latency_ms;
+                previous_bytes_ = tx.h2d_bytes_transferred;
+            }
+        }
+#endif
+        if (cfg_.prefetch_ram)
+            limit = std::min<size_t>(limit, cfg_.prefetch_ram / bytes);
+        if (cfg_.ram_budget_bytes)
+            limit = std::min<size_t>(limit, cfg_.ram_budget_bytes / bytes ? cfg_.ram_budget_bytes / bytes - 1 : 0);
+        if (q.queue_depth + q.active_workers >= limit)
+            limit = 0;
+        else if (q.queue_depth || !tier_mgr_->can_fit(MemoryTier::RAM, bytes))
+            limit = std::min<size_t>(limit, 2);
+        double load = (tiers.ssd_blocks ? (read ? read + stage : history_.restore) : 0) +
+                      (layer + 1 < gpu_layers ? gpu_ms_ : 0);
+        depth = AdaptiveHistory::horizon(policy, fixed, n_layer_ - 1 - layer, pos, cfg_.block_size_tokens,
+                                         layer_ms, load, limit);
+        if (policy.mode == Policy::Full && limit) {
+            for (size_t i = pending_.size(); i; --i) {
+                auto id = pending_[i - 1];
+                if (pf_->forecast(id).layer > layer + depth && pf_->cancel(id, true))
+                    finish_prediction(id, false);
+            }
+        }
+        if (layer + 1 < n_layer_ && pos >= cfg_.block_size_tokens && limit <= pending_.size()) {
+            ++extra_.pressure;
+            ++extra_.rejected;
+            return;
+        }
+    }
+    if (depth > 0 && pos >= cfg_.block_size_tokens) {
+        ++extra_.horizon_count;
+        extra_.horizon_sum += depth;
+        extra_.horizon_max = std::max<uint64_t>(extra_.horizon_max, depth);
+    }
     if (!tiers.ssd_blocks && (!gpu_layers || !tiers.ram_blocks)) {
-        if (gpu_layers == n_layer_) extra_.resident += uint64_t(block_start_for(pos)/cfg_.block_size_tokens) *
-            std::min(n_layer_-1-layer,cfg_.prefetch_lookahead_layers);
+        if (gpu_layers == n_layer_)
+            extra_.resident += uint64_t(block_start_for(pos) / cfg_.block_size_tokens) * depth;
         return;
     }
-    for (int next = layer+1; next<n_layer_ && next-layer<=cfg_.prefetch_lookahead_layers; ++next) {
+    for (int next = layer + 1; next < n_layer_ && next - layer <= depth; ++next) {
         const int history=block_start_for(pos)/cfg_.block_size_tokens;
         int count=history;
 #ifdef BHRAMA_USE_CUDA
@@ -228,25 +347,42 @@ void FlashKVCacheStorage::schedule(int layer, int pos, int gpu_layers, bool deco
 #ifdef BHRAMA_USE_CUDA
             // At saturation exchange one cold block for a near-term RAM request.
             // Never preempt this layer, a pinned block or another lookahead target.
-            if (meta->tier == MemoryTier::RAM && pending_.empty() && next==layer+1 &&
-                cuda_tx_ && cfg_.enable_lru_eviction && cfg_.prefetch_vram >= bytes &&
-                !tier_mgr_->can_fit(MemoryTier::VRAM,bytes) &&
-                tier_mgr_->can_fit(MemoryTier::RAM,2*bytes) &&
-                cfg_.vram_budget_bytes/bytes > 2*(uint64_t(pos/cfg_.block_size_tokens)+1)) {
+            // With SSD backlog, reserve RAM for the rest of this layer's history.
+            if (candidates_.empty() &&
+                (!advanced || !tiers.ssd_blocks ||
+                 tier_mgr_->can_fit(MemoryTier::RAM, (uint64_t(history) + 1) * bytes)) &&
+                meta->tier == MemoryTier::RAM && pending_.empty() && next == layer + 1 && cuda_tx_ &&
+                cfg_.enable_lru_eviction && cfg_.prefetch_vram >= bytes &&
+                !tier_mgr_->can_fit(MemoryTier::VRAM, bytes) && tier_mgr_->can_fit(MemoryTier::RAM, 2 * bytes) &&
+                cfg_.vram_budget_bytes / bytes > 2 * (uint64_t(pos / cfg_.block_size_tokens) + 1)) {
                 uint64_t victim=0, oldest=UINT64_MAX;
                 for (const auto& m : block_mgr_->snapshot_all()) {
                     if (m.tier != MemoryTier::VRAM || m.ref_count || m.state != BlockState::ALLOCATED ||
-                        (m.layer_id >= layer && m.layer_id <= layer+cfg_.prefetch_lookahead_layers)) continue;
+                        (m.layer_id >= layer && m.layer_id <= layer + depth))
+                        continue;
                     if (m.last_access_tick < oldest) { victim=m.block_id; oldest=m.last_access_tick; }
                 }
+                Forecast hint{};
+                if (advanced) {
+                    if (meta->ref_count || pf_->get_state(*id) != PrefetchState::NOT_REQUESTED) {
+                        ++extra_.rejected;
+                        continue;
+                    }
+                    double confidence =
+                        policy.mode == Policy::Full ? history_.score(policy, *id, next, 1, int(meta->tier)) : 1;
+                    hint = {next, pos, layer_ms > 0 ? now + layer_ms : 0, gpu_ms_, confidence, policy.deadlines()};
+                }
                 if (victim && transfer_block_to_ram_locked(victim) &&
-                    pf_->prefetch_block(*id,IOPriority::HIGH)) pending_.push_back(*id);
+                    pf_->prefetch_block(*id, IOPriority::HIGH, false, hint))
+                    pending_.push_back(*id);
                 return;
             }
 #endif
             if (meta->tier == MemoryTier::RAM && !can_stage()) {
+                ++extra_.pressure;
                 ++extra_.rejected;
-                if (!tiers.ssd_blocks) return;
+                if (!tiers.ssd_blocks && !advanced)
+                    return;
                 continue;
             }
             if (meta->tier == MemoryTier::SSD && cfg_.ram_budget_bytes &&
@@ -254,9 +390,47 @@ void FlashKVCacheStorage::schedule(int layer, int pos, int gpu_layers, bool deco
                 ++extra_.rejected;
                 continue;
             }
+            if (advanced) {
+                if (meta->ref_count || pf_->get_state(*id) != PrefetchState::NOT_REQUESTED) {
+                    ++extra_.rejected;
+                    continue;
+                }
+                int distance = next - layer;
+                double confidence = policy.mode == Policy::Full
+                                        ? history_.score(policy, *id, next, distance, int(meta->tier))
+                                        : 1. / distance;
+                double cost = (meta->tier == MemoryTier::SSD ? (read ? read + stage : history_.restore) : 0) +
+                              (next < gpu_layers ? gpu_ms_ : 0);
+                Forecast h{next, pos,        layer_ms > 0 ? now + distance * layer_ms : 0,
+                           cost, confidence, policy.deadlines()};
+                Candidate c{*id, h, next < gpu_layers};
+                auto better = [](const Candidate &a, const Candidate &b) {
+                    return a.hint.ordered ? earlier(a.hint, a.id, b.hint, b.id) : a.hint.layer < b.hint.layer;
+                };
+                if (candidates_.size() == limit - pending_.size()) {
+                    ++extra_.rejected;
+                    ++extra_.pressure;
+                    if (!better(c, candidates_.back()))
+                        continue;
+                    candidates_.pop_back();
+                }
+                candidates_.insert(std::upper_bound(candidates_.begin(), candidates_.end(), c, better), c);
+                continue;
+            }
             if (pf_->prefetch_block(*id,next==layer+1 ? IOPriority::HIGH : IOPriority::LOW,next<gpu_layers && can_stage()))
                 pending_.push_back(*id);
         }
+    }
+    for (const auto &c : candidates_) {
+        auto m = block_mgr_->get_metadata(c.id);
+        if (!m || (m->tier == MemoryTier::RAM && !can_stage())) {
+            ++extra_.rejected;
+            ++extra_.pressure;
+            continue;
+        }
+        if (pf_->prefetch_block(c.id, c.hint.layer == layer + 1 ? IOPriority::HIGH : IOPriority::LOW,
+                                c.promote && can_stage(), c.hint))
+            pending_.push_back(c.id);
     }
 }
 
@@ -272,7 +446,8 @@ uint64_t FlashKVCacheStorage::ensure_block_in_ram(int layer, int32_t token_start
         if (meta->tier == MemoryTier::SSD) {
             ++extra_.demand;
             if (!eviction_mgr_->ensure_ram_capacity(blk_bytes)) return 0;
-            if (!eviction_mgr_->restore_to_ram(id)) return 0;
+            if (!restore_demand(id))
+                return 0;
         }
 #ifdef BHRAMA_USE_CUDA
         else if (meta->tier == MemoryTier::VRAM) {
@@ -355,7 +530,8 @@ const float* FlashKVCacheStorage::k_ptr_for_read(int layer, int pos) {
     auto meta = block_mgr_->get_metadata(id);
     if (!meta.has_value() || !meta->host_ptr) return nullptr;
     const size_t offset = static_cast<size_t>(pos - t_start) * static_cast<size_t>(kv_dim_);
-    if (pf_ && meta->ref_count) consumed(id);
+    if (pf_ && (meta->ref_count || cfg_.prediction.mode != Policy::Fixed))
+        consumed(id);
     return static_cast<const float*>(meta->host_ptr) + offset;
 }
 
@@ -369,7 +545,8 @@ const float* FlashKVCacheStorage::v_ptr_for_read(int layer, int pos) {
     if (!meta.has_value() || !meta->host_ptr) return nullptr;
     const size_t k_elems = static_cast<size_t>(cfg_.block_size_tokens) * static_cast<size_t>(kv_dim_);
     const size_t offset = k_elems + static_cast<size_t>(pos - t_start) * static_cast<size_t>(kv_dim_);
-    if (pf_ && meta->ref_count) consumed(id);
+    if (pf_ && (meta->ref_count || cfg_.prediction.mode != Policy::Fixed))
+        consumed(id);
     return static_cast<const float*>(meta->host_ptr) + offset;
 }
 
@@ -537,7 +714,7 @@ bool FlashKVCacheStorage::run_cuda_attention(
             if (!meta) return false;
         }
         if (meta->tier == MemoryTier::SSD) {
-            if (!eviction_mgr_->ensure_ram_capacity(meta->block_bytes) || !eviction_mgr_->restore_to_ram(*id)) {
+            if (!eviction_mgr_->ensure_ram_capacity(meta->block_bytes) || !restore_demand(*id)) {
                 return false;
             }
             meta = block_mgr_->get_metadata(*id);
@@ -636,6 +813,7 @@ bool FlashKVCacheStorage::transfer_block_to_vram_locked(uint64_t block_id) {
     }
 
     std::memcpy(pinned, meta->host_ptr, meta->block_bytes);
+    StreamBudget::Transfer transfer_scope(cfg_.budget.get());
     const auto transfer = cuda_tx_->copy_host_to_device_async(pinned_id, device_id, meta->block_bytes);
     const bool copied = transfer && cuda_tx_->wait_for_transfer(transfer, true);
     block_mgr_->release_ref(block_id);
@@ -683,6 +861,7 @@ bool FlashKVCacheStorage::transfer_block_to_ram_locked(uint64_t block_id) {
         KVAllocator::free_aligned(host);
         return false;
     }
+    StreamBudget::Transfer transfer_scope(cfg_.budget.get());
     const auto transfer = cuda_tx_->copy_device_to_host_async(alloc->second.allocation_id, pinned_id, meta->block_bytes);
     const bool copied = transfer && cuda_tx_->wait_for_transfer(transfer, true);
     if (copied) std::memcpy(host, pinned, meta->block_bytes);

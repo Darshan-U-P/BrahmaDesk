@@ -20,20 +20,24 @@ private:
     const std::size_t budget_;
     const Policy policy_;
     std::size_t used_ = 0;
-    std::uint64_t hits_ = 0, evictions_ = 0;
+    std::uint64_t hits_ = 0, evictions_ = 0, misses_ = 0;
 public:
     ProjectionCache(std::size_t bytes, Policy policy) : budget_(bytes), policy_(policy) {}
     ProjectionCache(const ProjectionCache&) = delete;
     ProjectionCache& operator=(const ProjectionCache&) = delete;
     std::size_t used() const { return used_; }
     std::uint64_t hits() const { return hits_; }
+    std::uint64_t misses() const { return misses_; }
     std::uint64_t evictions() const { return evictions_; }
 
+    bool contains(uint64_t offset)const{return index_.contains(offset);}
     template<class Consume>
     void project(WeightStream& stream, std::uint64_t start, std::size_t stride,
                  std::size_t rows, Consume consume) {
-        if (!budget_ || !stride || !rows || rows > budget_ / stride)
+        if (!budget_ || !stride || !rows || rows > budget_ / stride) {
+            ++misses_;
             return stream.rows(start, stride, rows, consume);
+        }
         const auto bytes = stride*rows;
         auto found = index_.find(start);
         if (found != index_.end()) {
@@ -44,6 +48,7 @@ public:
             consume(0, rows, entry->data.data());
             return;
         }
+        ++misses_;
         if (policy_ == Policy::Fixed && bytes > budget_ - used_)
             return stream.rows(start, stride, rows, consume);
         while (bytes > budget_ - used_) {

@@ -142,6 +142,31 @@ struct PackedHalf {
     }
 };
 
+// Q5_0 prompt projection. Keep the same lane-to-column mapping as GEMV,
+// but unpack the block only once for up to eight activation vectors.
+__global__ void q5_zero_prompt(const uint8_t* weights, int64_t rows, int64_t cols,
+                                size_t stride, const float* x, float* out, int batch) {
+    const int lane = threadIdx.x & 31;
+    const int64_t row = int64_t(blockIdx.x)*4 + (threadIdx.x >> 5);
+    if (row >= rows) return;
+    const int first = blockIdx.y * 8;
+    float sums[8] = {};
+    auto block = weights + row * stride;
+    for (int64_t c = 0; c < cols; c += 32, block += 22) {
+        const int lo = (block[6 + (lane & 15)] >> ((lane >> 4)*4)) & 15;
+        const int hi = (block[2 + (lane >> 3)] >> (lane & 7)) & 1;
+        float w = PackedHalf{}(block) * (lo + hi*16 - 16);
+        #pragma unroll
+        for (int j=0; j<8; ++j)
+            if (first+j < batch) sums[j] += w * x[(first+j)*cols + c + lane];
+    }
+    #pragma unroll
+    for (int j=0; j<8; ++j) {
+        float value = warp_reduce_sum(sums[j]);
+        if (!lane && first+j < batch) out[(first+j)*rows + row] = value;
+    }
+}
+
 // One warp (32 threads) computes one output row.
 template <int WARPS_PER_BLOCK, int TILE=1>
 __global__ void kernel_gemv(
@@ -229,6 +254,22 @@ __global__ void kernel_gemv(
                 }
             }
         }
+    } else if (ggml_type == 13) { // Q5_K. Reuse each unpacked value across a prompt tile.
+        for (int64_t start=0; start<cols; start+=256,row_ptr+=176) {
+            const float d=PackedHalf{}(row_ptr), m=PackedHalf{}(row_ptr+2);
+            const auto s=row_ptr+4;
+            const unsigned high=row_ptr[16+lane];
+            #pragma unroll
+            for (int g=0;g<8;++g) {
+                const int sc=g<4 ? s[g]&63 : (s[g+4]&15)|((s[g-4]>>6)<<4);
+                const int mn=g<4 ? s[g+4]&63 : (s[g+4]>>4)|((s[g]>>6)<<4);
+                const int q=((row_ptr[48+32*(g/2)+lane]>>(4*(g&1)))&15)|(((high>>g)&1)<<4);
+                const float value=d*sc*q-m*mn;
+                #pragma unroll
+                for(int j=0;j<TILE;++j)
+                    if(first+j<batch) sums[j]+=value*x[j*cols+start+g*32+lane];
+            }
+        }
     } else if (ggml_type == 14) { // Q6_K (256 weights per block, 32 lanes -> 8 elements/lane)
         const BlockQ6_K* blocks = reinterpret_cast<const BlockQ6_K*>(row_ptr);
         int64_t nb = cols / 256;
@@ -269,7 +310,7 @@ __global__ void kernel_gemv(
                 sum+=bhrama::quant::element(ggml_type,row_ptr,i,PackedHalf{})*x[start+i];
     }
 
-    if(ggml_type!=12 && ggml_type!=14) sums[0]=sum;
+    if(ggml_type!=12 && ggml_type!=13 && ggml_type!=14) sums[0]=sum;
     #pragma unroll
     for (int j=0; j<TILE; ++j) {
         float result = warp_reduce_sum(sums[j]);
@@ -325,7 +366,7 @@ void free_device(void* ptr) {
 
 bool supports_ggml_type(int ggml_type) noexcept {
     return ggml_type == 0 || ggml_type == 1 || ggml_type == 2 || ggml_type == 8 ||
-           ggml_type == 12 || ggml_type == 14 || ggml_type == 30 || bhrama::quant::layout(ggml_type).width!=0;
+           ggml_type == 12 || ggml_type == 13 || ggml_type == 14 || ggml_type == 30 || bhrama::quant::layout(ggml_type).width!=0;
 }
 
 bool alloc_scratch(size_t max_in_floats, size_t max_out_floats) {
@@ -484,7 +525,10 @@ bool matmul_vec_device(
     const int threads = WARPS_PER_BLOCK * 32;
     const int blocks = static_cast<int>((rows + WARPS_PER_BLOCK - 1) / WARPS_PER_BLOCK);
     Sample sample;
-    if (batch > 1 && (ggml_type == 12 || ggml_type == 14)) {
+    if (batch > 1 && ggml_type == 6 && cols%32 == 0) {
+        q5_zero_prompt<<<dim3(blocks,(batch+7)/8),128>>>(
+            static_cast<const uint8_t*>(d_weight),rows,cols,row_bytes,d_x,d_out,batch);
+    } else if (batch > 1 && (ggml_type == 12 || ggml_type == 13 || ggml_type == 14)) {
         kernel_gemv<WARPS_PER_BLOCK,8><<<dim3(blocks,(batch+7)/8),threads>>>(
             static_cast<const uint8_t*>(d_weight),ggml_type,rows,cols,row_bytes,d_x,d_out,batch);
     } else {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ssd_backend.hpp"
+#include "adaptive.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -50,9 +51,12 @@ struct IOResult {
     std::vector<uint8_t> data;
     size_t bytes_transferred = 0;
     std::string error;
+    uint64_t dispatch_order = 0;
 };
 
 struct AsyncIOStats {
+    double queue_ms = 0, speculative_ms = 0, read_ema = 0;
+    uint64_t failed_reads = 0;
     uint64_t requests_submitted  = 0;
     uint64_t requests_completed  = 0;
     uint64_t failed_requests     = 0;
@@ -77,7 +81,8 @@ public:
     bool initialize(const AsyncIOConfig& cfg = {});
 
     // Returns request_id (> 0) or 0 if queue is full / scheduler not running / invalid args.
-    uint64_t submit_read(uint64_t block_id, size_t capacity, IOPriority priority = IOPriority::HIGH);
+    uint64_t submit_read(uint64_t block_id, size_t capacity, IOPriority priority = IOPriority::HIGH,
+                         Forecast hint = {});
     uint64_t submit_write(
         const KVBlockMetadata& meta,
         const void* data,
@@ -103,6 +108,9 @@ private:
         uint64_t block_id = 0;
         KVBlockMetadata write_meta{};
         KVDataType dtype = KVDataType::F32;
+        Forecast hint{};
+        double queued_at = 0;
+        uint64_t dispatch_order = 0;
         size_t read_capacity = 0;
         std::vector<uint8_t> payload;
         size_t bytes_transferred = 0;
@@ -130,6 +138,7 @@ private:
     std::vector<std::thread> workers_;
 
     AsyncIOStats stats_{};
+    uint64_t dispatched_ = 0;
     uint64_t read_count_ = 0;
     uint64_t write_count_ = 0;
     double total_read_ms_ = 0.0;

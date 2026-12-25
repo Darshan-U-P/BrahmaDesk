@@ -16,7 +16,7 @@ def string(s):
     return pack("Q", len(s.encode())) + s.encode()
 
 
-def write(path, arch, values, tensors, split=None):
+def write(path, arch, values, tensors, split=None, expert_q8=False):
     vocab = ["a", "b", "c", "d"]
     header = bytearray(b"GGUF" + pack("IQQ", 3, len(tensors), 2 + len(values) + (3 if split else 0)))
     header += string("general.architecture") + pack("I", 8) + string(arch)
@@ -30,8 +30,15 @@ def write(path, arch, values, tensors, split=None):
     data = bytearray()
     for k, v in tensors.items():
         header += string(k) + pack("I", v.ndim)
-        header += pack("Q" * v.ndim, *reversed(v.shape)) + pack("IQ", 0, len(data))
-        data += v.astype("<f4").tobytes()
+        quant = expert_q8 and "ffn_" in k and "gate_inp" not in k and v.ndim > 1
+        header += pack("Q" * v.ndim, *reversed(v.shape)) + pack("IQ", 8 if quant else 0, len(data))
+        if quant:
+            blocks = v.reshape(-1, 32)
+            scale = (np.max(np.abs(blocks), axis=1) / 127).astype("<f2")
+            q = np.rint(blocks / scale[:, None]).clip(-127, 127).astype("i1")
+            data += np.column_stack((scale.view("u1").reshape(-1, 2), q.view("u1"))).tobytes()
+        else:
+            data += v.astype("<f4").tobytes()
         data += bytes(-len(data) % 32)
     path.write_bytes(header + bytes(-len(header) % 32) + data)
 

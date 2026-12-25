@@ -42,4 +42,25 @@ inline float dot(const void *row, GGMLType type, const float *x, int n) {
         return packed_dot<true>(row, x, n);
     return vec_dot_row(row, type, x, n);
 }
+// Reuse one decoded row across a four-column activation tile.
+inline void batch_dot(const float* row,const float* x,int cols,int batch,float* out,int stride) {
+    int j=0;
+#if defined(__AVX2__) || defined(_MSC_VER)
+    if(use_avx2_for_current_row() && cols%8==0) {
+        for(;j+4<=batch;j+=4) {
+            __m256 sums[4]={};
+            for(int i=0;i<cols;i+=8) {
+                auto w=_mm256_loadu_ps(row+i);
+                for(int b=0;b<4;++b)
+                    sums[b]=_mm256_fmadd_ps(w,_mm256_loadu_ps(x+size_t(j+b)*cols+i),sums[b]);
+            }
+            for(int b=0;b<4;++b) {
+                float v[8];_mm256_storeu_ps(v,sums[b]);
+                out[size_t(j+b)*stride]=v[0]+v[1]+v[2]+v[3]+v[4]+v[5]+v[6]+v[7];
+            }
+        }
+    }
+#endif
+    for(;j<batch;++j)out[size_t(j)*stride]=vec_dot_row(row,GGMLType::F32,x+size_t(j)*cols,cols);
+}
 } // namespace bhrama::native

@@ -2,7 +2,7 @@
 #include "../moe/moe_dispatcher.hpp"
 #include "../moe/moe_router.hpp"
 #include "../moe/moe_streamed_experts.hpp"
-#include "tensors.hpp"
+#include "hybrid.hpp"
 namespace bhrama::native {
 // Mamba-1 GGUF stores negative A (already transformed) and channel-major kernels.
 struct Recurrent {
@@ -105,15 +105,17 @@ inline V mlp(Weights &a, S p, const V &x, S suffix = "", int expert = -1) {
     }
     return a.linear(p + "ffn_down" + suffix, g, 1, expert);
 }
-inline V feed(Weights &a, S p, int layer, const V &x, moe::StreamedExperts *stream) {
+inline V feed(Weights &a, S p, int layer, const V &x, moe::StreamedExperts *stream, Hybrid *hybrid) {
     int e = a.number("expert_count"), k = a.number("expert_used_count");
     if (!a.has(p + "ffn_gate_inp.weight")) {
         check(!e || layer < a.number("leading_dense_block_count"), "missing expert router");
+        if (hybrid) return hybrid->execute(layer,-1,x);
         return mlp(a, p, x);
     }
     check(k && k <= e && e <= 4096, "invalid expert counts");
     V out(x.size());
     if (stream || a.arch == "mixtral" || a.arch == "qwen3moe" || a.arch == "llama") {
+        auto start=a.timing.start();
         moe::MoEConfig c;
         c.num_experts = e;
         c.experts_per_token = k;
@@ -129,20 +131,36 @@ inline V feed(Weights &a, S p, int layer, const V &x, moe::StreamedExperts *stre
         check(t.ne0() == x.size() && t.ne1() == e && !a.has(p + "ffn_gate_inp.bias") &&
                   !a.number("expert_shared_count"),
               "invalid router");
-        V w;
-        w.reserve(x.size() * e);
-        for (int i = 0; i < e; i++) {
-            auto z = a.row(t.name, i);
-            w.insert(w.end(), z.begin(), z.end());
+        V decoded;
+        std::span<const float> w;
+        check(t.n_dims==2,"invalid router rank");
+        if(t.type==GGMLType::F32) {
+            w={reinterpret_cast<const float*>(t.data),x.size()*e};
+        } else {
+            decoded.resize(x.size()*e);
+            for(int i=0;i<e;++i)
+                dequantize_row(t.row_ptr(i),t.type,decoded.data()+i*x.size(),x.size());
+            w=decoded;
         }
         moe::RoutingResult routes;
         moe::RoutingScratch scratch;
         moe::MoeDispatchPlan plan;
         moe::DispatchScratch group;
         S err;
-        if (!moe::route_moe(c, x, 1, w, {}, routes, scratch, err) ||
-            !moe::build_dispatch_plan(routes, plan, group, err))
+        if (!moe::route_moe(c, x, 1, w, {}, routes, scratch, err)) throw std::runtime_error(err);
+        a.timing.stop(a.timing.router,start);
+        start=a.timing.start();
+        if (!moe::build_dispatch_plan(routes, plan, group, err))
             throw std::runtime_error(err);
+        a.timing.stop(a.timing.dispatch,start);
+        if (hybrid) {
+            start=a.timing.start();
+            hybrid->observe(layer, std::vector<int>(routes.expert_indices.begin(),routes.expert_indices.end()));
+            for (auto slot : plan.route_slots)
+                add(out, hybrid->execute(layer,routes.expert_indices[slot],x), routes.routing_weights[slot]);
+            a.timing.stop(a.timing.experts,start);
+            return out;
+        }
         if (!stream) {
             for (auto slot : plan.route_slots)
                 add(out, mlp(a, p, x, "_exps", routes.expert_indices[slot]), routes.routing_weights[slot]);

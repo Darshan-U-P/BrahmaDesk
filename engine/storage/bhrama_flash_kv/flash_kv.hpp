@@ -68,6 +68,16 @@ private:
     std::unique_ptr<PrefetchEngine> pf_;
     std::vector<uint64_t> pending_;
     PrefetchStats extra_{};
+    AdaptiveHistory history_{};
+    double gpu_ms_ = 0, previous_h2d_ = 0;
+    uint64_t previous_bytes_ = 0;
+    bool restore_demand(uint64_t id);
+    struct Candidate {
+        uint64_t id;
+        Forecast hint;
+        bool promote;
+    };
+    std::vector<Candidate> candidates_;
     void discard(uint64_t id);
     bool can_stage() const;
     bool valid_pos(int layer, int pos) const noexcept;

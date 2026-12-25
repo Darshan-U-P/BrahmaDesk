@@ -1,6 +1,8 @@
 #pragma once
+#include "../memory/stream_budget.hpp"
 
 #include "../../storage/bhrama_flash_kv/selection.hpp"
+#include "../../storage/bhrama_flash_kv/adaptive.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -25,6 +27,9 @@ struct BhramaFlashKVConfig {
     bool     enable_prefetch          = false;
     bool     enable_lru_eviction      = true;
     int32_t  prefetch_lookahead_layers = 1;
+    AdaptiveConfig prediction{};
+    std::shared_ptr<StreamBudget> budget;
+    bool allow_cuda = true;
 };
 
 struct KVCacheStorageStats {

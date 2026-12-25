@@ -8,6 +8,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <chrono>
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
@@ -135,9 +136,73 @@ static size_t ggml_type_bytes(GGMLType t) {
     }
 }
 
+static bool use_avx2_for_current_row();
+#if defined(__AVX2__) || defined(_MSC_VER)
+// Q5_0 has 16 packed low-nibble pairs and four bytes of sign bits.
+// Keep the original accumulation order after parallel unpacking.
+static inline void unpack_q5_zero(const uint8_t* b, float* dst) {
+    const auto scale = _mm256_set1_ps(fp16_to_fp32(b[0] | (b[1] << 8)));
+    const auto bits = _mm256_setr_epi32(1,2,4,8,16,32,64,128);
+    for (int g = 0; g < 4; ++g) {
+        auto bytes = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(b + 6 + 8*(g & 1)));
+        auto low = _mm256_cvtepu8_epi32(bytes);
+        if (g >= 2) low = _mm256_srli_epi32(low,4);
+        auto sign = _mm256_cmpeq_epi32(_mm256_and_si256(bits,_mm256_set1_epi32(b[2+g])),
+                                        _mm256_setzero_si256());
+        auto q = _mm256_sub_epi32(_mm256_and_si256(low,_mm256_set1_epi32(15)),
+                                  _mm256_and_si256(sign,_mm256_set1_epi32(16)));
+        _mm256_storeu_ps(dst + 8*g, _mm256_mul_ps(scale,_mm256_cvtepi32_ps(q)));
+    }
+}
+static inline void unpack_q5_group(const uint8_t *low,const uint8_t *high,int group,float scale,float bias,float *dst) {
+    auto lo=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(low));
+    auto hi=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(high));
+    if(group&1)lo=_mm256_srli_epi16(lo,4);
+    hi=_mm256_srl_epi16(hi,_mm_cvtsi32_si128(group));
+    auto codes=_mm256_or_si256(_mm256_and_si256(lo,_mm256_set1_epi8(15)),
+        _mm256_slli_epi16(_mm256_and_si256(hi,_mm256_set1_epi8(1)),4));
+    auto store=[&](int i,__m128i q) {
+        auto w=_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(q));
+        _mm256_storeu_ps(dst+i,_mm256_sub_ps(_mm256_mul_ps(w,_mm256_set1_ps(scale)),_mm256_set1_ps(bias)));
+    };
+    auto a=_mm256_castsi256_si128(codes),b=_mm256_extracti128_si256(codes,1);
+    store(0,a);store(8,_mm_srli_si128(a,8));store(16,b);store(24,_mm_srli_si128(b,8));
+}
+#endif
 // Dequantize one row of `n` elements into `dst`
 static void dequantize_row(const void* src, GGMLType type, float* dst, int64_t n) {
     const auto packed=quant::layout(int(type));
+#if defined(__AVX2__) || defined(_MSC_VER)
+    if (type == GGMLType::Q5_0 && n % 32 == 0 && use_avx2_for_current_row()) {
+        auto b = static_cast<const uint8_t*>(src);
+        for (int64_t i=0; i<n; i+=32, b+=22) unpack_q5_zero(b,dst+i);
+        return;
+    }
+#endif
+    if(type==GGMLType::Q5_K) {
+        // Each 32-code group shares the same affine transform.
+        auto b=static_cast<const uint8_t*>(src);
+        for(int64_t base=0;base<n;base+=256,b+=176) {
+            float d=fp16_to_fp32(b[0]|(b[1]<<8)), m=fp16_to_fp32(b[2]|(b[3]<<8));
+            auto s=b+4;
+            for(int g=0;g<8;++g) {
+                float scale=d*(g<4 ? s[g]&63 : (s[g+4]&15)|((s[g-4]>>6)<<4));
+                float bias=m*(g<4 ? s[g+4]&63 : (s[g+4]>>4)|((s[g]>>6)<<4));
+                auto low=b+48+32*(g/2);
+#if defined(__AVX2__) || defined(_MSC_VER)
+                if(use_avx2_for_current_row()) {
+                    unpack_q5_group(low,b+16,g,scale,bias,dst+base+32*g);
+                    continue;
+                }
+#endif
+                for(int i=0;i<32;++i) {
+                    int q=((low[i]>>(4*(g&1)))&15) | (((b[16+i]>>g)&1)<<4);
+                    dst[base+32*g+i]=scale*q-bias;
+                }
+            }
+        }
+        return;
+    }
     if(packed.width) {
         auto half=[](const uint8_t* b) {return fp16_to_fp32(uint16_t(b[0]) | uint16_t(b[1]<<8));};
         auto data=static_cast<const uint8_t*>(src);
@@ -254,10 +319,27 @@ static void dequantize_row(const void* src, GGMLType type, float* dst, int64_t n
 }
 
 // Dot product between a quantized row `src` of type `type` and fp32 vector `x` of length `n`
+// AVX-512 feature bits are useful only with complete OS register state.
+static unsigned avx512_features() {
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+    int regs[4]={};
+    __cpuid(regs,0);
+    if(regs[0]<7)return 0;
+    __cpuid(regs,1);
+    if(!(regs[2]&(1<<27)) || (_xgetbv(0)&0xe6)!=0xe6)return 0;
+    __cpuidex(regs,7,0);
+    // Foundation, DQ, BW, VL
+    return unsigned(regs[1]) & ((1u<<16)|(1u<<17)|(1u<<30)|(1u<<31));
+#else
+    return 0;
+#endif
+}
 static bool supports_avx2_fma() {
     static const bool supported = []() -> bool {
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
         int cpuInfo[4] = {0};
+        __cpuid(cpuInfo, 0);
+        if(cpuInfo[0]<7)return false;
         __cpuid(cpuInfo, 1);
         bool osxsave = (cpuInfo[2] & (1 << 27)) != 0;
         bool avx     = (cpuInfo[2] & (1 << 28)) != 0;
@@ -321,9 +403,7 @@ static float vec_dot_row(const void* src, GGMLType type, const float* x, int64_t
         case GGMLType::F32: {
             const float* w = static_cast<const float*>(src);
 #if defined(__AVX2__) || defined(_MSC_VER)
-            #ifdef BHRAMA_CPU_DIAGNOSTICS
             if (use_avx2_for_current_row()) {
-            #endif
             __m256 acc = _mm256_setzero_ps();
             int64_t i = 0;
             for (; i + 8 <= n; i += 8) {
@@ -336,9 +416,7 @@ static float vec_dot_row(const void* src, GGMLType type, const float* x, int64_t
             float sum = tmp8[0] + tmp8[1] + tmp8[2] + tmp8[3] + tmp8[4] + tmp8[5] + tmp8[6] + tmp8[7];
             for (; i < n; ++i) sum += w[i] * x[i];
             return sum;
-            #ifdef BHRAMA_CPU_DIAGNOSTICS
             }
-            #endif
             float scalar_sum = 0.0f;
             BHRAMA_DIAG_NO_VECTOR
             for (int64_t i = 0; i < n; ++i) scalar_sum += w[i] * x[i];
@@ -550,15 +628,17 @@ static float vec_dot_row(const void* src, GGMLType type, const float* x, int64_t
                     const float* xb = x + b * 256;
                     __m256 bacc = _mm256_setzero_ps();
                     for (int n_blk = 0; n_blk < 256; n_blk += 128) {
-                        int8_t qbuf[128];
-                        for (int l = 0; l < 32; ++l) {
-                            qbuf[l +  0] = static_cast<int8_t>((ql[l +  0] & 0xF) | (((qh[l] >> 0) & 3) << 4)) - 32;
-                            qbuf[l + 32] = static_cast<int8_t>((ql[l + 32] & 0xF) | (((qh[l] >> 2) & 3) << 4)) - 32;
-                            qbuf[l + 64] = static_cast<int8_t>((ql[l +  0] >> 4)  | (((qh[l] >> 4) & 3) << 4)) - 32;
-                            qbuf[l + 96] = static_cast<int8_t>((ql[l + 32] >> 4)  | (((qh[l] >> 6) & 3) << 4)) - 32;
-                        }
+                        const auto high=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(qh));
+                        const auto loMask=_mm256_set1_epi8(15);
                         for (int g = 0; g < 4; ++g) {
-                            const int8_t* qg = qbuf + g * 32;
+                            auto low=_mm256_loadu_si256(reinterpret_cast<const __m256i*>(ql+32*(g&1)));
+                            if(g>=2) low=_mm256_srli_epi16(low,4);
+                            auto bits=_mm256_srl_epi16(high,_mm_cvtsi32_si128(2*g));
+                            auto codes=_mm256_or_si256(_mm256_and_si256(low,loMask),
+                                _mm256_and_si256(_mm256_slli_epi16(bits,4),_mm256_set1_epi8(48)));
+                            alignas(32) int8_t qg[32];
+                            _mm256_store_si256(reinterpret_cast<__m256i*>(qg),
+                                _mm256_sub_epi8(codes,_mm256_set1_epi8(32)));
                             const float* xg = xb + g * 32;
                             const __m256 s_lo = _mm256_set1_ps(static_cast<float>(sc[g * 2 + 0]));
                             const __m256 s_hi = _mm256_set1_ps(static_cast<float>(sc[g * 2 + 1]));
@@ -700,6 +780,7 @@ public:
     std::unordered_map<std::string, GGUFTensorInfo> tensors;
     std::vector<architecture::MetadataConflict> architecture_conflicts;
 
+    double map_ms=0, parse_ms=0;
     ~GGUFFile() { close(); }
 
     void close() {
@@ -715,6 +796,7 @@ public:
 
     bool load(const std::string& path, std::string& err) {
         close();
+        auto start=std::chrono::steady_clock::now();
 #ifdef _WIN32
         hFile_ = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (hFile_ == INVALID_HANDLE_VALUE) {
@@ -753,7 +835,11 @@ public:
         }
         base_ = buffer_.data();
 #endif
-        return parse(err);
+        auto mapped=std::chrono::steady_clock::now();
+        map_ms=std::chrono::duration<double,std::milli>(mapped-start).count();
+        bool ok=parse(err);
+        parse_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-mapped).count();
+        return ok;
     }
 
     const GGUFMetaValue* meta(const std::string& key) const {

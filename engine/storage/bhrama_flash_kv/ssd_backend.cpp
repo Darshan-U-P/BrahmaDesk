@@ -1,4 +1,5 @@
 #include "ssd_backend.hpp"
+#include "adaptive.hpp"
 
 #include <cstdio>
 #include <fstream>
@@ -138,6 +139,13 @@ bool SSDStorageBackend::write_block(
 
 bool SSDStorageBackend::read_block(uint64_t block_id, void* destination, size_t capacity, size_t* out_bytes) {
     std::lock_guard<std::mutex> lock(mtx_);
+    struct Measure {
+        LogicalReads &r;
+        double start = now_ms();
+        ~Measure() { r.ms += now_ms() - start; }
+    } measure{reads_};
+    ++reads_.count;
+    ++reads_.failed;
     if (!initialized_ || block_id == 0 || !destination || capacity == 0) return false;
 
     const auto path = block_path(block_id);
@@ -165,6 +173,8 @@ bool SSDStorageBackend::read_block(uint64_t block_id, void* destination, size_t 
     }
 
     std::memcpy(destination, staging.data(), staging.size());
+    reads_.bytes += staging.size();
+    --reads_.failed;
     if (out_bytes) *out_bytes = staging.size();
     return true;
 }

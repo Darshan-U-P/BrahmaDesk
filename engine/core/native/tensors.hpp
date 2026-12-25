@@ -34,6 +34,12 @@ struct Weights {
     // Retain every mapping for as long as tensor descriptors can be accessed.
     std::vector<std::unique_ptr<GGUFFile>> shards;
     PersistentThreadPool &pool;
+    struct Timings {
+        bool active=false;
+        double router=0, dispatch=0, experts=0, attention=0, kv=0, head=0, lookup=0, admission=0, allocation=0, download=0;
+        double start() const {return active ? weights::clock_ms() : 0;}
+        void stop(double &sum,double t) const {if(t)sum+=weights::clock_ms()-t;}
+    } timing;
     S arch;
     Weights(const S &path, PersistentThreadPool &p) : pool(p) {
         S err;
@@ -133,13 +139,12 @@ struct Weights {
             V tmp(batch > 1 ? n : 0);
             for (auto j = start; j < end; ++j) {
                 auto ptr = t.row_ptr(offset + j);
-                if (batch > 1)
-                    dequantize_row(ptr, t.type, tmp.data(), n);
-                for (int i = 0; i < batch; ++i)
-                    out[i * m + j] =
-                        (b.empty() ? 0 : b[j]) +
-                        (batch == 1 ? dot(ptr, t.type, x.data(), n)
-                                    : vec_dot_row(tmp.data(), GGMLType::F32, x.data() + i * n, n));
+                if(batch==1) out[j]=dot(ptr,t.type,x.data(),n);
+                else {
+                    dequantize_row(ptr,t.type,tmp.data(),n);
+                    batch_dot(tmp.data(),x.data(),n,batch,out.data()+j,m);
+                }
+                if(!b.empty())for(int i=0;i<batch;++i)out[i*m+j]+=b[j];
             }
         });
         return out;
