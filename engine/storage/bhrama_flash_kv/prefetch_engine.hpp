@@ -1,4 +1,5 @@
 #pragma once
+#include "../../core/memory/stream_budget.hpp"
 
 #include "../../core/kv_cache/kv_block_manager.hpp"
 #include "../../core/memory/memory_tier_manager.hpp"
@@ -12,6 +13,7 @@ namespace bhrama::flash_kv { class CUDATransferEngine; }
 #endif
 
 #include <chrono>
+#include <ostream>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -40,9 +42,17 @@ struct PrefetchConfig {
     IOPriority priority             = IOPriority::NORMAL;
     bool       managed = false; // FlashKV publishes the allocation after event completion.
     bool       stage_to_vram        = true;
+    std::shared_ptr<StreamBudget> budget;
 };
 
 struct PrefetchStats {
+    LogicalReads logical{};
+    AsyncIOStats queue{};
+    uint64_t pressure = 0, queued_cancel = 0, discarded = 0, ram_failures = 0, device_failures = 0;
+    uint64_t stage_peak = 0, wasted_bytes = 0, estimated_misses = 0, observed_misses = 0, timed = 0;
+    uint64_t horizon_sum = 0, horizon_count = 0, horizon_max = 0, evictions = 0;
+    double confidence_sum = 0, restore_ema = 0, demand_ms = 0;
+    void report(std::ostream &out) const;
     uint64_t attempted=0, rejected=0, resident=0, reads=0, transfers=0, transfer_failures=0;
     uint64_t inflight=0, peak_inflight=0, late=0, demand=0;
     double read_ms=0, staging_ms=0, transfer_ms=0, blocked_ssd_ms=0, blocked_h2d_ms=0;
@@ -83,7 +93,8 @@ public:
     size_t predict_and_prefetch(int32_t current_layer, int32_t total_layers, int32_t token_start);
 
     // Submit a single block prefetch. Returns false if suppressed/rejected.
-    bool prefetch_block(uint64_t block_id, IOPriority priority = IOPriority::NORMAL, bool promote = false);
+    bool prefetch_block(uint64_t block_id, IOPriority priority = IOPriority::NORMAL, bool promote = false,
+                        Forecast hint = {});
     uint64_t take_device(uint64_t id);
 
     // Advance state machine (and optionally wait for completion).
@@ -95,7 +106,8 @@ public:
     // Notify that a block was evicted or cancelled before consumption.
     void notify_evicted(uint64_t block_id);
 
-    bool cancel(uint64_t block_id);
+    bool cancel(uint64_t block_id, bool defer = false);
+    Forecast forecast(uint64_t block_id) const;
     void cancel_all();
     void shutdown();
 
@@ -103,18 +115,22 @@ public:
     PrefetchStats get_statistics() const;
 
 private:
-    struct PrefetchEntry {
-        uint64_t block_id = 0;
-        PrefetchState state = PrefetchState::NOT_REQUESTED;
-        uint64_t io_req_id = 0;
-        uint64_t cuda_tx_id = 0;
-        uint64_t pinned_alloc_id = 0;
-        uint64_t dev_alloc_id = 0;
-        size_t   bytes = 0;
-        bool promote = false;
-        bool     consumed = false;
-        bool     wasted_counted = false;
-        std::chrono::steady_clock::time_point started_at;
+  friend struct PredictionFixture;
+  decltype(&KVAllocator::alloc_aligned) allocate_ = KVAllocator::alloc_aligned;
+  struct PrefetchEntry {
+      uint64_t block_id = 0;
+      PrefetchState state = PrefetchState::NOT_REQUESTED;
+      uint64_t io_req_id = 0;
+      uint64_t cuda_tx_id = 0;
+      uint64_t pinned_alloc_id = 0;
+      uint64_t dev_alloc_id = 0;
+      size_t bytes = 0;
+      Forecast hint{};
+      bool discard = false;
+      bool promote = false;
+      bool consumed = false;
+      bool wasted_counted = false;
+      std::chrono::steady_clock::time_point started_at;
     };
 
     size_t pending_count_locked() const;
@@ -126,6 +142,8 @@ private:
     AsyncIOScheduler& io_;
     CUDATransferEngine* cuda_tx_ = nullptr;
 
+    // Promotion and eviction callbacks may re-enter on the storage thread.
+    std::recursive_mutex transition_;
     mutable std::mutex mtx_;
     PrefetchConfig cfg_{};
     bool shutting_down_ = false;

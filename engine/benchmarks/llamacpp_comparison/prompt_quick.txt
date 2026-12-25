@@ -1,0 +1,1 @@
+Explain how a computer stores and retrieves data in a few clear sentences.

@@ -53,6 +53,7 @@
 
 #ifdef BHRAMA_USE_CUDA
 #include "BhramaEngine_cuda.cuh"
+#include "core/weights/flash_weight_cuda.hpp"
 #endif
 
 #include "core/kv_cache/kv_cache_storage.hpp"
@@ -827,6 +828,12 @@ public:
     std::unique_ptr<weights::ProjectionCache> projection_cache;
     std::unique_ptr<weights::WeightStream> weight_stream;
     bool stream_cuda = false;
+    weights::WeightMode weight_mode = weights::WeightMode::Sync;
+#ifdef BHRAMA_USE_CUDA
+    weights::BhramaWeightPredictor weight_timing;
+    std::unique_ptr<weights::PinnedPool> weight_pool;
+    std::unique_ptr<weights::WeightPipeline> weight_pipeline;
+#endif
     void* d_weight_tile = nullptr;
     mutable uint64_t streamed_cuda_bytes = 0;
     architecture::ModelCompatibilityReport last_compatibility_report;
@@ -1048,6 +1055,13 @@ public:
     }
 
     void release_gpu() {
+        weight_stream.reset();  // join file worker before releasing host leases
+#ifdef BHRAMA_USE_CUDA
+        weight_pipeline.reset();
+        weight_pool.reset();
+        weight_timing = {};
+#endif
+        projection_cache.reset();
 #ifdef BHRAMA_USE_CUDA
         for (auto& lw : layers) {
             bhrama_cuda::free_device(lw.d_wq);     lw.d_wq = nullptr;
@@ -1385,11 +1399,35 @@ public:
             err = "--weight-stream-cuda requires CUDA, GPU offload and sufficient free VRAM";
             return false;
         }
+        // CPU placement must not silently promote KV or upload queries. An
+        // explicit CUDA attention request remains independent of weight placement.
+        flash_kv_cfg.allow_cuda = attention_mode == AttentionExecutionMode::CUDA ||
+                                  gpu_layers_offloaded > 0 || stream_cuda;
         if (stream_budget) {
             try {
                 projection_cache = std::make_unique<weights::ProjectionCache>(
                     cache_budget, weights::ProjectionCache::Policy::Fixed);
-                weight_stream = std::make_unique<weights::WeightStream>(model_path, stream_budget);
+                uint8_t* staging = nullptr;
+#ifdef BHRAMA_USE_CUDA
+                if (stream_cuda && weight_mode != weights::WeightMode::Sync) {
+                    weight_pool = std::make_unique<weights::PinnedPool>(
+                        stream_budget, weight_mode != weights::WeightMode::Async);
+                    staging = weight_pool->data();
+                    if (weight_mode >= weights::WeightMode::Async) {
+                        try {
+                            weight_pipeline = std::make_unique<weights::WeightPipeline>(weight_timing, true);
+                        } catch (const std::runtime_error&) {
+                            cudaGetLastError();
+                            std::cerr << "Weight copy stream unavailable, using synchronous uploads\n";
+                        }
+                    }
+                }
+#endif
+                weight_stream = std::make_unique<weights::WeightStream>(model_path, stream_budget, false, staging);
+#ifdef BHRAMA_USE_CUDA
+                if (weight_pipeline)
+                    weight_stream->coordinate([this](size_t slot){weight_pipeline->release_host(slot);}, nullptr);
+#endif
                 if (weight_stream->file_size() != gguf.file_size()) {
                     err = "GGUF size changed during load";
                     return false;
@@ -1519,8 +1557,14 @@ public:
                 if (!capacity_rows) throw std::runtime_error("CUDA weight tile too small");
                 for (size_t i=0; i<count; i+=capacity_rows) {
                     const size_t n = std::min(capacity_rows, count-i);
-                    if (!bhrama_cuda::upload_weight_tile(d_weight_tile, data+i*stride, n*stride) ||
-                        !bhrama_cuda::matmul_vec(d_weight_tile, int(w->type), n, cols, stride, x, out+first+i))
+                    // matmul_vec returns only after the output download. Its single
+                    // scratch tile is therefore free on entry to the next iteration.
+                    const auto* src = data + i*stride;
+                    if (weight_pipeline)
+                        weight_pipeline->copy(d_weight_tile, src, n*stride, weight_stream->slot_of(src));
+                    else if (!bhrama_cuda::upload_weight_tile(d_weight_tile, src, n*stride))
+                        throw std::runtime_error("CUDA streamed upload failed on " + w->name);
+                    if (!bhrama_cuda::matmul_vec(d_weight_tile, int(w->type), n, cols, stride, x, out+first+i))
                         throw std::runtime_error("CUDA streamed GEMV failed on " + w->name);
                     streamed_cuda_bytes += n*stride;
                 }
@@ -1719,6 +1763,7 @@ public:
         auto* flash = dynamic_cast<bhrama::flash_kv::FlashKVCacheStorage*>(cache.storage.get());
         if (!flash || !flash->config().prefetch_stats) return;
         auto p = flash->prefetch_statistics();
+        p.report(std::cerr);
         auto st = flash->get_statistics();
         std::cerr << "PREFETCH attempts=" << p.attempted << " queued=" << p.total_requests
                   << " resident=" << p.resident << " duplicates=" << p.duplicate_requests_avoided
@@ -1955,7 +2000,7 @@ public:
             std::fill(s.xb2.begin(), s.xb2.end(), 0.0f);
 #ifdef BHRAMA_USE_CUDA
             bool used_gpu_attention = false;
-            if (!cpu && attention_mode != AttentionExecutionMode::CPU) {
+            if (!cpu && flash_kv_cfg.allow_cuda && attention_mode != AttentionExecutionMode::CPU) {
                 auto* flash = dynamic_cast<bhrama::flash_kv::FlashKVCacheStorage*>(cache.storage.get());
                 if (flash && flash->run_cuda_attention(l, q, cfg.n_head, cfg.n_head_kv, cfg.head_dim,
                                                        pos + 1, s.gpu_att.data())) {
@@ -2227,6 +2272,10 @@ public:
         cached_tokens_ = history;
         cached_logits_ = scratch_.logits;
 
+        auto first_output=prompt_start,last_output=prompt_start;
+        const bool token_metrics=std::getenv("BHRAMA_METRICS")!=nullptr;
+        int emitted=0;
+        std::vector<double> intervals;
         // Optional offline evaluation. Teacher forcing only overwrites the generated suffix.
         std::vector<int> targets;
         std::ofstream trace;
@@ -2246,11 +2295,26 @@ public:
             }
             int next_tok = step<int(targets.size()) ? targets[step] : sample_token(scratch_.logits, temperature, top_k, top_p, repeat_penalty, history, rng);
             if (next_tok == tokenizer.eos_id) break;
+            if(token_metrics) {
+                auto now=std::chrono::steady_clock::now();
+                if(emitted++) intervals.push_back(std::chrono::duration<double,std::milli>(now-last_output).count());
+                else first_output=now;
+                last_output=now;
+            }
             std::string piece = tokenizer.decode(next_tok);
             if (!on_token(piece)) break;
             history.push_back(next_tok);
             forward_into(next_tok, pos, cached_kv_, scratch_);
             ++pos;
+        }
+        if(token_metrics) {
+            std::cerr<<"dense input="<<max_prompt<<" uncached="<<max_prompt-prefix_len
+                     <<" generated="<<emitted<<" prefill_s="<<prompt_s
+                     <<" ttft_s="<<std::chrono::duration<double>(first_output-prompt_start).count()
+                     <<" decode_s="<<std::chrono::duration<double>(last_output-first_output).count()
+                     <<"\ninterval_ms";
+            for(double ms:intervals)std::cerr<<" "<<ms;
+            std::cerr<<"\n";
         }
 #ifdef BHRAMA_USE_CUDA
         if (flash_kv_cfg.selection_stats) {
@@ -2532,7 +2596,10 @@ static int run_server(const TransformerEngine& engine, const std::string& host, 
 // ---------------------------------------------------------------------------
 // Entry Point (native CLI)
 // ---------------------------------------------------------------------------
+#include "core/native/cli.hpp"
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string_view(argv[1]) == "--experimental-cpu")
+        return bhrama::native::run(argc, argv);
     std::string model_path;
     std::string alias = "local-model";
     std::string host = "127.0.0.1";
@@ -2544,6 +2611,7 @@ int main(int argc, char** argv) {
     int ctx_size = 2048;
     int max_tokens = 128;
     int ngl = -1;
+    auto weight_mode = bhrama::weights::WeightMode::Sync;
     bool stream_cuda = false;
     size_t stream_budget = 0, cache_budget = 0;
     std::string load_mode = "auto";
@@ -2570,10 +2638,14 @@ int main(int argc, char** argv) {
         };
         if (arg=="--help" || arg=="-h") {
             std::cout<<"BhramaEngine -m MODEL [-p PROMPT] [-n TOKENS] [-t THREADS] [-c CONTEXT]\n"
+                     <<"  BhramaEngine --experimental-cpu -m MODEL -p PROMPT [--image FILE --mmproj PROJECTOR] [-n TOKENS] [-t THREADS]\n"
                      <<"  --inspect-model MODEL.gguf  --dump-compatibility-json\n"
                      <<"  --task generate  --load-mode cpu|gpu|auto  --attention-backend auto|cpu|cuda\n"
                      <<"  --weight-stream-mb 1..2048 (two CPU staging buffers, total MiB)\n"
                      <<"  --weight-cache-mb 1..65536 (optional additional CPU weight cache)\n"
+                     <<"  --placement fixed|mapped|auto (native preview, auto respects --expert-vram-mb)\n"
+                     <<"  Native preview: --stream-ffn [--expert-vram-mb N] [--no-expert-prefetch] [--mtp 1..8]\n"
+                     <<"  --flash-weight sync|pinned|async|both (with --weight-stream-cuda)\n"
                      <<"  --weight-stream-cuda (use one additional VRAM tile for streamed GEMV)\n"
                      <<"  Omit -p for a text server. Native options include --flash-kv --prefill-mode auto.\n";
             return 0;
@@ -2609,6 +2681,15 @@ int main(int argc, char** argv) {
             next(cli_prompt);
         } else if (arg == "-ngl" || arg == "--n-gpu-layers") {
             next_int(ngl);
+        } else if (arg == "--flash-weight") {
+            std::string value;
+            next(value);
+            try { weight_mode = bhrama::weights::parse_mode(value); }
+            catch (const std::invalid_argument& e) { std::cerr << e.what() << "\n"; return 1; }
+            if (weight_mode >= bhrama::weights::WeightMode::Predict) {
+                std::cerr << "Predictive modes require --experimental-cpu hybrid execution\n";
+                return 1;
+            }
         } else if (arg == "--weight-stream-cuda") {
             stream_cuda = true;
         } else if (arg == "--weight-stream-mb" || arg == "--weight-cache-mb") {
@@ -2664,6 +2745,10 @@ int main(int argc, char** argv) {
             next_int(n);
             if (n<1 || n>4096) return 1;
             (arg=="--prefill-batch-size" ? prefill_batch : prefill_chunk)=n;
+        } else if (arg=="--kv-policy" || arg=="--kv-min" || arg=="--kv-max" || arg=="--kv-margin-ms" || arg=="--kv-frequency" || arg=="--kv-recent" || arg=="--kv-progression") {
+            std::string value;
+            next(value);
+            if (!flash_kv_cfg.prediction.option(arg,value)) return 1;
         } else if (arg == "--kv-prefetch") {
             std::string mode;
             next(mode);
@@ -2750,6 +2835,11 @@ int main(int argc, char** argv) {
     engine.prefill_mode=prefill_mode;
     engine.prefill_stats=prefill_stats;
     engine.prefill_batch=prefill_batch;
+    if (weight_mode != bhrama::weights::WeightMode::Sync && !stream_cuda) {
+        std::cerr << "Dense FlashWeight requires --weight-stream-cuda\n";
+        return 1;
+    }
+    engine.weight_mode = weight_mode;
     engine.stream_cuda = stream_cuda;
     if ((stream_cuda || cache_budget) && !stream_budget) {
         std::cerr << "--weight-stream-cuda or --weight-cache-mb requires --weight-stream-mb\n";

@@ -1,0 +1,122 @@
+cpu-validated
+Test project D:/all project/Projects/AI projects/BrahmaDesk/BrahmaDesk-Phase1-Starter/Main/engine/build/phase14_cpu
+      Start  1: test_kv_block_manager
+ 1/20 Test  #1: test_kv_block_manager ............   Passed    0.01 sec
+      Start  2: test_ssd_backend
+ 2/20 Test  #2: test_ssd_backend .................   Passed    0.01 sec
+      Start  3: test_memory_tier_manager
+ 3/20 Test  #3: test_memory_tier_manager .........   Passed    0.01 sec
+      Start  4: test_eviction_manager
+ 4/20 Test  #4: test_eviction_manager ............   Passed    0.01 sec
+      Start  5: test_async_io
+ 5/20 Test  #5: test_async_io ....................   Passed    0.01 sec
+      Start  6: test_selection
+ 6/20 Test  #6: test_selection ...................   Passed    0.01 sec
+      Start  7: test_prefetch_engine
+ 7/20 Test  #7: test_prefetch_engine .............   Passed    0.07 sec
+      Start  8: test_kv_cache_storage
+ 8/20 Test  #8: test_kv_cache_storage ............   Passed    0.01 sec
+      Start  9: test_flash_kv_cache_storage
+ 9/20 Test  #9: test_flash_kv_cache_storage ......   Passed    0.03 sec
+      Start 10: test_architecture_framework
+10/20 Test #10: test_architecture_framework ......   Passed    0.02 sec
+      Start 11: test_moe_router
+11/20 Test #11: test_moe_router ..................   Passed    0.01 sec
+      Start 12: test_moe_dispatcher
+12/20 Test #12: test_moe_dispatcher ..............   Passed    0.01 sec
+      Start 13: test_moe_expert_cpu
+13/20 Test #13: test_moe_expert_cpu ..............   Passed    0.01 sec
+      Start 14: test_weight_stream
+14/20 Test #14: test_weight_stream ...............   Passed    0.01 sec
+      Start 15: test_flash_weight
+15/20 Test #15: test_flash_weight ................   Passed    0.01 sec
+      Start 16: reject_removed_runtime
+16/20 Test #16: reject_removed_runtime ...........   Passed    0.01 sec
+      Start 17: native_hybrid
+17/20 Test #17: native_hybrid ....................   Passed    1.42 sec
+      Start 18: native_reference
+18/20 Test #18: native_reference .................   Passed    0.42 sec
+      Start 19: native_packed
+19/20 Test #19: native_packed ....................   Passed    0.01 sec
+      Start 20: native_vision
+20/20 Test #20: native_vision ....................   Passed   10.93 sec
+
+100% tests passed, 0 tests failed out of 20
+
+Total Test time (real) =  13.05 sec
+
+cuda-validated
+Test project D:/all project/Projects/AI projects/BrahmaDesk/BrahmaDesk-Phase1-Starter/Main/engine/build/phase14_cuda
+      Start  1: test_kv_block_manager
+ 1/23 Test  #1: test_kv_block_manager ............   Passed    0.01 sec
+      Start  2: test_ssd_backend
+ 2/23 Test  #2: test_ssd_backend .................   Passed    0.02 sec
+      Start  3: test_memory_tier_manager
+ 3/23 Test  #3: test_memory_tier_manager .........   Passed    0.01 sec
+      Start  4: test_eviction_manager
+ 4/23 Test  #4: test_eviction_manager ............   Passed    0.02 sec
+      Start  5: test_async_io
+ 5/23 Test  #5: test_async_io ....................   Passed    0.02 sec
+      Start  6: test_cuda_kv_transfer
+ 6/23 Test  #6: test_cuda_kv_transfer ............   Passed    1.40 sec
+      Start  7: test_cuda_attention
+ 7/23 Test  #7: test_cuda_attention ..............   Passed    0.87 sec
+      Start  8: test_cuda_execution
+ 8/23 Test  #8: test_cuda_execution ..............   Passed    0.12 sec
+      Start  9: test_selection
+ 9/23 Test  #9: test_selection ...................   Passed    0.01 sec
+      Start 10: test_prefetch_engine
+10/23 Test #10: test_prefetch_engine .............   Passed    0.19 sec
+      Start 11: test_kv_cache_storage
+11/23 Test #11: test_kv_cache_storage ............   Passed    0.01 sec
+      Start 12: test_flash_kv_cache_storage
+12/23 Test #12: test_flash_kv_cache_storage ......   Passed    0.13 sec
+      Start 13: test_architecture_framework
+13/23 Test #13: test_architecture_framework ......   Passed    0.01 sec
+      Start 14: test_moe_router
+14/23 Test #14: test_moe_router ..................   Passed    0.01 sec
+      Start 15: test_moe_dispatcher
+15/23 Test #15: test_moe_dispatcher ..............   Passed    0.01 sec
+      Start 16: test_moe_expert_cpu
+16/23 Test #16: test_moe_expert_cpu ..............   Passed    0.01 sec
+      Start 17: test_weight_stream
+17/23 Test #17: test_weight_stream ...............   Passed    0.01 sec
+      Start 18: test_flash_weight
+18/23 Test #18: test_flash_weight ................   Passed    0.12 sec
+      Start 19: reject_removed_runtime
+19/23 Test #19: reject_removed_runtime ...........   Passed    0.01 sec
+      Start 20: native_hybrid
+20/23 Test #20: native_hybrid ....................   Passed    5.93 sec
+      Start 21: native_reference
+21/23 Test #21: native_reference .................   Passed    0.43 sec
+      Start 22: native_packed
+22/23 Test #22: native_packed ....................   Passed    0.01 sec
+      Start 23: native_vision
+23/23 Test #23: native_vision ....................   Passed   11.80 sec
+
+100% tests passed, 0 tests failed out of 23
+
+Total Test time (real) =  21.20 sec
+
+asan
+test_flash_weight.cpp
+FlashWeight checks passed
+
+memcheck
+========= COMPUTE-SANITIZER
+FlashWeight checks passed
+========= ERROR SUMMARY: 0 errors
+
+v10 SHA256 3c16a7466bacda7b3721319d23f6411a3c9a917ea83263b038284f8a027909dd
+v11 SHA256 1eab75c3ca783c6b90da8c08b248f2d6785834ab718c9f175fa42ff3c87ee235
+pre_pressure SHA256 2bfe6dd56632c8fd09273264406528f8b8772c46a59fbe7dfe7657a54ebfd9fe
+benchmarks\fw11_baseline.jsonl 22 records SHA256 e72c2f208f151e520f896f381fada198e2547dd95df9428ef4a676830c9ddb21
+benchmarks\fw11_candidate.jsonl 8 records SHA256 297d8880afe59900ed30a1d369c91c518059b5eef7c1adbbb3e158f6b251b924
+benchmarks\fw11_experts.jsonl 9 records SHA256 f0b17f5d02fa2d32b8c2fcb9dcb42ab56b48ae4d7753f666fa4fca5ac9f36f9f
+benchmarks\fw11_fallback.jsonl 22 records SHA256 ab522f28f45f454214c114313854289626f346cd8560d03a7bf12958b6d40e1f
+benchmarks\fw11_final.jsonl 22 records SHA256 760f124d26826d71c8df30b4d55962105625f7a684c90238882e1e1a224e81ba
+benchmarks\fw11_modes.jsonl 32 records SHA256 916b706dbe8c9c82473fff0ca5e435abfc9330712f5550b0473db6616418e4a0
+benchmarks\fw11_paired.jsonl 22 records SHA256 0cad0dee6d2ae6487aa808ff12ac61d0153007a17f773b4b24d7713a3d9605b7
+benchmarks\fw11_pilot.jsonl 8 records SHA256 f3e210073db2200535496397d7fc9967a2f6f56954e7702a2799f6483825958f
+benchmarks\fw11_pressure.jsonl 9 records SHA256 05f552ead7993994080864d5bcbcb897f9aeda8f3cc21cfcabe372f2db3ad564
+benchmarks\fw11_stress.jsonl 6 records SHA256 0fba4924ff14afdf2e25c902b70df9ef654303e3411e882cbed64d5cd9aac8c5

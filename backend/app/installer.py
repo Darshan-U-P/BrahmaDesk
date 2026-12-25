@@ -74,6 +74,11 @@ def _qwen(size: float, file_bytes: int, purpose: str, *, coder: bool = False) ->
     }
 
 
+if __package__:
+    from . import native_preview
+else:
+    import native_preview
+
 CATALOG = [
     _qwen(3, 1929903264, "Everyday writing and chat"),
     _qwen(0.5, 397808192, "Short replies on small devices"),
@@ -86,6 +91,7 @@ CATALOG = [
     _qwen(3, 1929903360, "Explain functions and tests", coder=True),
     _qwen(7, 4683074336, "Code generation and debugging", coder=True),
     _qwen(14, 8988111072, "Code review and refactoring", coder=True),
+    *native_preview.CATALOG.values(),
 ]
 
 
@@ -491,13 +497,20 @@ async def get_catalog() -> dict[str, Any]:
     for entry in CATALOG:
         if str(_model_path(entry["id"]).resolve()).casefold() in local_paths:
             continue
-        status, reasons = _recommendation(entry, hardware)
+        if entry.get("preview"):
+            status, reasons = "preview", ["CPU preview · loads on each reply. Up to 256 output tokens. No GPU offload."]
+            if entry["preview"] == "diffusion":
+                status, reasons = "diffusion", ["Create photorealistic 512 × 512 images locally. Uses a separate stable-diffusion.cpp CPU runtime. Generation can take several minutes."]
+            if entry["preview"] == "vision":
+                reasons.append("Install the SmolVLM vision projector too, then attach a photo in Chat.")
+        else:
+            status, reasons = _recommendation(entry, hardware)
         path = _model_path(entry["id"])
         models.append({
             **entry,
             "recommendation": status,
             "reasons": reasons,
-            "installed": path.is_file() and entry["id"] in installed,
+            "installed": path.is_file() and (entry["id"] in installed or bool(entry.get("preview"))),
             "installed_path": str(path) if path.is_file() else None,
             "estimated_weight_gb": round(entry["file_bytes"] / 1024**3, 2),
         })
@@ -534,7 +547,7 @@ async def scan_local_models() -> dict[str, Any]:
     _registry_init()
     registered = _registry_rows()
     catalog_paths = {str(_model_path(item["id"]).resolve()).casefold()
-                     for item in CATALOG if item["id"] in registered}
+                     for item in CATALOG if item["id"] in registered or item.get("preview")}
     discovered = []
     rejected = []
     candidates: dict[str, Path] = {}
@@ -661,6 +674,8 @@ async def _download_job(job_id: str, entry: dict[str, Any], destination: Path) -
     try:
         metadata = await _hf_file_metadata(entry)
         total = metadata["size_bytes"]
+        if entry.get("preview") and total != entry["file_bytes"]:
+            raise ValueError("The upstream preview file has changed size.")
         free = shutil.disk_usage(destination.parent).free
         remaining = total - (partial.stat().st_size if partial.exists() and partial.stat().st_size <= total else 0)
         if free < remaining + 512 * 1024 * 1024:
@@ -712,18 +727,18 @@ async def _download_job(job_id: str, entry: dict[str, Any], destination: Path) -
         if partial.stat().st_size != total:
             raise RuntimeError(f"Downloaded byte count mismatch: expected {total}, received {partial.stat().st_size}.")
         actual_sha = await asyncio.to_thread(_sha256, partial)
-        expected_sha = metadata.get("sha256")
+        expected_sha = entry.get("digest") or metadata.get("sha256")
         if expected_sha and actual_sha.lower() != expected_sha.lower():
             raise RuntimeError("SHA-256 mismatch; the incomplete file was retained for diagnosis and will not be registered.")
         with partial.open("rb") as stream:
-            if stream.read(4) != GGUF_MAGIC:
+            if entry.get("preview") != "diffusion" and stream.read(4) != GGUF_MAGIC:
                 raise RuntimeError("File does not have GGUF magic bytes; refusing to register it.")
         partial.replace(destination)
         metadata = {
             **metadata,
             "official_checksum_verified": bool(expected_sha),
             "local_sha256": actual_sha,
-            "local_gguf_header_verified": True,
+            "local_gguf_header_verified": entry.get("preview") != "diffusion",
         }
         # Missing upstream SHA-256 is not a failed local validation: byte count,
         # GGUF magic, and any available official checksum have already passed.
@@ -863,6 +878,8 @@ async def configure_inference(request: ConfigureRequest) -> dict[str, Any]:
 
 def build_configuration(request: ConfigureRequest) -> dict[str, Any]:
     entry = next((m for m in CATALOG if m["id"] == request.model_id), None)
+    if entry and entry.get("preview"):
+        raise HTTPException(409, "Select CPU previews in Chat instead of changing server placement.")
     registered = _registry_rows().get(request.model_id)
     if not registered:
         raise HTTPException(status_code=409, detail="Download and validate the model before configuring it")

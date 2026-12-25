@@ -1,0 +1,127 @@
+{
+  "model": "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+  "prompt": "The capital of France is",
+  "token_limit": 16,
+  "threads": 6,
+  "warmup_index": 0,
+  "runs": [
+    {
+      "index": 0,
+      "mode": "baseline",
+      "seconds": 1.8173365000002377,
+      "output": " Paris. The capital of Germany is Berlin. The capital of Italy is Rome.\n",
+      "counters": "Experimental native CPU | llama | greedy generation\n",
+      "options": []
+    },
+    {
+      "index": 0,
+      "mode": "hybrid",
+      "seconds": 1.850706100000025,
+      "output": " Paris. The capital of Germany is Berlin. The capital of Italy is Rome.\n",
+      "counters": "Experimental native hybrid | llama | greedy generation\nflash ram=983040 vram=1048576 ssd=65536 evictions=81 restorations=80\ndraft mode=prompt-lookup proposed=14 checked=8 accepted=4\nstream bytes=487587840 ram_hits=0 predicted=0 matched=0 prefetch_bytes=0 gpu_hits=912 gpu_upload=487587840 gpu_peak_cached=487587840 cuda_kernels=1280\n",
+      "options": [
+        "--expert-vram-mb",
+        "640",
+        "--weight-cache-mb",
+        "128",
+        "--weight-stream-mb",
+        "4",
+        "--mtp",
+        "4",
+        "--kv-ram-mb",
+        "1",
+        "--kv-vram-mb",
+        "1"
+      ]
+    },
+    {
+      "index": 1,
+      "mode": "hybrid",
+      "seconds": 1.8594943000007333,
+      "output": " Paris. The capital of Germany is Berlin. The capital of Italy is Rome.\n",
+      "counters": "Experimental native hybrid | llama | greedy generation\nflash ram=983040 vram=1048576 ssd=65536 evictions=81 restorations=80\ndraft mode=prompt-lookup proposed=14 checked=8 accepted=4\nstream bytes=487587840 ram_hits=0 predicted=0 matched=0 prefetch_bytes=0 gpu_hits=912 gpu_upload=487587840 gpu_peak_cached=487587840 cuda_kernels=1280\n",
+      "options": [
+        "--expert-vram-mb",
+        "640",
+        "--weight-cache-mb",
+        "128",
+        "--weight-stream-mb",
+        "4",
+        "--mtp",
+        "4",
+        "--kv-ram-mb",
+        "1",
+        "--kv-vram-mb",
+        "1"
+      ]
+    },
+    {
+      "index": 1,
+      "mode": "baseline",
+      "seconds": 1.8306720000000496,
+      "output": " Paris. The capital of Germany is Berlin. The capital of Italy is Rome.\n",
+      "counters": "Experimental native CPU | llama | greedy generation\n",
+      "options": []
+    },
+    {
+      "index": 2,
+      "mode": "baseline",
+      "seconds": 1.846781700000065,
+      "output": " Paris. The capital of Germany is Berlin. The capital of Italy is Rome.\n",
+      "counters": "Experimental native CPU | llama | greedy generation\n",
+      "options": []
+    },
+    {
+      "index": 2,
+      "mode": "hybrid",
+      "seconds": 1.907217899999523,
+      "output": " Paris. The capital of Germany is Berlin. The capital of Italy is Rome.\n",
+      "counters": "Experimental native hybrid | llama | greedy generation\nflash ram=983040 vram=1048576 ssd=65536 evictions=81 restorations=80\ndraft mode=prompt-lookup proposed=14 checked=8 accepted=4\nstream bytes=487587840 ram_hits=0 predicted=0 matched=0 prefetch_bytes=0 gpu_hits=912 gpu_upload=487587840 gpu_peak_cached=487587840 cuda_kernels=1280\n",
+      "options": [
+        "--expert-vram-mb",
+        "640",
+        "--weight-cache-mb",
+        "128",
+        "--weight-stream-mb",
+        "4",
+        "--mtp",
+        "4",
+        "--kv-ram-mb",
+        "1",
+        "--kv-vram-mb",
+        "1"
+      ]
+    },
+    {
+      "index": 3,
+      "mode": "hybrid",
+      "seconds": 1.8954200000007404,
+      "output": " Paris. The capital of Germany is Berlin. The capital of Italy is Rome.\n",
+      "counters": "Experimental native hybrid | llama | greedy generation\nflash ram=983040 vram=1048576 ssd=65536 evictions=81 restorations=80\ndraft mode=prompt-lookup proposed=14 checked=8 accepted=4\nstream bytes=487587840 ram_hits=0 predicted=0 matched=0 prefetch_bytes=0 gpu_hits=912 gpu_upload=487587840 gpu_peak_cached=487587840 cuda_kernels=1280\n",
+      "options": [
+        "--expert-vram-mb",
+        "640",
+        "--weight-cache-mb",
+        "128",
+        "--weight-stream-mb",
+        "4",
+        "--mtp",
+        "4",
+        "--kv-ram-mb",
+        "1",
+        "--kv-vram-mb",
+        "1"
+      ]
+    },
+    {
+      "index": 3,
+      "mode": "baseline",
+      "seconds": 2.09679160000087,
+      "output": " Paris. The capital of Germany is Berlin. The capital of Italy is Rome.\n",
+      "counters": "Experimental native CPU | llama | greedy generation\n",
+      "options": []
+    }
+  ],
+  "baseline": 1.846781700000065,
+  "hybrid": 1.8954200000007404
+}

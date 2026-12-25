@@ -23,6 +23,10 @@ struct SSDBlockInfo {
     uint64_t   checksum = 0;
 };
 
+struct LogicalReads {
+    uint64_t count = 0, bytes = 0, failed = 0;
+    double ms = 0;
+};
 class SSDStorageBackend {
 public:
     SSDStorageBackend() = default;
@@ -33,6 +37,10 @@ public:
 
     bool initialize(const std::filesystem::path& storage_directory);
     bool write_block(const KVBlockMetadata& meta, const void* data, size_t size, KVDataType dtype = KVDataType::F32);
+    LogicalReads reads() const {
+        std::lock_guard lock(mtx_);
+        return reads_;
+    }
     bool read_block(uint64_t block_id, void* destination, size_t capacity, size_t* out_bytes = nullptr);
     bool delete_block(uint64_t block_id);
     bool block_exists(uint64_t block_id) const;
@@ -45,13 +53,15 @@ public:
     std::filesystem::path block_path(uint64_t block_id) const;
 
 private:
-    mutable std::mutex mtx_;
-    bool initialized_ = false;
-    std::filesystem::path root_dir_;
-    std::filesystem::path blocks_dir_;
-    std::filesystem::path manifest_dir_;
-    uint64_t storage_usage_bytes_ = 0;
-    std::unordered_map<uint64_t, SSDBlockInfo> index_;
+  friend struct PredictionFixture;
+  LogicalReads reads_{};
+  mutable std::mutex mtx_;
+  bool initialized_ = false;
+  std::filesystem::path root_dir_;
+  std::filesystem::path blocks_dir_;
+  std::filesystem::path manifest_dir_;
+  uint64_t storage_usage_bytes_ = 0;
+  std::unordered_map<uint64_t, SSDBlockInfo> index_;
 };
 
 } // namespace bhrama::flash_kv

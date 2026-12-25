@@ -1,0 +1,5 @@
+Experimental native CPU | qwen3moe | greedy generation
+ Paris. Which of the following
+trace eos=0 input_ids 785 6722 315 9625 374 greedy_ids 12095 13 15920 315 279 2701
+weight_bench input=5 generated=6 prefill_s=9.07233 decode_s=8.94083
+resources reserved_pageable=138412032 reserved_pinned=0 reserved_device=0 kv_peak_tx=0 weight_peak_tx=0 concurrent_leases=0

@@ -38,10 +38,12 @@ uint64_t AsyncIOScheduler::enqueue(std::shared_ptr<RequestState> req) {
     if (!running_ || stopping_) return 0;
 
     const size_t qdepth = queues_[0].size() + queues_[1].size() + queues_[2].size();
-    if (qdepth >= cfg_.max_queue_size) return 0;
+    if (qdepth + (req->hint.ordered && cfg_.max_queue_size > 1) >= cfg_.max_queue_size)
+        return 0;
 
     const uint64_t id = next_req_id_.fetch_add(1, std::memory_order_relaxed);
     req->request_id = id;
+    req->queued_at = now_ms();
     requests_.emplace(id, req);
     queues_[static_cast<size_t>(req->priority)].push_back(req);
 
@@ -55,13 +57,14 @@ uint64_t AsyncIOScheduler::enqueue(std::shared_ptr<RequestState> req) {
     return id;
 }
 
-uint64_t AsyncIOScheduler::submit_read(uint64_t block_id, size_t capacity, IOPriority priority) {
+uint64_t AsyncIOScheduler::submit_read(uint64_t block_id, size_t capacity, IOPriority priority, Forecast hint) {
     if (block_id == 0 || capacity == 0) return 0;
     auto req = std::make_shared<RequestState>();
     req->type = IORequestType::READ_BLOCK;
     req->priority = priority;
     req->block_id = block_id;
     req->read_capacity = capacity;
+    req->hint = hint;
     return enqueue(std::move(req));
 }
 
@@ -124,6 +127,7 @@ IOResult AsyncIOScheduler::wait(uint64_t request_id, bool consume) {
     IOResult res;
     res.request_id = req->request_id;
     res.status = req->status;
+    res.dispatch_order = req->dispatch_order;
     if (consume) {
         std::lock_guard<std::mutex> lock(mtx_);
         requests_.erase(request_id);
@@ -143,6 +147,7 @@ bool AsyncIOScheduler::cancel(uint64_t request_id) {
             return false;
         }
         req = it->second;
+        req->status = IORequestStatus::CANCELLED;
         auto& q = queues_[static_cast<size_t>(req->priority)];
         for (auto qit = q.begin(); qit != q.end(); ++qit) {
             if ((*qit)->request_id == request_id) {
@@ -182,6 +187,9 @@ void AsyncIOScheduler::worker_loop() {
         {
             std::unique_lock<std::mutex> lock(mtx_);
             auto pick_ready = [&]() -> std::shared_ptr<RequestState> {
+                // Preserve priority/FIFO for ordinary operations. Only rank speculation
+                // when no ordinary operation is runnable.
+                std::shared_ptr<RequestState> best;
                 for (int p = 0; p < 3; ++p) {
                     auto& q = queues_[p];
                     for (auto it = q.begin(); it != q.end(); ++it) {
@@ -191,12 +199,21 @@ void AsyncIOScheduler::worker_loop() {
                         if (is_mutating && active_write_blocks_.count(cand->block_id) > 0) {
                             continue; // Serialize mutations to the same block_id
                         }
+                        if (cand->hint.ordered) {
+                            if (!best || earlier(cand->hint, cand->request_id, best->hint, best->request_id))
+                                best = cand;
+                            continue;
+                        }
                         auto chosen = cand;
                         q.erase(it);
                         return chosen;
                     }
                 }
-                return nullptr;
+                if (best) {
+                    auto &q = queues_[static_cast<size_t>(best->priority)];
+                    q.erase(std::find(q.begin(), q.end(), best));
+                }
+                return best;
             };
 
             cv_.wait(lock, [&]() {
@@ -213,6 +230,11 @@ void AsyncIOScheduler::worker_loop() {
             }
 
             req->status = IORequestStatus::RUNNING;
+            req->dispatch_order = ++dispatched_;
+            const auto delay = now_ms() - req->queued_at;
+            stats_.queue_ms += delay;
+            if (req->hint.layer >= 0)
+                stats_.speculative_ms += delay;
             if (req->type == IORequestType::WRITE_BLOCK || req->type == IORequestType::DELETE_BLOCK) {
                 active_write_blocks_.insert(req->block_id);
             }
@@ -262,7 +284,10 @@ void AsyncIOScheduler::worker_loop() {
                 active_write_blocks_.erase(req->block_id);
             }
             if (stats_.active_workers > 0) stats_.active_workers -= 1;
+            if (!ok && req->type == IORequestType::READ_BLOCK)
+                ++stats_.failed_reads;
             if (ok && req->type == IORequestType::READ_BLOCK) {
+                smooth(stats_.read_ema, ms);
                 stats_.total_bytes_read += req->bytes_transferred;
                 read_count_ += 1;
                 total_read_ms_ += ms;
@@ -293,6 +318,7 @@ void AsyncIOScheduler::shutdown() {
         stopping_ = true;
         for (int p = 0; p < 3; ++p) {
             while (!queues_[p].empty()) {
+                queues_[p].front()->status = IORequestStatus::CANCELLED;
                 pending.push_back(queues_[p].front());
                 queues_[p].pop_front();
             }
