@@ -1,0 +1,100 @@
+BhramaEngine|Main entry, JSON and token codecs, pool, TransformerEngine, sampling, compatibility CLI and WinSock host.
+BhramaEngine_cuda|Device allocation, global activation slots, profiling, GEMV, batched projections, RoPE and elementwise kernels.
+architecture_descriptor|Metadata, required operators and validation evidence attached to each architecture.
+architecture_detector|Resolve GGUF architecture metadata into a registry descriptor and diagnostics.
+architecture_extension|Extension contract. A declaration alone cannot authorize execution.
+architecture_registry|Canonical names, aliases, native status, requirements and family-specific limitations.
+architecture_types|Enums and shared identifiers for models, execution backends and operator capabilities.
+architecture_validator|Check metadata, expected tensor groups and dimensions before dense execution.
+model_compatibility|Combine detection and validation into backend availability and an execution decision.
+operator_registry|Map required operator IDs to backend implementation capabilities.
+extra_quant|Shared host and device packed-format layouts and per-element decoding.
+kv_allocator|Memory tier and block state definitions with host allocation helpers.
+kv_block_manager|Own block identity, pointers, lifecycle, references and state transitions.
+kv_cache_storage|Storage interface, contiguous implementation, FlashKV budgets and counters.
+kv_index|Translate layer plus aligned token start to block ID.
+memory_tier_manager|Account tier capacity and track movements, eviction and restoration statistics.
+moe_aggregate|Merge expert output vectors using original route weights.
+moe_config|Check expert counts, dimensions, top K and architecture options.
+moe_dispatch_plan|Flat expert boundaries, token indices and route slot mapping.
+moe_dispatcher|Build stable expert buckets and check assignment integrity.
+moe_executor_cpu|Reference FP32 grouped expert evaluation with caller supplied matrices.
+moe_router|Score router rows then select and weight token assignments.
+moe_routing_result|Token offsets, selected experts, scores and weights.
+moe_streamed_experts|Read only routed projection rows from packed GGUF into a CPU executor.
+moe_types|Shared MoE policies and numeric types.
+mixtral_router|Resolve Mixtral routing policy for the common router.
+qwen3_moe_router|Resolve Qwen3 expert normalization policy.
+routing_normalizer|Turn selected scores into routing weights.
+routing_strategy|Describe the routing algorithm and its constraints.
+topk_selector|Choose expert indices deterministically and handle ties.
+branches|Model-specific FFNs, MoE activation rules, MLA projections and recurrent state.
+cli|Parse preview arguments, construct input, evaluate tokens and print optional timings.
+decoder|Execute attention, residual blocks, recurrent steps and vocabulary projection.
+hybrid|Prefetch likely expert matrices, manage LRU device weights and dispatch CPU or CUDA FFNs.
+multi_token|Propose future IDs from auxiliary linear heads or matching history, verify before reuse.
+packed_dot|Optimized packed dot products and format dispatch in the preview.
+tensors|Own mapped GGUF files, validate shards and shapes, implement row lookup, linear layers and normalization.
+vision|Decode images and produce visual tokens through encoder and projector.
+gguf|File mapping, metadata and tensor parsing, dequantization, dot kernels and SIMD dispatch.
+projection_cache|Fixed or LRU packed matrix cache keyed by file offset.
+weight_stream|Dedicated file reader, condition variable handoff and alternating row buffers.
+attention|CUDA block-table attention, mask, scoring, normalization, value accumulation and timing.
+kv_transfer|Pinned staging, device block allocation, asynchronous copies and completion events.
+async_io|Priority queue with request IDs, result collection, cancellation and shutdown.
+eviction_manager|Select eligible least-recently-used RAM blocks and coordinate persistence and reload.
+flash_kv|Tier-aware KV access, prediction, transfers and CUDA attention orchestration.
+flash_kv_format|Packed BFKV header, version, checksum and payload limits.
+prefetch_engine|Manage speculative requests, RAM staging, GPU handoff and usefulness accounting.
+selection|Rank and select historical blocks for optional approximate attention.
+ssd_backend|Persist and retrieve per-block records and maintain a storage index.
+build_engine|Configure and build the engine with CMake.
+test_bhrama_engine|Top-level engine test driver. Check its command contract against the selected build.
+compat_http|HTTP behavior probes.
+compat_loader|Loader and compatibility routing probes.
+compat_quant|Quantized tensor comparisons.
+native_hybrid|Generated grouped, numbered and quantized experts, device cache and prediction parity.
+native_reference|Independent small numerical oracles for preview architectures.
+native_vision|Real vision model test with synthetic input colors and malformed images.
+test_architecture_framework|Registry and routing assertions.
+test_async_io|Request completion and asynchronous I/O checks.
+test_cuda_attention|Device attention correctness against a reference.
+test_cuda_execution|Device primitive and projection correctness.
+test_cuda_kv_transfer|Pinned host and device transfer lifecycle.
+test_eviction_manager|Eviction, capacity and restoration scenarios.
+test_flash_kv_cache_storage|Tiered storage integration.
+test_kv_block_manager|Block ownership, identity and references.
+test_kv_cache_storage|Contiguous KV interface.
+test_memory_tier_manager|Tier budget accounting.
+test_moe_dispatcher|Stable grouping and route validation.
+test_moe_expert_cpu|FP32 experts and weighted combination.
+test_moe_router|Router policy, ranking and normalization cases.
+test_native_packed|Packed arithmetic comparisons.
+test_prefetch_engine|Asynchronous prefetch state and consumption.
+test_selection|Sparse ranking and budget behavior.
+test_ssd_backend|On-disk record operations.
+test_weight_stream|Tile boundaries, cache reuse and selected expert reads.
+flash_compare|Alternating prefetch off/on pairs with isolated KV directories.
+hybrid_local|Full process timing across baseline and combined hybrid options.
+mtp_hybrid|Draft-depth comparison using flushed output times.
+weight_stream|Double-buffered row reader in the header. The Python driver compares streamed and reference execution.
+strict_benchmark|Thread sweep and repeated request measurement.
+compare_cpu_gpu|Matched CPU and CUDA request comparison.
+run_cpu_investigation|Gather CPU diagnostics and repeat inference.
+run_wait_policy_experiments|Compare pool scheduling variants.
+compat_speed|Compatibility and speed probes.
+step10_compare|Predictive fetching on/off comparison.
+step10_summary|Aggregate Step 10 records.
+step11_check|Prefill correctness checks.
+step11_compare|Batched prompt ingestion runs.
+step11_summary|Summarize prompt timing and throughput.
+step12_compare|Attention policy comparison.
+step12_summary|Aggregate quality and cost metrics.
+step12_sweep|Sparse selection parameter sweep.
+step9_capacity|KV capacity exploration.
+step9_compare|Device-resident KV comparison.
+validate_cuda|CUDA path validation.
+verify_long|Extended context checks.
+verify_memory|Memory measurement checks.
+verify_pair|Paired execution checks.
+verify_routes|Execution path checks.

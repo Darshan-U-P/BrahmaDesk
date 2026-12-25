@@ -125,3 +125,5 @@ Qwen3 MoE softmaxes router logits across experts, selects top-K, and has configu
 DeepSeek MoE should follow a separate MLA phase. GPT-OSS requires additional attention and tokenizer work. Native Qwen3-MoE and Mixtral model inference are still unavailable.
 
 The implementation roadmap lists proposed files, interfaces, math, CPU/CUDA work, memory bounds, correctness tests, and benchmarks for each milestone in [PHASE14_MOE_DESIGN.md](docs/architecture_registry/PHASE14_MOE_DESIGN.md). Acceptance gates and reproducible benchmark requirements are in [PHASE14_MOE_TEST_PLAN.md](docs/architecture_registry/PHASE14_MOE_TEST_PLAN.md).
+
+[Experimental SSD expert streaming, CUDA, FlashKV and token prediction tests](docs/architecture_registry/HYBRID_EXPERTS.md)

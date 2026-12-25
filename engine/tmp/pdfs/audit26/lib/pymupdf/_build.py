@@ -1,0 +1,16 @@
+pymupdf_git_branch = 'aptest-epapyrus'
+pymupdf_git_comment = 'Prepare PyMuPDF 2.3 and record the MuPDF 1.28.7 fixes.'
+pymupdf_git_diff = ''
+pymupdf_git_diff_n = None
+pymupdf_git_sha = '09f4ff9e0666e071c71676780d444d9d0e55cbed'
+mupdf_git_branch = None
+mupdf_git_comment = None
+mupdf_git_diff = None
+mupdf_git_diff_n = None
+mupdf_git_sha = None
+mupdf_location = 'https://mupdf.com/downloads/archive/mupdf-1.28.7-source.tar.gz'
+pymupdf_version = '2.3'
+pymupdf_version_tuple = (2, 3)
+swig_version = '4.5.1'
+swig_version_tuple = (4, 5, 1)
+fake_no_gil = False

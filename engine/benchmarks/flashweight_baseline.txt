@@ -1,0 +1,9 @@
+Experimental native hybrid | llama | greedy generation
+ Paris. The capital of Germany is Berlin. The capital of Italy is Rome.
+prediction accepted=13 unused=0 cancelled=0 queued_cancel=0 discarded=0 wasted_bytes=0 horizon=1 horizon_max=1 confidence=0 logical_reads=80 logical_bytes=5242880 read_ms=47.1414 failed_reads=0 batches=0 avg_batch=1 ram_staged=0 stage_peak=131072 vram_staged=851968 transfer_ms=14.0185 ram_failures=0 device_failures=0 transfer_failures=0 pressure=45 resident_hits=2 tier_evictions=81 queue_depth=0 queue_peak=0 queue_ms=0 speculative_ms=0 demand_ms=50.7127 timed=0 estimated_misses=0 observed_misses=0
+trace eos=0 input_ids 791 6864 315 9822 374 greedy_ids 12366 13 578 6864 315 10057 374 20437 13 578 6864 315 15704 374 22463 13
+interval_ms 1742.15 1936.46 2091.48 1948.45 1708.18 1852.55 1748.19 1761.56 1841.29 1810.99 1121.11 1066.99 1482.07 1548.56 1574.79
+bench input=5 generated=16 prefill_s=10.3381 decode_s=25.2348 attempts=60 reads=0 ssd_bytes=0 transfers=13 useful=13 late=0 rejected=45 failed=0
+flash ram=983040 vram=1048576 ssd=65536 evictions=81 restorations=80
+weight requested=9751756800 read_ops=5120 repeated=4864 io_ms=10867.4 io_wait_ms=6873.74 io_queue_ms=129.541 alloc_ms=1.0423 staging_peak=4193280 slot_reuse=5118 callback_overlap_ms=4137.73 host_cached=131334144 gpu_misses=960 evicted=935 copies=5120 upload_wall_ms=7120.65 profile_copy_ms=2042.28 profile_sync_ms=6251.29 profile_gemv_ms=5439.68
+stream bytes=9751756800 ram_hits=0 predicted=0 matched=0 prefetch_bytes=0 gpu_hits=0 gpu_upload=9751756800 gpu_peak_cached=262668288 cuda_kernels=1280

@@ -1,0 +1,822 @@
+--- a/core/weights/flash_weight.hpp
++++ b/core/weights/flash_weight.hpp
+@@ -26,47 +26,6 @@
+             limit -= n;
+         }
+         return true;
+-    }
+-};
+-// Direct-mapped history. Collisions can forget a score, never establish a cache hit.
+-class MatrixHistory {
+-    struct Record {
+-        size_t key = 0, last = 0, distance = 0, uses = 0, until = 0;
+-    };
+-    std::array<Record, 2048> entries{};
+-    size_t tick = 0;
+-    Record &record(size_t key) {
+-        auto &r = entries[((key >> 5) * 11400714819323198485ull) >> 53];
+-        if (r.key != key)
+-            r = {key};
+-        return r;
+-    }
+-
+-  public:
+-    void anticipate(size_t key, size_t horizon) { record(key).until = tick + std::min<size_t>(96, horizon); }
+-    void cancel(size_t key) { record(key).until = 0; }
+-    void demand(size_t key) {
+-        auto &r = record(key);
+-        ++tick;
+-        if (r.last) {
+-            auto gap = tick - r.last;
+-            r.distance = r.distance ? (3 * r.distance + gap) / 4 : gap;
+-            if (gap > 256)
+-                r.uses /= 2;
+-        }
+-        r.last = tick;
+-        r.uses = std::min<size_t>(16, r.uses + 1);
+-        r.until = 0;
+-    }
+-    double score(size_t key, size_t bytes, size_t capacity) {
+-        auto &r = record(key);
+-        if (r.until > tick)
+-            return 100;
+-        if (!r.uses || !capacity)
+-            return 0;
+-        auto age = tick - r.last;
+-        double imminent = r.distance && age <= r.distance && r.distance - age <= 3 ? 2 : 0;
+-        return (r.uses + imminent) / ((1. + age / 32.) * (1. + double(bytes) / capacity));
+     }
+ };
+ struct TilePlan {
+--- a/core/weights/flash_weight_cuda.hpp
++++ b/core/weights/flash_weight_cuda.hpp
+@@ -1,6 +1,5 @@
+ #pragma once
+ #include "weight_stream.hpp"
+-#include "../memory/stream_budget.hpp"
+ #include <cuda_runtime_api.h>
+ #include <array>
+ #include <memory>
+@@ -72,8 +71,6 @@
+     size_t head_ = 0, count_ = 0, depth_ = 0;
+     double last_compute_end_ = 0, last_compute_start_ = 0;
+     BhramaWeightPredictor &predictor_;
+-    StreamBudget *budget_;
+-    size_t pending_copies_ = 0;
+     bool async_, failed_ = false;
+     // A submission may fail between enqueue and event recording. Fence both
+     // streams before propagating and require a fresh pipeline on model reload.
+@@ -100,13 +97,9 @@
+     }
+     void retire() {
+         auto &s = samples_[head_];
+-        sync(s.copy ? s.after : s.end);
++        sync(s.after);
+         double a = s.start.since(origin_), b = s.end.since(origin_);
+         if (s.copy) {
+-            if (budget_) {
+-                budget_->end(false);
+-                --pending_copies_;
+-            }
+             stats.copy += b - a;
+             stats.blocked += s.after.since(s.before);
+             stats.completion += s.after.since(s.start);
+@@ -134,8 +127,7 @@
+ 
+   public:
+     TransferStats stats;
+-    WeightPipeline(BhramaWeightPredictor &p, bool async, StreamBudget *budget = nullptr)
+-        : predictor_(p), budget_(budget), async_(async) {
++    WeightPipeline(BhramaWeightPredictor &p, bool async) : predictor_(p), async_(async) {
+         origin_.mark();
+         require_cuda(cudaEventSynchronize(origin_.handle));
+         if (async_)
+@@ -149,22 +141,6 @@
+         cudaStreamSynchronize(nullptr);
+         if (stream_)
+             cudaStreamDestroy(stream_);
+-        while (pending_copies_) {
+-            budget_->end(false);
+-            --pending_copies_;
+-        }
+-    }
+-    bool host_ready(size_t i) const {
+-        healthy();
+-        if (i >= 2)
+-            return false;
+-        if (!held_[i])
+-            return true;
+-        auto status = cudaEventQuery(host_[i].handle);
+-        if (status == cudaErrorNotReady)
+-            return false;
+-        require_cuda(status);
+-        return true;
+     }
+     void release_host(size_t i) {
+         healthy();
+@@ -174,8 +150,7 @@
+             --depth_;
+         }
+     }
+-    void copy(void *dst, const void *src, size_t bytes, size_t slot, int scratch = -1,
+-              bool immutable = false) try {
++    void copy(void *dst, const void *src, size_t bytes, size_t slot, int scratch = -1) try {
+         healthy();
+         if (!src || !dst || !bytes || slot > 2 || scratch > 1)
+             throw std::invalid_argument("invalid weight tile");
+@@ -192,10 +167,6 @@
+         else
+             require_cuda(cudaMemcpy(dst, src, bytes, cudaMemcpyHostToDevice));
+         s.end.mark(stream_);
+-        if (budget_) {
+-            budget_->begin(false);
+-            ++pending_copies_;
+-        }
+         if (slot < 2) {
+             host_[slot].mark(stream_);
+             held_[slot] = true;
+@@ -208,7 +179,7 @@
+         s.after.mark();
+         // A host-cache pointer has no reader lease. Do not let LRU evict it
+         // while CUDA may still be using it.
+-        if (slot == 2 && !immutable)
++        if (slot == 2)
+             sync(s.end);
+     } catch (...) {
+         fail_closed();
+@@ -222,6 +193,7 @@
+         s.start.mark();
+         launch();
+         s.end.mark();
++        s.after.mark();
+         if (scratch >= 0) {
+             device_[scratch].mark();
+             busy_[scratch] = true;
+--- a/core/native/hybrid.hpp
++++ b/core/native/hybrid.hpp
+@@ -1,5 +1,4 @@
+ #pragma once
+-#include "../memory/stream_budget.hpp"
+ #include "../weights/projection_cache.hpp"
+ #include "tensors.hpp"
+ #ifdef BHRAMA_USE_CUDA
+@@ -22,7 +21,6 @@
+     bool predictive() const { return mode >= WeightMode::Predict; }
+     size_t staging = 4 << 20, ram = 128 << 20, vram = 0;
+     bool predict = true, profile = false;
+-    std::shared_ptr<StreamBudget> budget;
+ };
+ 
+ // One inference owner. Only the lookahead worker accesses caches during attention.
+@@ -77,15 +75,10 @@
+     struct Entry {
+         size_t offset, bytes;
+         Buffer ptr;
+-        size_t epoch = 0;
+     };
+     std::list<Entry> resident;
+     Buffer tile, alternate, x, y, z;
+     std::unique_ptr<weights::WeightPipeline> pipeline;
+-    weights::MatrixHistory reuse;
+-    size_t prefix_key = 0;
+-    size_t epoch = 1, bypassed = 0, protected_hits = 0, deferrals = 0, prefix_rows = 0;
+-    double layer_ms = 0, start_layer = 0;
+     size_t scratch = 0, serial = 0;
+     bool dense = false;
+     size_t available() const { return opt.vram - scratch; }
+@@ -98,50 +91,6 @@
+         auto status = cudaGetLastError();
+         check(status == cudaSuccess || status == cudaErrorMemoryAllocation, "CUDA weight cache failure");
+     }
+-    // A blocking result download closes an expert epoch. Entries used in this
+-    // epoch cannot be reclaimed, even if a new projection would score higher.
+-    bool admit(const Matrix &m) {
+-        if (m.bytes() > available())
+-            return false;
+-        if (used + m.bytes() <= available())
+-            return true;
+-        if (dense)
+-            return false;
+-        const auto incoming = reuse.score(m.offset, m.bytes(), available());
+-        size_t reclaimable = available() - used;
+-        // Require stronger evidence to replace a large fraction of the cache.
+-        // Without this margin, equally popular cyclic scans evict every entry.
+-        const double margin = 1. + 3. * double(m.bytes()) / double(available());
+-        auto eligible = [&](const Entry &e) {
+-            return e.epoch != epoch && margin * reuse.score(e.offset, e.bytes, available()) <= incoming;
+-        };
+-        for (auto &e : resident)
+-            if (eligible(e))
+-                reclaimable += e.bytes;
+-        if (reclaimable < m.bytes()) {
+-            ++protected_hits;
+-            return false;
+-        }
+-        while (used + m.bytes() > available()) {
+-            auto victim = resident.end();
+-            double low = 101;
+-            for (auto it = resident.begin(); it != resident.end(); ++it) {
+-                if (!eligible(*it))
+-                    continue;
+-                auto score = reuse.score(it->offset, it->bytes, available());
+-                if (score <= low) {
+-                    low = score;
+-                    victim = it;
+-                }
+-            }
+-            if (victim == resident.end())
+-                return false;
+-            used -= victim->bytes;
+-            resident.erase(victim);
+-            ++evictions;
+-        }
+-        return true;
+-    }
+     void *find(const Matrix &m) {
+         for (auto i = resident.begin(); i != resident.end(); ++i)
+             if (i->offset == m.offset && i->bytes == m.bytes()) {
+@@ -153,8 +102,7 @@
+     void upload(void *dst, const void *src, size_t n, int slot = -1) {
+         if (pipeline) {
+             auto start = weights::clock_ms();
+-            pipeline->copy(dst, src, n, reader.slot_of(src), slot,
+-                           dense && opt.dynamic()); // Fixed RAM cache outlives pipeline.
++            pipeline->copy(dst, src, n, reader.slot_of(src), slot);
+             upload_wall += weights::clock_ms() - start;
+             ++transfers;
+             uploads += n;
+@@ -203,20 +151,15 @@
+     void *prepare(const Matrix &m, bool hint) {
+ #ifdef BHRAMA_USE_CUDA
+         if (opt.vram) {
+-            if (opt.dynamic() && !dense && !hint)
+-                reuse.demand(m.offset);
+             if (auto ptr = find(m)) {
+-                resident.front().epoch = epoch;
+                 if (!hint)
+                     ++gpu_hits;
+                 return ptr;
+             }
+             if (!hint)
+                 ++misses;
+-            if (opt.dynamic() && !admit(m)) {
+-                ++bypassed;
++            if (opt.dynamic() && dense && m.bytes() > available() - used)
+                 return nullptr;
+-            }
+             if (m.bytes() <= available()) {
+                 while (used + m.bytes() > available()) {
+                     if (pipeline)
+@@ -237,7 +180,7 @@
+                     reader.rows(m.offset, m.stride, m.rows, fill);
+                 else
+                     cache.project(reader, m.offset, m.stride, m.rows, fill);
+-                resident.push_front({m.offset, m.bytes(), std::move(ptr), epoch});
++                resident.push_front({m.offset, m.bytes(), std::move(ptr)});
+                 used += m.bytes();
+                 high = std::max(high, used);
+                 return resident.front().ptr.get();
+@@ -256,27 +199,17 @@
+             if (r.offset == m.offset)
+                 return;
+         weights::TilePlan plan{m.offset, m.stride, m.rows, m.cols, 0, layer, proj, expert};
+-        plan.confidence = 1; // Expert hints are issued only after routing.
+-        auto now = weights::clock_ms();
+-        plan = predictor.plan(plan, now, distance);
+-        // Only issue deterministic ranges. Never acquire a busy DMA slot for a hint.
+-        if (proj == 0 && layer_ms > 0 && expert < 0)
+-            plan.due = now + layer_ms;
+-        if (!pipeline->host_ready(0) || (opt.budget && opt.budget->kv.load()) ||
+-            (proj == 0 && expert < 0 && layer_ms > 0 && plan.slack() < now + predictor.margin)) {
+-            ++deferrals;
+-            return;
+-        }
+-        reader.predict(plan);
+-    }
+-    void gpu_project(Matrix m, const Buffer &src, const Buffer &dst) {
+-        size_t base = 0;
++        plan.confidence = expert < 0 ? 1 : .5;
++        if (distance <= predictor.horizon(2))
++            reader.predict(predictor.plan(plan, weights::clock_ms(), distance));
++    }
++    void gpu_project(const Matrix &m, const Buffer &src, const Buffer &dst) {
+         auto launch = [&](void *ptr, size_t first, size_t n) {
+             if (opt.profile)
+                 bhrama_cuda::profile(&baseline);
+             bool ok = bhrama_cuda::matmul_vec_device(ptr, int(m.type), n, m.cols, m.stride,
+                                                      static_cast<float *>(src.get()),
+-                                                     static_cast<float *>(dst.get()) + base + first);
++                                                     static_cast<float *>(dst.get()) + first);
+             if (opt.profile)
+                 bhrama_cuda::profile(nullptr);
+             check(ok && !baseline.failed, "expert CUDA GEMV");
+@@ -289,27 +222,6 @@
+             else
+                 f();
+         };
+-        // Fill the tail of the dense partition once, on a whole-row boundary.
+-        if (dense && opt.mode == WeightMode::Full && !prefix_rows && !resident.empty() &&
+-            m.bytes() > available() - used && available() - used >= m.stride && !find(m)) {
+-            auto prefix = m;
+-            prefix.rows = (available() - used) / m.stride;
+-            if (prepare(prefix, false)) {
+-                prefix_key = m.offset;
+-                prefix_rows = prefix.rows;
+-                --misses; // count this matrix once via its streamed suffix
+-            }
+-        }
+-        if (prefix_rows && m.offset == prefix_key) {
+-            auto prefix = m;
+-            prefix.rows = prefix_rows;
+-            auto ptr = find(prefix);
+-            check(ptr && prefix_rows < m.rows, "invalid resident prefix");
+-            run(ptr, 0, prefix_rows);
+-            base = prefix_rows;
+-            m.offset += prefix.bytes();
+-            m.rows -= base;
+-        }
+         if (auto ptr = prepare(m, false))
+             run(ptr, 0, m.rows);
+         else
+@@ -372,8 +284,8 @@
+         }
+         if ((opt.measure || opt.mode >= WeightMode::Async) && !opt.profile) {
+             try {
+-                pipeline = std::make_unique<weights::WeightPipeline>(predictor, opt.mode >= WeightMode::Async,
+-                                                                     opt.budget.get());
++                pipeline =
++                    std::make_unique<weights::WeightPipeline>(predictor, opt.mode >= WeightMode::Async);
+             } catch (const std::runtime_error &) {
+                 cudaGetLastError();
+                 std::cerr << "Weight event setup unavailable, using synchronous uploads\n";
+@@ -405,21 +317,6 @@
+         finish();
+         issued.clear();
+ #ifdef BHRAMA_USE_CUDA
+-        if (opt.dynamic() && pipeline) {
+-            start_layer = weights::clock_ms();
+-            if (!dense) {
+-                // Protect recent experts without letting a wrong route hold the reader.
+-                if (opt.predict && history.contains(layer)) {
+-                    for (int id : history.at(layer)) {
+-                        issued.push_back(id);
+-                        ++predicted;
+-                        for (auto &m : bind(layer, id))
+-                            reuse.anticipate(m.offset, 3 * history.at(layer).size());
+-                    }
+-                }
+-                return;
+-            }
+-        }
+         if (dense && opt.predictive() && pipeline) {
+             auto e = bind(layer, -1);
+             hint(e[0], layer, 0, -1, 1);
+@@ -483,21 +380,6 @@
+         for (int id : issued)
+             if (std::find(actual.begin(), actual.end(), id) != actual.end())
+                 ++matched;
+-#ifdef BHRAMA_USE_CUDA
+-        if (opt.dynamic() && pipeline && !dense) {
+-            for (int id : issued)
+-                if (std::find(actual.begin(), actual.end(), id) == actual.end()) {
+-                    for (auto &m : bind(layer, id))
+-                        reuse.cancel(m.offset);
+-                    skipped_projections += 3;
+-                }
+-            for (int id : actual)
+-                for (auto &m : bind(layer, id))
+-                    reuse.anticipate(m.offset, 3 * actual.size());
+-            if (!actual.empty())
+-                hint(bind(layer, actual.front())[0], layer, 0, actual.front(), 1);
+-        }
+-#endif
+         old = actual;
+     }
+     V execute(int layer, int id, const V &input) {
+@@ -507,10 +389,6 @@
+ #ifdef BHRAMA_USE_CUDA
+         if (opt.vram) {
+             check(bhrama_cuda::upload(x.get(), input.data(), input.size()), "expert input upload");
+-            if (start_layer > 0) {
+-                weights::BhramaWeightPredictor::sample(layer_ms, weights::clock_ms() - start_layer);
+-                start_layer = 0;
+-            }
+             gpu_project(e[0], x, y);
+             hint(e[1], layer, 1, id, 1);
+             gpu_project(e[1], x, z);
+@@ -524,7 +402,6 @@
+                 hint(bind(layer + 1, -1)[0], layer + 1, 0, -1, 2);
+             V output(e[2].rows);
+             check(bhrama_cuda::download(output.data(), x.get(), output.size()), "expert result download");
+-            ++epoch;
+             return output;
+         }
+ #endif
+@@ -541,8 +418,6 @@
+             pipeline->drain();
+         auto t = pipeline ? pipeline->stats : weights::TransferStats{};
+         std::cerr << "pipeline pinned=" << pool.bytes() << " pageable=" << opt.staging - pool.bytes()
+-                  << " bypassed=" << bypassed << " protected_bypass=" << protected_hits
+-                  << " deferred=" << deferrals << " prefix_rows=" << prefix_rows << " layer_ms=" << layer_ms
+                   << " pinned_alloc_ms=" << pool.elapsed() << " scratch=" << scratch << " copy_ms=" << t.copy
+                   << " gemv_ms=" << t.compute << " overlap_ms=" << t.overlap << " fence_ms=" << t.fence
+                   << " weight_gap_ms=" << t.blocked << " completion_ms=" << t.completion
+--- a/core/native/cli.hpp
++++ b/core/native/cli.hpp
+@@ -106,16 +106,14 @@
+               "expected -m MODEL -p PROMPT [-t 1..64] [-n 1..4096]");
+         check(image.empty() == projector.empty(), "supply both --image and --mmproj");
+         opts.measure=bench;
+-        auto budget = std::make_shared<StreamBudget>(opts.limit.host,opts.limit.device);
+-        opts.budget = kvconfig.budget = budget;
+-        StreamBudget::Lease caches(*budget,{opts.ram,0,opts.vram});
+-        StreamBudget::Lease staging(*budget,{opts.pinned()?0:opts.staging,opts.pinned()?opts.staging:0,
+-                                             opts.vram?12ull<<20:0});
+-        StreamBudget::Lease kv(*budget,kvconfig.enabled ?
+-            StreamBudget::Allocation{kvconfig.ram_budget_bytes,kvconfig.vram_budget_bytes?256ull<<20:0,
+-                                     kvconfig.vram_budget_bytes} : StreamBudget::Allocation{});
+-        StreamBudget::Lease forecast(*budget,kvconfig.enabled && prefetch ?
+-            StreamBudget::Allocation{kvconfig.prefetch_ram,0,kvconfig.prefetch_vram} : StreamBudget::Allocation{});
++        check(weights::ResourceLimit::within(opts.limit.host,{opts.staging,opts.ram,
++                kvconfig.enabled?size_t(kvconfig.ram_budget_bytes)+kvconfig.prefetch_ram:0,
++                // Reserve the existing CUDA KV pinned allocation ceiling separately.
++                kvconfig.enabled && kvconfig.vram_budget_bytes ? size_t(256)<<20 : 0}),
++                "combined weight and KV host budgets exceed shared limit");
++        check(weights::ResourceLimit::within(opts.limit.device,{opts.vram,opts.vram?12ull<<20:0,
++                kvconfig.enabled?size_t(kvconfig.vram_budget_bytes)+kvconfig.prefetch_vram:0}),
++                "combined weight and KV device budgets exceed shared limit");
+         PersistentThreadPool pool(threads);
+         Decoder model(path, pool, streaming ? &opts : nullptr);
+         auto &tok = model.tokenizer;
+@@ -243,9 +241,6 @@
+         prediction.report();
+         if (model.hybrid)
+             model.hybrid->report();
+-        if(bench) std::cerr<<"resources reserved_pageable="<<budget->pageable<<" reserved_pinned="<<budget->pinned
+-                <<" reserved_device="<<budget->device<<" kv_peak_tx="<<budget->kv_peak.load()
+-                <<" weight_peak_tx="<<budget->weight_peak.load()<<" concurrent_leases="<<budget->contention.load()<<"\n";
+         return 0;
+     } catch (const std::exception &e) {
+         std::cerr << "Native CPU: " << e.what() << "\n";
+--- a/tests/native_hybrid.py
++++ b/tests/native_hybrid.py
+@@ -9,7 +9,8 @@
+ from native_reference import write
+ 
+ 
+-def fixture(path, numbered, heads=True, quant=False, qwen=False, n=256):
++def fixture(path, numbered, heads=True, quant=False, qwen=False):
++    n = 256
+     eye = np.eye(n)
+     w = {"token_embd.weight": eye[:4], "output_norm.weight": np.ones(n)}
+     if heads:
+@@ -50,120 +51,100 @@
+     return p.stdout,logits,stats
+ 
+ 
+-if __name__ == "__main__":
+-    with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+-        path = Path(tmp)/"experts.gguf"
+-        fixture(path,False)
+-        expected,reference,_ = run(path)
+-        gpu = "cuda" in sys.argv[2:]
+-        for numbered in (False, True):
+-            fixture(path,numbered)
+-            for disabled in (False,True):
+-                options=["--weight-stream-mb","2","--weight-cache-mb","1","--mtp","3"]
+-                if gpu:
+-                    options+=["--expert-vram-mb","2"]
+-                if disabled:
+-                    options+=["--no-expert-prefetch"]
+-                output,logits,s=run(path,*options)
+-                assert output==expected
+-                np.testing.assert_allclose(logits,reference,atol=2e-5,rtol=1e-5)
+-                assert s["bytes"]>0 and s["checked"]>s["accepted"]>0
+-                if disabled:
+-                    assert s["predicted"]==s["prefetch_bytes"]==0
+-                else:
+-                    assert 0<s["matched"]<s["predicted"] and s["prefetch_bytes"]>0
+-                    assert s["gpu_hits" if gpu else "ram_hits"]>0
+-                if gpu:
+-                    assert s["cuda_kernels"] and s["gpu_upload"] and s["gpu_peak_cached"]<=1048576
+-            run(path,"--mtp","4",fail="missing mtp.4.weight")
+-        fixture(path,False,False)
+-        out,_,s=run(path,"--mtp","4")
+-        assert out==expected and s["checked"]>0
+-        if not gpu:
+-            run(path,"--expert-vram-mb","8",fail="CPU-only")
++with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
++    path = Path(tmp)/"experts.gguf"
++    fixture(path,False)
++    expected,reference,_ = run(path)
++    gpu = "cuda" in sys.argv[2:]
++    for numbered in (False, True):
++        fixture(path,numbered)
++        for disabled in (False,True):
++            options=["--weight-stream-mb","2","--weight-cache-mb","1","--mtp","3"]
++            if gpu:
++                options+=["--expert-vram-mb","2"]
++            if disabled:
++                options+=["--no-expert-prefetch"]
++            output,logits,s=run(path,*options)
++            assert output==expected
++            np.testing.assert_allclose(logits,reference,atol=2e-5,rtol=1e-5)
++            assert s["bytes"]>0 and s["checked"]>s["accepted"]>0
++            if disabled:
++                assert s["predicted"]==s["prefetch_bytes"]==0
++            else:
++                assert 0<s["matched"]<s["predicted"] and s["prefetch_bytes"]>0
++                assert s["gpu_hits" if gpu else "ram_hits"]>0
++            if gpu:
++                assert s["cuda_kernels"] and s["gpu_upload"] and s["gpu_peak_cached"]<=1048576
++        run(path,"--mtp","4",fail="missing mtp.4.weight")
++    fixture(path,False,False)
++    out,_,s=run(path,"--mtp","4")
++    assert out==expected and s["checked"]>0
++    if not gpu:
++        run(path,"--expert-vram-mb","8",fail="CPU-only")
+ 
+-        fixture(path,False,quant=True)
+-        base,ref,_=run(path)
+-        for numbered in (False,True):
+-            fixture(path,numbered,quant=True)
+-            options=["--flash-kv-dir",str(Path(tmp)/str(numbered)),"--weight-stream-mb","2",
+-                     "--weight-cache-mb","1","--mtp","3"]
+-            if gpu:
+-                options+=["--kv-vram-mb","2","--expert-vram-mb","2"]
+-            result,scores,s=run(path,*options)
+-            assert result==base and s["matched"]>0 and s["bytes"]>0
+-            assert s["vram" if gpu else "ram"]>0
+-            np.testing.assert_allclose(scores,ref,atol=2e-5,rtol=1e-5)
++    fixture(path,False,quant=True)
++    base,ref,_=run(path)
++    for numbered in (False,True):
++        fixture(path,numbered,quant=True)
++        options=["--flash-kv-dir",str(Path(tmp)/str(numbered)),"--weight-stream-mb","2",
++                 "--weight-cache-mb","1","--mtp","3"]
+         if gpu:
+-            result,scores,s=run(path,"--weight-stream-mb","2","--weight-cache-mb","0","--expert-vram-mb","1")
+-            assert result==base and not s["gpu_peak_cached"] and s["cuda_kernels"]>0
+-            np.testing.assert_allclose(scores,ref,atol=2e-5,rtol=1e-5)
+-
+-        fixture(path,False,quant=True,qwen=True)
+-        base,ref,_=run(path)
+-        options=["--stream-ffn","--weight-cache-mb","2","--mtp","3"]
+-        if gpu:
+-            options+=["--expert-vram-mb","4"]
++            options+=["--kv-vram-mb","2","--expert-vram-mb","2"]
+         result,scores,s=run(path,*options)
+-        assert result==base and s["predicted"]==36 and s["matched"]>0
++        assert result==base and s["matched"]>0 and s["bytes"]>0
++        assert s["vram" if gpu else "ram"]>0
++        np.testing.assert_allclose(scores,ref,atol=2e-5,rtol=1e-5)
++    if gpu:
++        result,scores,s=run(path,"--weight-stream-mb","2","--weight-cache-mb","0","--expert-vram-mb","1")
++        assert result==base and not s["gpu_peak_cached"] and s["cuda_kernels"]>0
+         np.testing.assert_allclose(scores,ref,atol=2e-5,rtol=1e-5)
+ 
+-        # The tied embedding projects a repeated token 2 to EOS after a block boundary.
+-        fixture(path, False, heads=False)
+-        ids = ["2"] * 17
+-        reference = None
+-        for mode in ("off", "fixed", "adaptive", "deadline", "combined", "full"):
+-            args = [sys.argv[1], "--experimental-cpu", "-m", str(path), "--token-ids", ",".join(ids),
+-                    "-n", "4", "--trace-logits", "--weight-stream-mb", "2", "--weight-cache-mb", "1",
+-                    "--bench-flash", "--flash-kv-dir", str(Path(tmp) / mode),
+-                    "--kv-prefetch", "off" if mode == "off" else "on",
+-                    "--kv-policy", "fixed" if mode == "off" else mode]
+-            if gpu:
+-                args += ["--kv-vram-mb", "2", "--expert-vram-mb", "2"]
+-            result = subprocess.run(args, text=True, capture_output=True, timeout=60)
+-            assert not result.returncode and not result.stdout.strip(), result.stderr
+-            assert "trace eos=1 input_ids " + " ".join(ids) + " greedy_ids 2" in result.stderr, result.stderr
+-            logits = result.stderr.split("logits ")[1].splitlines()[0]
+-            if reference is None:
+-                reference = logits
+-            assert logits == reference
++    fixture(path,False,quant=True,qwen=True)
++    base,ref,_=run(path)
++    options=["--stream-ffn","--weight-cache-mb","2","--mtp","3"]
++    if gpu:
++        options+=["--expert-vram-mb","4"]
++    result,scores,s=run(path,*options)
++    assert result==base and s["predicted"]==36 and s["matched"]>0
++    np.testing.assert_allclose(scores,ref,atol=2e-5,rtol=1e-5)
+ 
+-        # Exercise packed quantized experts under eviction and two-slot bypass.
+-        fixture(path, False, heads=False, quant=True)
+-        first = None
+-        for mode in "sync pinned async both predict residency full".split():
+-            flags = ["--weight-stream-mb", "1", "--weight-cache-mb", "1", "--flash-weight", mode]
+-            if gpu:
+-                flags += ["--expert-vram-mb", "1"]
+-            out, scores, metrics = run(path, *flags)
+-            if first is None:
+-                first = out, scores
+-            assert out == first[0]
+-            np.testing.assert_array_equal(scores, first[1])
+-            if gpu:
+-                assert metrics["gpu_peak_cached"] + metrics["scratch"] <= 1 << 20
+-                if mode == "predict":
+-                    assert metrics["evicted"] > 0
+-                if mode == "residency":
+-                    # A full cache can service misses by streaming a lower-ranked expert.
+-                    assert metrics["gpu_hits"] and metrics["protected_bypass"]
+-                    assert metrics["bypassed"] == metrics["protected_bypass"]
+-                if mode == "full":
+-                    assert metrics["gpu_peak_cached"] == 0 and metrics["copies"] > 0
+-        for width in ((320, 512) if gpu else ()):
+-            # Two scratch slots plus a bounded, eviction-prone expert partition.
+-            fixture(path, False, heads=False, quant=True, n=width)
+-            first = run(path, "--weight-stream-mb", "1", "--weight-cache-mb", "1",
+-                        "--flash-weight", "sync", "--expert-vram-mb", "2")
+-            out, scores, metrics = run(path, "--weight-stream-mb", "1", "--weight-cache-mb", "1",
+-                                       "--flash-weight", "full", "--expert-vram-mb", "2", "--bench-flash")
+-            assert out == first[0] and metrics["predicted"] and metrics["matched"]
+-            assert metrics["gpu_hits"] and metrics["evicted"] + metrics["protected_bypass"]
+-            if width == 320:
+-                assert metrics["evicted"] and metrics["protected_bypass"]
+-            if width == 512:
+-                assert metrics["protected_bypass"] and metrics["evicted"] < metrics["gpu_hits"]
+-            assert metrics["gpu_peak_cached"] + metrics["scratch"] <= 2 << 20
+-            np.testing.assert_array_equal(scores, first[1])
+-        run(path, "--flash-weight", "full", "--shared-host-mb", "1", fail="exceed shared limit")
+-        run(path, "--expert-vram-mb", "2", "--shared-vram-mb", "2", fail="exceed shared limit")
++    # The tied embedding projects a repeated token 2 to EOS after a block boundary.
++    fixture(path, False, heads=False)
++    ids = ["2"] * 17
++    reference = None
++    for mode in ("off", "fixed", "adaptive", "deadline", "combined", "full"):
++        args = [sys.argv[1], "--experimental-cpu", "-m", str(path), "--token-ids", ",".join(ids),
++                "-n", "4", "--trace-logits", "--weight-stream-mb", "2", "--weight-cache-mb", "1",
++                "--bench-flash", "--flash-kv-dir", str(Path(tmp) / mode),
++                "--kv-prefetch", "off" if mode == "off" else "on",
++                "--kv-policy", "fixed" if mode == "off" else mode]
++        if gpu:
++            args += ["--kv-vram-mb", "2", "--expert-vram-mb", "2"]
++        result = subprocess.run(args, text=True, capture_output=True, timeout=60)
++        assert not result.returncode and not result.stdout.strip(), result.stderr
++        assert "trace eos=1 input_ids " + " ".join(ids) + " greedy_ids 2" in result.stderr, result.stderr
++        logits = result.stderr.split("logits ")[1].splitlines()[0]
++        if reference is None:
++            reference = logits
++        assert logits == reference
++
++    # Exercise packed quantized experts under eviction and two-slot bypass.
++    fixture(path, False, heads=False, quant=True)
++    first = None
++    for mode in "sync pinned async both predict residency full".split():
++        flags = ["--weight-stream-mb", "1", "--weight-cache-mb", "1", "--flash-weight", mode]
++        if gpu:
++            flags += ["--expert-vram-mb", "1"]
++        out, scores, metrics = run(path, *flags)
++        if first is None:
++            first = out, scores
++        assert out == first[0]
++        np.testing.assert_array_equal(scores, first[1])
++        if gpu:
++            assert metrics["gpu_peak_cached"] + metrics["scratch"] <= 1 << 20
++            if mode in ("predict", "residency"):
++                assert metrics["evicted"] > 0
++            if mode == "full":
++                assert metrics["gpu_peak_cached"] == 0 and metrics["copies"] > 0
++    run(path, "--flash-weight", "full", "--shared-host-mb", "1", fail="exceed shared limit")
++    run(path, "--expert-vram-mb", "2", "--shared-vram-mb", "2", fail="exceed shared limit")
+--- a/tests/test_flash_weight.cpp
++++ b/tests/test_flash_weight.cpp
+@@ -3,7 +3,6 @@
+ #endif
+ #include "core/weights/projection_cache.hpp"
+ #include <cassert>
+-#include "core/memory/stream_budget.hpp"
+ #include <filesystem>
+ #include <iostream>
+ #include <atomic>
+@@ -147,12 +146,10 @@
+         } catch (const std::runtime_error &) {
+         }
+     }
+-    bhrama::StreamBudget budget;
+     {
+-        WeightPipeline pending(p, true, &budget);
++        WeightPipeline pending(p, true);
+         pending.copy(dev, pool.data(), 16, 0);
+     }
+-    assert(!budget.weights && budget.weight_peak == 1);
+     require_cuda(cudaFree(dev));
+ }
+ #endif
+@@ -171,37 +168,6 @@
+             out.put(char(i));
+     }
+     policy();
+-    MatrixHistory ranking;
+-    ranking.demand(32);
+-    ranking.demand(32);
+-    ranking.demand(64);
+-    assert(ranking.score(32, 64, 128) > ranking.score(64, 64, 128));
+-    ranking.anticipate(64, 3);
+-    assert(ranking.score(64, 64, 128) > ranking.score(32, 64, 128));
+-    ranking.cancel(64);
+-    assert(ranking.score(64, 64, 128) < ranking.score(32, 64, 128));
+-    bhrama::StreamBudget budget(64, 32);
+-    {
+-        bhrama::StreamBudget::Lease cache(budget, {32, 16, 24});
+-        try {
+-            bhrama::StreamBudget::Lease bad(budget, {16, 1, 8});
+-            assert(false);
+-        } catch (const std::runtime_error &) {
+-        }
+-        try {
+-            bhrama::StreamBudget::Lease bad(budget, {0, 0, 9});
+-            assert(false);
+-        } catch (const std::runtime_error &) {
+-        }
+-        bhrama::StreamBudget::Lease staging(budget, {0, 16, 8});
+-        budget.begin(false);
+-        std::thread kv([&] { bhrama::StreamBudget::Transfer transfer(&budget); });
+-        kv.join();
+-        budget.end(false);
+-        assert(budget.contention == 1 && !budget.kv && !budget.weights);
+-    }
+-    assert(!budget.pageable && !budget.device && !budget.pinned);
+-    bhrama::StreamBudget::Lease recovered(budget, {64, 0, 32});
+     for (int i = 0; i < 8; ++i)
+         test_reader(path);
+ #ifdef BHRAMA_USE_CUDA
+--- a/core/kv_cache/kv_cache_storage.hpp
++++ b/core/kv_cache/kv_cache_storage.hpp
+@@ -1,5 +1,4 @@
+ #pragma once
+-#include "../memory/stream_budget.hpp"
+ 
+ #include "../../storage/bhrama_flash_kv/selection.hpp"
+ #include "../../storage/bhrama_flash_kv/adaptive.hpp"
+@@ -28,7 +27,6 @@
+     bool     enable_lru_eviction      = true;
+     int32_t  prefetch_lookahead_layers = 1;
+     AdaptiveConfig prediction{};
+-    std::shared_ptr<StreamBudget> budget;
+ };
+ 
+ struct KVCacheStorageStats {
+--- a/storage/bhrama_flash_kv/flash_kv.cpp
++++ b/storage/bhrama_flash_kv/flash_kv.cpp
+@@ -109,7 +109,6 @@
+             history_.layers.resize(n_layer_);
+             pf_ = std::make_unique<PrefetchEngine>(*block_mgr_, *tier_mgr_, *eviction_mgr_, *io_, tx);
+             PrefetchConfig options;
+-            options.budget = cfg_.budget;
+             options.max_pending_requests = cfg_.prefetch_inflight;
+             options.max_prefetched_bytes = cfg_.prefetch_ram;
+             options.managed = true;
+@@ -811,7 +810,6 @@
+     }
+ 
+     std::memcpy(pinned, meta->host_ptr, meta->block_bytes);
+-    StreamBudget::Transfer transfer_scope(cfg_.budget.get());
+     const auto transfer = cuda_tx_->copy_host_to_device_async(pinned_id, device_id, meta->block_bytes);
+     const bool copied = transfer && cuda_tx_->wait_for_transfer(transfer, true);
+     block_mgr_->release_ref(block_id);
+@@ -859,7 +857,6 @@
+         KVAllocator::free_aligned(host);
+         return false;
+     }
+-    StreamBudget::Transfer transfer_scope(cfg_.budget.get());
+     const auto transfer = cuda_tx_->copy_device_to_host_async(alloc->second.allocation_id, pinned_id, meta->block_bytes);
+     const bool copied = transfer && cuda_tx_->wait_for_transfer(transfer, true);
+     if (copied) std::memcpy(host, pinned, meta->block_bytes);
+--- a/storage/bhrama_flash_kv/prefetch_engine.cpp
++++ b/storage/bhrama_flash_kv/prefetch_engine.cpp
+@@ -218,7 +218,6 @@
+             return false;
+         }
+         ++stats_.transfers;
+-        if(cfg_.budget) cfg_.budget->begin(true);
+         ++stats_.inflight;
+         stats_.peak_inflight = std::max(stats_.peak_inflight,stats_.inflight);
+         entry.pinned_alloc_id = p_id;
+@@ -370,7 +369,6 @@
+             if (local.pinned_alloc_id) cuda_tx_->release_pinned_host_block(local.pinned_alloc_id);
+             std::lock_guard<std::mutex> lock(mtx_);
+             auto& e = entries_[block_id];
+-            if(cfg_.budget) cfg_.budget->end(true);
+             --stats_.inflight;
+             if (wait_for_completion) stats_.blocked_h2d_ms += std::chrono::duration<double,std::milli>(
+                 std::chrono::steady_clock::now()-start).count();
+--- a/storage/bhrama_flash_kv/prefetch_engine.hpp
++++ b/storage/bhrama_flash_kv/prefetch_engine.hpp
+@@ -1,5 +1,4 @@
+ #pragma once
+-#include "../../core/memory/stream_budget.hpp"
+ 
+ #include "../../core/kv_cache/kv_block_manager.hpp"
+ #include "../../core/memory/memory_tier_manager.hpp"
+@@ -42,7 +41,6 @@
+     IOPriority priority             = IOPriority::NORMAL;
+     bool       managed = false; // FlashKV publishes the allocation after event completion.
+     bool       stage_to_vram        = true;
+-    std::shared_ptr<StreamBudget> budget;
+ };
+ 
+ struct PrefetchStats {

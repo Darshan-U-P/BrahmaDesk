@@ -1,0 +1,682 @@
+{
+  "manifest": {
+    "created": "20261225_143027_053525",
+    "model": "D:\\model\\Qwen_Qwen3-30B-A3B-Q4_K_M.gguf",
+    "model_bytes": 18632184480,
+    "model_sha256": "a015794bfb1d69cb03dbb86b185fb2b9b339f757df5f8f9dd9ebdab8f6ed5d32",
+    "model_mtime_ns": 1798038036092840000,
+    "platform": "Windows-11-10.0.26300-SP0",
+    "cpu": "Intel64 Family 6 Model 141 Stepping 1, GenuineIntel",
+    "logical_cpus": 16,
+    "ram_bytes": 34084773888,
+    "gpu": "==============NVSMI LOG==============\n\nTimestamp                                              : Fri Dec 25 14:30:28 2026\nDriver Version                                         : 621.01 [Deprecated; will be removed in CUDA 14.0. Use KMD Version instead]\nCUDA Version                                           : 13.5 [Deprecated; will be removed in CUDA 14.0. Use CUDA UMD Version instead]\nKMD Version                                            : 621.01\nCUDA UMD Version                                       : 13.5\n\nAttached GPUs                                          : 1\nGPU 00000000:01:00.0\n    Product Name                                       : NVIDIA GeForce RTX 3050 Ti Laptop GPU\n    Product Brand                                      : GeForce\n    Product Architecture                               : Ampere\n    Display Mode                                       : Requested functionality has been deprecated\n    Display Attached                                   : No\n    Display Active                                     : Disabled\n    Persistence Mode                                   : N/A\n    Addressing Mode                                    : N/A\n    MIG Mode\n        Current                                        : N/A\n        Pending                                        : N/A\n    Accounting Mode                                    : Disabled\n    Accounting Mode Buffer Size                        : 4000\n    Driver Model\n        Current                                        : WDDM\n        Pending                                        : WDDM\n    Serial Number                                      : N/A\n    GPU UUID                                           : GPU-5756900b-1600-0b66-e60c-776475a755e0\n    GPU PDI                                            : 0x64cc2f22856ca5da\n    Minor Number                                       : N/A\n    VBIOS Version                                      : 94.07.80.00.d0\n    MultiGPU Board                                     : No\n    Board ID                                           : 0x100\n    Board Part Number                                  : N/A\n    GPU Part Number                                    : 25A0-775-A1\n    FRU Part Number                                    : N/A\n    Platform Info\n        Chassis Serial Number                          : N/A\n        Slot Number                                    : N/A\n        Tray Index                                     : N/A\n        Host ID                                        : N/A\n        Peer Type                                      : N/A\n        Module Id                                      : 1\n        GPU Fabric GUID                                : N/A\n    Inforom Version\n        Image Version                                  : G001.0000.94.01\n        OEM Object                                     : 2.0\n        ECC Object                                     : N/A\n        Power Management Object                        : N/A\n    Inforom BBX Object Flush\n        Latest Timestamp                               : N/A\n        Latest Duration                                : N/A\n    Inforom Time Data\n        Time Run                                       : N/A\n    GPU Uptime                                         : 100581 seconds\n    GPU Operation Mode\n        Current                                        : N/A\n        Pending                                        : N/A\n    GPU C2C Mode                                       : N/A\n    GPU Virtualization Mode\n        Virtualization Mode                            : None\n        Host VGPU Mode                                 : N/A\n        vGPU Heterogeneous Mode                        : N/A\n    GPU Recovery Action                                : None\n    GSP Firmware Version                               : N/A\n    IBMNPU\n        Relaxed Ordering Mode                          : N/A\n    PCI\n        Bus                                            : 0x01\n        Device                                         : 0x00\n        Domain                                         : 0x0000\n        Device Id                                      : 0x25A010DE\n        Bus Id                                         : 00000000:01:00.0\n        Sub System Id                                  : 0x13EC1043\n        GPU Link Info\n            PCIe Generation\n                Max                                    : 4\n                Current                                : 4\n                Device Current                         : 4\n                Device Max                             : 4\n                Host Max                               : 4\n            Link Width\n                Max                                    : 16x\n                Current                                : 8x\n        Bridge Chip\n            Type                                       : N/A\n            Firmware                                   : N/A\n        Replays Since Reset                            : 0\n        Replay Number Rollovers                        : 0\n        Tx Throughput                                  : 0 KB/s\n        Rx Throughput                                  : 4882 KB/s\n        Atomic Caps Outbound                           : N/A\n        Atomic Caps Inbound                            : N/A\n    Fan Speed                                          : N/A\n    Performance State                                  : P0\n    Clocks Event Reasons\n        Idle                                           : Active\n        Applications Clocks Setting                    : Not Active\n        SW Power Cap                                   : Not Active\n        HW Slowdown                                    : Not Active\n            HW Thermal Slowdown                        : Not Active\n            HW Power Brake Slowdown                    : Not Active\n        Sync Boost                                     : Not Active\n        SW Thermal Slowdown                            : Not Active\n        Display Clock Setting                          : Not Active\n        Board Limit                                    : Not Active\n        Reliability                                    : Not Active\n    Clocks Event Reasons Counters\n        SW Power Capping                               : 55458 us\n        Sync Boost                                     : 0 us\n        SW Thermal Slowdown                            : 0 us\n        HW Thermal Slowdown                            : 0 us\n        HW Power Braking                               : 0 us\n    Sparse Operation Mode                              : N/A\n    FB Memory Usage\n        Total                                          : 4096 MiB\n        Reserved                                       : 134 MiB\n        Used                                           : 0 MiB\n        Free                                           : 3962 MiB\n    BAR1 Memory Usage\n        Total                                          : 4096 MiB\n        Used                                           : 4067 MiB\n        Free                                           : 29 MiB\n    Conf Compute Protected Memory Usage\n        Total                                          : N/A\n        Used                                           : N/A\n        Free                                           : N/A\n    Compute Mode                                       : Default\n    Utilization\n        GPU                                            : 0 %\n        Memory                                         : 0 %\n        Encoder                                        : 0 %\n        Decoder                                        : 0 %\n        JPEG                                           : 0 %\n        OFA                                            : 0 %\n    Encoder Stats\n        Active Sessions                                : 0\n        Average FPS                                    : 0\n        Average Latency                                : 0\n    FBC Stats\n        Active Sessions                                : 0\n        Average FPS                                    : 0\n        Average Latency                                : 0\n    DRAM Encryption Mode\n        Current                                        : N/A\n        Pending                                        : N/A\n    ECC Mode\n        Current                                        : N/A\n        Pending                                        : N/A\n    ECC Errors\n        Volatile\n            SRAM Correctable                           : N/A\n            SRAM Uncorrectable Parity                  : N/A\n            SRAM Uncorrectable SEC-DED                 : N/A\n            DRAM Correctable                           : N/A\n            DRAM Uncorrectable                         : N/A\n        Aggregate\n            SRAM Correctable                           : N/A\n            SRAM Uncorrectable Parity                  : N/A\n            SRAM Uncorrectable SEC-DED                 : N/A\n            DRAM Correctable                           : N/A\n            DRAM Uncorrectable                         : N/A\n            SRAM Threshold Exceeded                    : N/A\n        Aggregate Uncorrectable SRAM Sources\n            SRAM L2                                    : N/A\n            SRAM SM                                    : N/A\n            SRAM Microcontroller                       : N/A\n            SRAM PCIE                                  : N/A\n            SRAM Other                                 : N/A\n        Channel Repair Pending                         : No\n        TPC Repair Pending                             : No\n        Unrepairable Memory                            : N/A\n    Retired Pages\n        Single Bit ECC                                 : N/A\n        Double Bit ECC                                 : N/A\n        Pending Page Blacklist                         : N/A\n    Remapped Rows                                      : N/A\n    Remapped Banks                                     : N/A\n    Temperature\n        GPU Current Temp                               : 75.44 C\n        GPU Current Max Temp                           : N/A\n        GPU Current T.Limit Temp                       : N/A\n        GPU Shutdown Temp                              : 100 C\n        GPU Slowdown Temp                              : 97 C\n        GPU Max Operating Temp                         : 105 C\n        GPU Target Temperature Specification           : 87 C\n        Memory Current Temp                            : N/A\n        Memory Max Operating Temp                      : N/A\n    GPU Power Readings\n        Average Power Draw                             : 0.00 W\n        Instantaneous Power Draw                       : 14.02 W\n        GPU Ceiling Power Limit\n            Current Power Limit                        : 73.43 W\n            Requested Power Limit                      : N/A\n            Default Power Limit                        : 60.00 W\n        GPU Base Power\n            Current Base Power                         : N/A\n            Requested Base Power                       : N/A\n            Default Base Power                         : N/A\n        Min Power Limit                                : 1.00 W\n        Max Power Limit                                : 75.00 W\n    GPU Memory Power Readings \n        Average Power Draw                             : N/A\n        Instantaneous Power Draw                       : N/A\n    Module Power Readings\n        Average Power Draw                             : N/A\n        Instantaneous Power Draw                       : N/A\n        Current Power Limit                            : N/A\n        Requested Power Limit                          : N/A\n        Default Power Limit                            : N/A\n        Min Power Limit                                : N/A\n        Max Power Limit                                : N/A\n    Power Smoothing                                    : N/A\n    Workload Power Profiles\n        Requested Profiles                             : N/A\n        Enforced Profiles                              : N/A\n    EDPp Multiplier                                    : N/A\n    Clocks\n        Graphics                                       : 1177 MHz\n        SM                                             : 1177 MHz\n        Memory                                         : 6121 MHz\n        Video                                          : 990 MHz\n    Applications Clocks\n        Graphics                                       : Requested functionality has been deprecated\n        Memory                                         : Requested functionality has been deprecated\n    Default Applications Clocks\n        Graphics                                       : Requested functionality has been deprecated\n        Memory                                         : Requested functionality has been deprecated\n    Deferred Clocks\n        Memory                                         : N/A\n    Max Clocks\n        Graphics                                       : 2100 MHz\n        SM                                             : 2100 MHz\n        Memory                                         : 6001 MHz\n        Video                                          : 1950 MHz\n    Max Customer Boost Clocks\n        Graphics                                       : N/A\n    Clock Policy\n        Auto Boost                                     : N/A\n        Auto Boost Default                             : N/A\n    DLA Clocks\n        Engine                                         : N/A\n        Max Engine                                     : N/A\n    Fabric\n        State                                          : N/A\n        Status                                         : N/A\n        CliqueId                                       : N/A\n        ClusterUUID                                    : N/A\n        Health\n            Summary                                    : N/A\n            Bandwidth                                  : N/A\n            Route Recovery in progress                 : N/A\n            Route Unhealthy                            : N/A\n            Access Timeout Recovery                    : N/A\n            Incorrect Configuration                    : N/A\n            Partition Assigned                         : N/A\n            Global Fabric Manager State                : N/A\n        Cliques                                        : \n    Processes                                          : None\n    Capabilities\n        EGM                                            : disabled",
+    "cuda": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2025 NVIDIA Corporation\nBuilt on Fri_Feb_21_20:42:46_Pacific_Standard_Time_2025\nCuda compilation tools, release 12.8, V12.8.93\nBuild cuda_12.8.r12.8/compiler.35583870_0",
+    "git_head": "51f2bf5eab6d0ee7c6ba035a77150b3b3b053924",
+    "git_status": "M BhramaEngine.cpp\n M BhramaEngine_cuda.cu\n M CMakeLists.txt\n M COMPATIBILITY.md\n M Readme.md\n M core/kv_cache/kv_cache_storage.hpp\n M core/weights/gguf.hpp\n M core/weights/projection_cache.hpp\n M core/weights/weight_stream.hpp\n M storage/bhrama_flash_kv/async_io.cpp\n M storage/bhrama_flash_kv/async_io.hpp\n M storage/bhrama_flash_kv/flash_kv.cpp\n M storage/bhrama_flash_kv/flash_kv.hpp\n M storage/bhrama_flash_kv/prefetch_engine.cpp\n M storage/bhrama_flash_kv/prefetch_engine.hpp\n M storage/bhrama_flash_kv/ssd_backend.cpp\n M storage/bhrama_flash_kv/ssd_backend.hpp\n M tests/test_prefetch_engine.cpp\n?? benchmarks/adaptive_compare.py\n?? benchmarks/adaptive_summary.py\n?? benchmarks/flash_256_32.json\n?? benchmarks/flash_640_16.json\n?? benchmarks/flash_640_48.json\n?? benchmarks/flash_adaptive_v2.jsonl\n?? benchmarks/flash_compare.md\n?? benchmarks/flash_compare.py\n?? benchmarks/flashweight_1_0.jsonl\n?? benchmarks/flashweight_baseline.txt\n?? benchmarks/flashweight_compare.py\n?? benchmarks/flashweight_summary.py\n?? benchmarks/fw11.py\n?? benchmarks/fw11_baseline.jsonl\n?? benchmarks/fw11_candidate.jsonl\n?? benchmarks/fw11_experts.jsonl\n?? benchmarks/fw11_experts.py\n?? benchmarks/fw11_fallback.jsonl\n?? benchmarks/fw11_final.jsonl\n?? benchmarks/fw11_modes.jsonl\n?? benchmarks/fw11_paired.jsonl\n?? benchmarks/fw11_pilot.jsonl\n?? benchmarks/fw11_pressure.jsonl\n?? benchmarks/fw11_stress.jsonl\n?? benchmarks/fw11_summary.py\n?? benchmarks/fw11_to_v10.patch\n?? benchmarks/fw11_validation.txt\n?? benchmarks/fw12_cpu_reference.txt\n?? benchmarks/fw12_dense.jsonl\n?? benchmarks/fw12_dense_disk.jsonl\n?? benchmarks/fw12_direct_read.py\n?? benchmarks/fw12_disk.ps1\n?? benchmarks/fw12_qwen3_direct_read.json\n?? benchmarks/fw12_qwen3_final.jsonl\n?? benchmarks/fw12_qwen3_moe.jsonl\n?? benchmarks/fw12_qwen3_paired.jsonl\n?? benchmarks/fw12_qwen_dense.jsonl\n?? benchmarks/fw12_repro_smoke.jsonl\n?? benchmarks/fw12_run.py\n?? benchmarks/fw12_summary.py\n?? benchmarks/hybrid_local.json\n?? benchmarks/hybrid_local.py\n?? benchmarks/llamacpp_comparison/\n?? benchmarks/mixtral_8x7b_results.jsonl\n?? benchmarks/mixtral_8x7b_results.md\n?? benchmarks/mtp_hybrid.json\n?? benchmarks/mtp_hybrid.md\n?? benchmarks/mtp_hybrid.py\n?? benchmarks/v13/\n?? core/memory/stream_budget.hpp\n?? core/native/\n?? core/weights/flash_weight.hpp\n?? core/weights/flash_weight_cuda.hpp\n?? core/weights/io_metrics.hpp\n?? docs/architecture_registry/HYBRID_EXPERTS.md\n?? docs/architecture_registry/NATIVE_CPU_PREVIEW.md\n?? docs/v13/\n?? documentation/\n?? storage/bhrama_flash_kv/adaptive.hpp\n?? tests/native_hybrid.py\n?? tests/native_reference.py\n?? tests/native_vision.py\n?? tests/test_flash_weight.cpp\n?? tests/test_native_packed.cpp\n?? tmp/",
+    "llama_commit": "868803eb50d0c014f8c68a6ab94a877e90920416",
+    "executables": {
+      "D:\\all project\\Projects\\AI projects\\BrahmaDesk\\BrahmaDesk-Phase1-Starter\\Main\\engine\\build\\comparison-harness\\Release\\bhrama_comparison.exe": "a2e8fe0072cdb7a5a9efc3c93b54e234adaf8d90a2a4c18e5ee9993df6babed2",
+      "D:\\all project\\Projects\\AI projects\\BrahmaDesk\\BrahmaDesk-Phase1-Starter\\Main\\engine\\build\\llama-cuda\\bin\\Release\\llama_harness.exe": "f0065451ccb1e3e311934ac5a1649b270284e267d35b817dc4d11eb6c2c2d13c"
+    },
+    "prompt": "Benchmark the following task using the evidence provided in the source material. Explain the main observations, identify possible limitations, and give practical recommendations. Organize the response in a clear numbered list with a short explanation for each item. Consider the effects of limited memory, data transfer, scheduling, and repeated access to stored data. Discuss how a system can maintain reliable performance while sharing resources among several components. Include concrete examples and explain the tradeoffs in plain language. Continue the list until you have provided at least twenty useful observations. Use complete sentences and avoid repeating the same point. Focus on measurable outcomes and explain how to verify each recommendation under realistic operating conditions.",
+    "preset": "full",
+    "configs": {
+      "max_gpu": [
+        3072,
+        42
+      ]
+    },
+    "pairs": 1,
+    "warmups": 1,
+    "seed": 14012,
+    "threads": 6,
+    "context": 256,
+    "output_tokens": 64,
+    "gpu_monitor_error": null
+  },
+  "run_count": 4,
+  "failures": [],
+  "summary": {
+    "max_gpu": {
+      "bhrama": {
+        "prefill_tps": {
+          "n": 1,
+          "mean": 3.3258137286496936,
+          "median": 3.3258137286496936,
+          "sd": null,
+          "min": 3.3258137286496936,
+          "max": 3.3258137286496936,
+          "p90": 3.3258137286496936,
+          "p95": 3.3258137286496936
+        },
+        "decode_tps": {
+          "n": 1,
+          "mean": 2.7356573393778336,
+          "median": 2.7356573393778336,
+          "sd": null,
+          "min": 2.7356573393778336,
+          "max": 2.7356573393778336,
+          "p90": 2.7356573393778336,
+          "p95": 2.7356573393778336
+        },
+        "ttft_s": {
+          "n": 1,
+          "mean": 38.7879,
+          "median": 38.7879,
+          "sd": null,
+          "min": 38.7879,
+          "max": 38.7879,
+          "p90": 38.7879,
+          "p95": 38.7879
+        },
+        "token_p90_ms": {
+          "n": 1,
+          "mean": 479.9028000000001,
+          "median": 479.9028000000001,
+          "sd": null,
+          "min": 479.9028000000001,
+          "max": 479.9028000000001,
+          "p90": 479.9028000000001,
+          "p95": 479.9028000000001
+        },
+        "token_p50_ms": {
+          "n": 1,
+          "mean": 347.058,
+          "median": 347.058,
+          "sd": null,
+          "min": 347.058,
+          "max": 347.058,
+          "p90": 347.058,
+          "p95": 347.058
+        },
+        "token_p95_ms": {
+          "n": 1,
+          "mean": 496.4798,
+          "median": 496.4798,
+          "sd": null,
+          "min": 496.4798,
+          "max": 496.4798,
+          "p90": 496.4798,
+          "p95": 496.4798
+        },
+        "generation_s": {
+          "n": 1,
+          "mean": 23.0292,
+          "median": 23.0292,
+          "sd": null,
+          "min": 23.0292,
+          "max": 23.0292,
+          "p90": 23.0292,
+          "p95": 23.0292
+        },
+        "wall_s": {
+          "n": 1,
+          "mean": 62.49936480000906,
+          "median": 62.49936480000906,
+          "sd": null,
+          "min": 62.49936480000906,
+          "max": 62.49936480000906,
+          "p90": 62.49936480000906,
+          "p95": 62.49936480000906
+        },
+        "input_tokens": {
+          "n": 1,
+          "mean": 129.0,
+          "median": 129.0,
+          "sd": null,
+          "min": 129.0,
+          "max": 129.0,
+          "p90": 129.0,
+          "p95": 129.0
+        },
+        "output_tokens": {
+          "n": 1,
+          "mean": 64.0,
+          "median": 64.0,
+          "sd": null,
+          "min": 64.0,
+          "max": 64.0,
+          "p90": 64.0,
+          "p95": 64.0
+        },
+        "peak_rss_mib": {
+          "n": 1,
+          "mean": 1631.98828125,
+          "median": 1631.98828125,
+          "sd": null,
+          "min": 1631.98828125,
+          "max": 1631.98828125,
+          "p90": 1631.98828125,
+          "p95": 1631.98828125
+        },
+        "peak_private_mib": {
+          "n": 1,
+          "mean": 4825.10546875,
+          "median": 4825.10546875,
+          "sd": null,
+          "min": 4825.10546875,
+          "max": 4825.10546875,
+          "p90": 4825.10546875,
+          "p95": 4825.10546875
+        },
+        "peak_system_used_mib": {
+          "n": 1,
+          "mean": 18415.0859375,
+          "median": 18415.0859375,
+          "sd": null,
+          "min": 18415.0859375,
+          "max": 18415.0859375,
+          "p90": 18415.0859375,
+          "p95": 18415.0859375
+        },
+        "peak_gpu_used_mib": {
+          "n": 1,
+          "mean": 4088.52734375,
+          "median": 4088.52734375,
+          "sd": null,
+          "min": 4088.52734375,
+          "max": 4088.52734375,
+          "p90": 4088.52734375,
+          "p95": 4088.52734375
+        },
+        "gpu_util_mean": {
+          "n": 1,
+          "mean": 31.489626556016596,
+          "median": 31.489626556016596,
+          "sd": null,
+          "min": 31.489626556016596,
+          "max": 31.489626556016596,
+          "p90": 31.489626556016596,
+          "p95": 31.489626556016596
+        },
+        "gpu_temp_max_c": {
+          "n": 1,
+          "mean": 79.0,
+          "median": 79.0,
+          "sd": null,
+          "min": 79.0,
+          "max": 79.0,
+          "p90": 79.0,
+          "p95": 79.0
+        },
+        "gpu_power_mean_w": {
+          "n": 1,
+          "mean": 15.184265560165976,
+          "median": 15.184265560165976,
+          "sd": null,
+          "min": 15.184265560165976,
+          "max": 15.184265560165976,
+          "p90": 15.184265560165976,
+          "p95": 15.184265560165976
+        },
+        "physical_disk_read_gib": {
+          "n": 1,
+          "mean": 0.11711549758911133,
+          "median": 0.11711549758911133,
+          "sd": null,
+          "min": 0.11711549758911133,
+          "max": 0.11711549758911133,
+          "p90": 0.11711549758911133,
+          "p95": 0.11711549758911133
+        },
+        "gpu_weight_mib": {
+          "n": 1,
+          "mean": 3063.8671875,
+          "median": 3063.8671875,
+          "sd": null,
+          "min": 3063.8671875,
+          "max": 3063.8671875,
+          "p90": 3063.8671875,
+          "p95": 3063.8671875
+        },
+        "cpu_mapped_mib": null,
+        "host_cache_mib": {
+          "n": 1,
+          "mean": 511.91015625,
+          "median": 511.91015625,
+          "sd": null,
+          "min": 511.91015625,
+          "max": 511.91015625,
+          "p90": 511.91015625,
+          "p95": 511.91015625
+        },
+        "pinned_mib": {
+          "n": 1,
+          "mean": 8.0,
+          "median": 8.0,
+          "sd": null,
+          "min": 8.0,
+          "max": 8.0,
+          "p90": 8.0,
+          "p95": 8.0
+        },
+        "kv_vram_mib": {
+          "n": 1,
+          "mean": 36.0,
+          "median": 36.0,
+          "sd": null,
+          "min": 36.0,
+          "max": 36.0,
+          "p90": 36.0,
+          "p95": 36.0
+        },
+        "kv_ram_mib": {
+          "n": 1,
+          "mean": 0.0,
+          "median": 0.0,
+          "sd": null,
+          "min": 0.0,
+          "max": 0.0,
+          "p90": 0.0,
+          "p95": 0.0
+        },
+        "logical_weight_gib": {
+          "n": 1,
+          "mean": 78.20789337158203,
+          "median": 78.20789337158203,
+          "sd": null,
+          "min": 78.20789337158203,
+          "max": 78.20789337158203,
+          "p90": 78.20789337158203,
+          "p95": 78.20789337158203
+        },
+        "h2d_weight_gib": {
+          "n": 1,
+          "mean": 76.92146301269531,
+          "median": 76.92146301269531,
+          "sd": null,
+          "min": 76.92146301269531,
+          "max": 76.92146301269531,
+          "p90": 76.92146301269531,
+          "p95": 76.92146301269531
+        },
+        "file_read_p50_ms": {
+          "n": 1,
+          "mean": 0.2238,
+          "median": 0.2238,
+          "sd": null,
+          "min": 0.2238,
+          "max": 0.2238,
+          "p90": 0.2238,
+          "p95": 0.2238
+        },
+        "file_read_p95_ms": {
+          "n": 1,
+          "mean": 0.361039,
+          "median": 0.361039,
+          "sd": null,
+          "min": 0.361039,
+          "max": 0.361039,
+          "p90": 0.361039,
+          "p95": 0.361039
+        },
+        "queue_p95_ms": {
+          "n": 1,
+          "mean": 0.0259087,
+          "median": 0.0259087,
+          "sd": null,
+          "min": 0.0259087,
+          "max": 0.0259087,
+          "p90": 0.0259087,
+          "p95": 0.0259087
+        },
+        "read_wait_p95_ms": {
+          "n": 1,
+          "mean": 0.377067,
+          "median": 0.377067,
+          "sd": null,
+          "min": 0.377067,
+          "max": 0.377067,
+          "p90": 0.377067,
+          "p95": 0.377067
+        },
+        "expert_p95_ms": {
+          "n": 1,
+          "mean": 1.51127,
+          "median": 1.51127,
+          "sd": null,
+          "min": 1.51127,
+          "max": 1.51127,
+          "p90": 1.51127,
+          "p95": 1.51127
+        },
+        "host_hits": {
+          "n": 1,
+          "mean": 97.0,
+          "median": 97.0,
+          "sd": null,
+          "min": 97.0,
+          "max": 97.0,
+          "p90": 97.0,
+          "p95": 97.0
+        },
+        "host_misses": {
+          "n": 1,
+          "mean": 1304.0,
+          "median": 1304.0,
+          "sd": null,
+          "min": 1304.0,
+          "max": 1304.0,
+          "p90": 1304.0,
+          "p95": 1304.0
+        },
+        "host_evictions": {
+          "n": 1,
+          "mean": 750.0,
+          "median": 750.0,
+          "sd": null,
+          "min": 750.0,
+          "max": 750.0,
+          "p90": 750.0,
+          "p95": 750.0
+        },
+        "gpu_hit_ratio": {
+          "n": 1,
+          "mean": 0.612788,
+          "median": 0.612788,
+          "sd": null,
+          "min": 0.612788,
+          "max": 0.612788,
+          "p90": 0.612788,
+          "p95": 0.612788
+        },
+        "gpu_evictions": {
+          "n": 1,
+          "mean": 59931.0,
+          "median": 59931.0,
+          "sd": null,
+          "min": 59931.0,
+          "max": 59931.0,
+          "p90": 59931.0,
+          "p95": 59931.0
+        },
+        "weight_gap_ms": {
+          "n": 1,
+          "mean": 8562.78,
+          "median": 8562.78,
+          "sd": null,
+          "min": 8562.78,
+          "max": 8562.78,
+          "p90": 8562.78,
+          "p95": 8562.78
+        },
+        "copy_ms": {
+          "n": 1,
+          "mean": 9076.72,
+          "median": 9076.72,
+          "sd": null,
+          "min": 9076.72,
+          "max": 9076.72,
+          "p90": 9076.72,
+          "p95": 9076.72
+        },
+        "gemv_ms": {
+          "n": 1,
+          "mean": 6917.16,
+          "median": 6917.16,
+          "sd": null,
+          "min": 6917.16,
+          "max": 6917.16,
+          "p90": 6917.16,
+          "p95": 6917.16
+        },
+        "overlap_ms": {
+          "n": 1,
+          "mean": 20.2943,
+          "median": 20.2943,
+          "sd": null,
+          "min": 20.2943,
+          "max": 20.2943,
+          "p90": 20.2943,
+          "p95": 20.2943
+        }
+      },
+      "llama": {
+        "prefill_tps": {
+          "n": 1,
+          "mean": 9.782138876039825,
+          "median": 9.782138876039825,
+          "sd": null,
+          "min": 9.782138876039825,
+          "max": 9.782138876039825,
+          "p90": 9.782138876039825,
+          "p95": 9.782138876039825
+        },
+        "decode_tps": {
+          "n": 1,
+          "mean": 15.680925523070872,
+          "median": 15.680925523070872,
+          "sd": null,
+          "min": 15.680925523070872,
+          "max": 15.680925523070872,
+          "p90": 15.680925523070872,
+          "p95": 15.680925523070872
+        },
+        "ttft_s": {
+          "n": 1,
+          "mean": 13.1878,
+          "median": 13.1878,
+          "sd": null,
+          "min": 13.1878,
+          "max": 13.1878,
+          "p90": 13.1878,
+          "p95": 13.1878
+        },
+        "token_p90_ms": {
+          "n": 1,
+          "mean": 94.30486,
+          "median": 94.30486,
+          "sd": null,
+          "min": 94.30486,
+          "max": 94.30486,
+          "p90": 94.30486,
+          "p95": 94.30486
+        },
+        "token_p50_ms": {
+          "n": 1,
+          "mean": 54.5738,
+          "median": 54.5738,
+          "sd": null,
+          "min": 54.5738,
+          "max": 54.5738,
+          "p90": 54.5738,
+          "p95": 54.5738
+        },
+        "token_p95_ms": {
+          "n": 1,
+          "mean": 116.26619999999998,
+          "median": 116.26619999999998,
+          "sd": null,
+          "min": 116.26619999999998,
+          "max": 116.26619999999998,
+          "p90": 116.26619999999998,
+          "p95": 116.26619999999998
+        },
+        "generation_s": {
+          "n": 1,
+          "mean": 4.01762,
+          "median": 4.01762,
+          "sd": null,
+          "min": 4.01762,
+          "max": 4.01762,
+          "p90": 4.01762,
+          "p95": 4.01762
+        },
+        "wall_s": {
+          "n": 1,
+          "mean": 26.05971370000043,
+          "median": 26.05971370000043,
+          "sd": null,
+          "min": 26.05971370000043,
+          "max": 26.05971370000043,
+          "p90": 26.05971370000043,
+          "p95": 26.05971370000043
+        },
+        "input_tokens": {
+          "n": 1,
+          "mean": 129.0,
+          "median": 129.0,
+          "sd": null,
+          "min": 129.0,
+          "max": 129.0,
+          "p90": 129.0,
+          "p95": 129.0
+        },
+        "output_tokens": {
+          "n": 1,
+          "mean": 64.0,
+          "median": 64.0,
+          "sd": null,
+          "min": 64.0,
+          "max": 64.0,
+          "p90": 64.0,
+          "p95": 64.0
+        },
+        "peak_rss_mib": {
+          "n": 1,
+          "mean": 12905.21875,
+          "median": 12905.21875,
+          "sd": null,
+          "min": 12905.21875,
+          "max": 12905.21875,
+          "p90": 12905.21875,
+          "p95": 12905.21875
+        },
+        "peak_private_mib": {
+          "n": 1,
+          "mean": 4270.9140625,
+          "median": 4270.9140625,
+          "sd": null,
+          "min": 4270.9140625,
+          "max": 4270.9140625,
+          "p90": 4270.9140625,
+          "p95": 4270.9140625
+        },
+        "peak_system_used_mib": {
+          "n": 1,
+          "mean": 28654.83203125,
+          "median": 28654.83203125,
+          "sd": null,
+          "min": 28654.83203125,
+          "max": 28654.83203125,
+          "p90": 28654.83203125,
+          "p95": 28654.83203125
+        },
+        "peak_gpu_used_mib": {
+          "n": 1,
+          "mean": 3548.52734375,
+          "median": 3548.52734375,
+          "sd": null,
+          "min": 3548.52734375,
+          "max": 3548.52734375,
+          "p90": 3548.52734375,
+          "p95": 3548.52734375
+        },
+        "gpu_util_mean": {
+          "n": 1,
+          "mean": 19.32,
+          "median": 19.32,
+          "sd": null,
+          "min": 19.32,
+          "max": 19.32,
+          "p90": 19.32,
+          "p95": 19.32
+        },
+        "gpu_temp_max_c": {
+          "n": 1,
+          "mean": 78.0,
+          "median": 78.0,
+          "sd": null,
+          "min": 78.0,
+          "max": 78.0,
+          "p90": 78.0,
+          "p95": 78.0
+        },
+        "gpu_power_mean_w": {
+          "n": 1,
+          "mean": 12.31822,
+          "median": 12.31822,
+          "sd": null,
+          "min": 12.31822,
+          "max": 12.31822,
+          "p90": 12.31822,
+          "p95": 12.31822
+        },
+        "physical_disk_read_gib": {
+          "n": 1,
+          "mean": 10.981581687927246,
+          "median": 10.981581687927246,
+          "sd": null,
+          "min": 10.981581687927246,
+          "max": 10.981581687927246,
+          "p90": 10.981581687927246,
+          "p95": 10.981581687927246
+        },
+        "gpu_weight_mib": {
+          "n": 1,
+          "mean": 3097.42,
+          "median": 3097.42,
+          "sd": null,
+          "min": 3097.42,
+          "max": 3097.42,
+          "p90": 3097.42,
+          "p95": 3097.42
+        },
+        "cpu_mapped_mib": {
+          "n": 1,
+          "mean": 14665.92,
+          "median": 14665.92,
+          "sd": null,
+          "min": 14665.92,
+          "max": 14665.92,
+          "p90": 14665.92,
+          "p95": 14665.92
+        },
+        "host_cache_mib": null,
+        "pinned_mib": null,
+        "kv_vram_mib": null,
+        "kv_ram_mib": null,
+        "logical_weight_gib": null,
+        "h2d_weight_gib": null,
+        "file_read_p50_ms": null,
+        "file_read_p95_ms": null,
+        "queue_p95_ms": null,
+        "read_wait_p95_ms": null,
+        "expert_p95_ms": null,
+        "host_hits": null,
+        "host_misses": null,
+        "host_evictions": null,
+        "gpu_hit_ratio": null,
+        "gpu_evictions": null,
+        "weight_gap_ms": null,
+        "copy_ms": null,
+        "gemv_ms": null,
+        "overlap_ms": null
+      }
+    }
+  },
+  "paired": {
+    "max_gpu": {
+      "records": [
+        {
+          "pair": 0,
+          "ratio": 0.17445764507668526,
+          "percent": -82.55423549233147,
+          "first_token_difference": 11,
+          "identical_ids": false
+        }
+      ],
+      "ratio": {
+        "n": 1,
+        "mean": 0.17445764507668526,
+        "median": 0.17445764507668526,
+        "sd": null,
+        "min": 0.17445764507668526,
+        "max": 0.17445764507668526,
+        "p90": 0.17445764507668526,
+        "p95": 0.17445764507668526
+      },
+      "median_ratio_bootstrap_95": null
+    }
+  }
+}
