@@ -1,6 +1,7 @@
 #include "moe_router.hpp"
 
 #include <limits>
+#include <chrono>
 
 namespace bhrama::moe {
 namespace {
@@ -26,7 +27,8 @@ bool calculate_router_scores(
     std::span<const float> router_bias,
     RouterScores& result,
     std::string& error,
-    const RouterRows& parallel_rows) {
+    const RouterRows& parallel_rows,
+    const RouterRows& parallel_experts) {
     error.clear();
     if (!validate_moe_config(config, error)) return false;
 
@@ -53,11 +55,10 @@ bool calculate_router_scores(
     result.logits.resize(expected_score_count);
     result.scores.resize(expected_score_count);
 
-    auto project = [&](std::size_t first, std::size_t end) {
-      for (std::size_t token = first; token < end; ++token) {
+    auto dot_range = [&](std::size_t token, std::size_t first, std::size_t end) {
         const std::size_t input_row = token * config.hidden_size;
         const std::size_t score_row = token * config.num_experts;
-        for (std::size_t expert = 0; expert < config.num_experts; ++expert) {
+        for (std::size_t expert = first; expert < end; ++expert) {
             const std::size_t weight_row = expert * config.hidden_size;
             float accumulator = router_bias.empty() ? 0.0f : router_bias[expert];
             for (std::size_t column = 0; column < config.hidden_size; ++column) {
@@ -65,9 +66,14 @@ bool calculate_router_scores(
             }
             result.logits[score_row + expert] = accumulator;
         }
-      }
     };
-    if (parallel_rows) parallel_rows(project);
+    auto project = [&](std::size_t first, std::size_t end) {
+        for (std::size_t token=first; token<end; ++token)
+            dot_range(token,0,config.num_experts);
+    };
+    if (parallel_experts && token_count==1)
+        parallel_experts([&](std::size_t first,std::size_t end) { dot_range(0,first,end); });
+    else if (parallel_rows) parallel_rows(project);
     else project(0,token_count);
     for (std::size_t token = 0; token < token_count; ++token) {
         const std::size_t score_row = token * config.num_experts;
@@ -89,7 +95,9 @@ bool route_moe(
     RoutingResult& result,
     RoutingScratch& scratch,
     std::string& error,
-    const RouterRows& parallel_rows) {
+    const RouterRows& parallel_rows,
+    double* selection_ms,
+    const RouterRows& parallel_experts) {
     error.clear();
     if (!validate_moe_config(config, error)) return false;
 
@@ -102,10 +110,13 @@ bool route_moe(
     }
 
     if (!calculate_router_scores(
-            config, hidden_states, token_count, router_weights, router_bias, result.router, error, parallel_rows)) {
+            config, hidden_states, token_count, router_weights, router_bias, result.router, error,
+            parallel_rows, parallel_experts)) {
         return false;
     }
 
+    using Clock = std::chrono::steady_clock;
+    auto started = selection_ms ? Clock::now() : Clock::time_point{};
     result.token_count = token_count;
     result.expert_count = config.num_experts;
     result.experts_per_token = config.experts_per_token;
@@ -142,6 +153,7 @@ bool route_moe(
         }
     }
     result.token_offsets[token_count] = route_count;
+    if (selection_ms) *selection_ms += std::chrono::duration<double,std::milli>(Clock::now()-started).count();
     return true;
 }
 

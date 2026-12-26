@@ -36,6 +36,28 @@ bool packed_expert_parity(int type, int block_bytes) {
     for (int i = 0; ok && i < count; ++i)
         ok = bhrama_cuda::matmul_vec_device(w,type,rows,cols,stride,x+i*cols,y+i*rows);
     ok = ok && bhrama_cuda::download(single.data(),y,single.size()) && grouped == single;
+    // Z slices must handle distinct addresses and preserve the original row
+    // reduction for both shared gate/up input and per-expert down input.
+    constexpr int experts=8;
+    bhrama_cuda::ExpertMatrices tables{};
+    std::vector<unsigned char> bank;
+    for (int i=0;i<experts;++i) {
+        std::rotate(weights.begin(),weights.begin()+stride,weights.end());
+        bank.insert(bank.end(),weights.begin(),weights.end());
+    }
+    auto base=static_cast<unsigned char*>(bhrama_cuda::alloc_and_upload(bank.data(),bank.size()));
+    ok = ok && base;
+    for(int i=0;ok && i<experts;++i) tables.weights[i]=base+i*weights.size();
+    for (bool shared : {false,true}) {
+        ok = ok && bhrama_cuda::routed_gemv_device(tables,experts,type,rows,cols,stride,x,y,shared)
+                && bhrama_cuda::download(grouped.data(),y,experts*rows);
+        for (int i=0; ok && i<experts; ++i)
+            ok=bhrama_cuda::matmul_vec_device(tables.weights[i],type,rows,cols,stride,x+(shared?0:i*cols),y+i*rows);
+        ok = ok && bhrama_cuda::download(single.data(),y,experts*rows)
+                && std::equal(grouped.begin(),grouped.begin()+experts*rows,single.begin());
+    }
+    ok=ok && !bhrama_cuda::routed_gemv_device(tables,9,type,rows,cols,stride,x,y,true);
+    bhrama_cuda::free_device(base);
     bhrama_cuda::free_device(w);
     bhrama_cuda::free_device(x);
     bhrama_cuda::free_device(y);

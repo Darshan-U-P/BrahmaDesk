@@ -178,8 +178,8 @@ __global__ void q5_zero_prompt(const uint8_t* weights, int64_t rows, int64_t col
 }
 
 // One warp (32 threads) computes one output row.
-template <int WARPS_PER_BLOCK, int TILE=1>
-__global__ void kernel_gemv(
+template <int WARPS_PER_BLOCK, int TILE>
+__device__ __forceinline__ void gemv_body(
     const uint8_t* __restrict__ W,
     int ggml_type,
     int64_t rows,
@@ -326,6 +326,30 @@ __global__ void kernel_gemv(
         float result = warp_reduce_sum(sums[j]);
         if (!lane && first+j < batch) out[(first+j)*rows+row] = result;
     }
+}
+
+template <int WARPS_PER_BLOCK, int TILE=1>
+__global__ void kernel_gemv(const uint8_t* W, int type, int64_t rows, int64_t cols,
+                            size_t stride, const float* x, float* out, int batch=1) {
+    gemv_body<WARPS_PER_BLOCK,TILE>(W,type,rows,cols,stride,x,out,batch);
+}
+
+// Each Z slice runs the same single-token reduction as kernel_gemv.
+__global__ void routed_gemv(ExpertMatrices matrices, int type, int rows, int cols,
+                            size_t stride, const float* x, float* out, bool shared_input) {
+    const size_t i = blockIdx.z;
+    gemv_body<4,1>(static_cast<const uint8_t*>(matrices.weights[i]),type,rows,cols,stride,
+                   x+(shared_input ? 0 : i*cols),out+i*rows,1);
+}
+
+bool routed_gemv_device(const ExpertMatrices& matrices, int count, int type, int rows, int cols,
+                        size_t stride, const float* input, float* output, bool shared_input) {
+    if (count < 1 || count > 8 || !input || !output || !stride || rows <= 0 || cols <= 0 ||
+        !supports_ggml_type(type)) return false;
+    for (int i=0; i<count; ++i) if (!matrices.weights[i]) return false;
+    Sample sample;
+    routed_gemv<<<dim3((rows+3)/4,1,count),128>>>(matrices,type,rows,cols,stride,input,output,shared_input);
+    return cudaGetLastError()==cudaSuccess;
 }
 
 bool init(size_t* free_bytes_out, size_t* total_bytes_out, char* device_name_out, size_t name_cap) {

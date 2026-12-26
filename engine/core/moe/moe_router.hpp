@@ -26,7 +26,8 @@ bool calculate_router_scores(
     std::span<const float> router_bias,
     RouterScores& result,
     std::string& error,
-    const RouterRows& parallel_rows = {});
+    const RouterRows& parallel_rows = {},
+    const RouterRows& parallel_experts = {});
 
 // Architecture-neutral CPU reference routing from configured scores to stable top-K routes.
 // The caller can retain result and scratch across calls to reuse vector capacity.
@@ -39,6 +40,8 @@ bool route_moe(
     RoutingResult& result,
     RoutingScratch& scratch,
     std::string& error,
-    const RouterRows& parallel_rows = {});
+    const RouterRows& parallel_rows = {},
+    double* selection_ms = nullptr,
+    const RouterRows& parallel_experts = {});
 
 } // namespace bhrama::moe

@@ -305,7 +305,28 @@ static void test_invalid_inputs() {
     REQUIRE(!calculate_router_scores(config, input, 1, bad_weights, {}, result.router, error));
 }
 
+static void test_decode_expert_partition() {
+    auto config=qwen_config(128,8,2);
+    std::vector<float> input{0.5f,-0.25f}, weights(256);
+    for (size_t i=0; i<weights.size(); ++i) weights[i]=float(i%19)-9.f;
+    RoutingResult serial, split;
+    RoutingScratch scratch;
+    std::string error;
+    REQUIRE(route_moe(config,input,1,weights,{},serial,scratch,error));
+    bool invoked=false;
+    RouterRows ranges=[&](const auto& dot) {
+        invoked=true;
+        dot(73,128);
+        dot(0,73);
+    };
+    REQUIRE(route_moe(config,input,1,weights,{},split,scratch,error,{},nullptr,ranges));
+    REQUIRE(invoked && split.router.logits==serial.router.logits);
+    REQUIRE(split.expert_indices==serial.expert_indices);
+    REQUIRE(split.routing_weights==serial.routing_weights);
+}
+
 int main() {
+    test_decode_expert_partition();
     test_configuration_validation();
     test_top_k();
     test_projection_and_softmax();

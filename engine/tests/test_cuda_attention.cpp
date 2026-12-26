@@ -171,6 +171,15 @@ static bool run_case(const Case& c, int block_tokens, double& max_abs, double& m
             assert(gpu.run(q.data(),device_ptrs.data(),n_blocks,c.context,shared.data(),
                            nullptr,nullptr,nullptr,batch,nullptr,nullptr,0,true));
             assert(baseline == shared);
+            if (batch == 1) {
+                AttentionTiming detail{};
+                detail.detail=true;
+                assert(gpu.run(q.data(),device_ptrs.data(),n_blocks,c.context,shared.data(),
+                               &detail,nullptr,nullptr,batch,nullptr,nullptr,0,true));
+                assert(baseline == shared);
+                assert(detail.score_ms >= 0 && detail.score_ms <= detail.kernel_ms + 0.001);
+                assert(detail.softmax_cycles > 0 && detail.aggregation_cycles > 0);
+            }
         }
     }
     if (n_blocks>=3) {

@@ -142,7 +142,16 @@ inline void route_and_dispatch(Weights &a, const S &p, int layer, const V &x, si
     S err;
     moe::RouterRows executor;
     if (parallel) executor = [&](const auto &project) { a.pool.parallel_for(rows, project); };
-    if (!moe::route_moe(c, x, rows, w, {}, routes, scratch, err, executor)) throw std::runtime_error(err);
+    moe::RouterRows experts;
+    if (a.parallel_decode_router && rows==1)
+        experts = [&](const auto &project) { a.pool.parallel_for(e, project); };
+    auto detail = a.timing.decode_detail ? &a.timing.per_layer[layer] : nullptr;
+    if (!moe::route_moe(c, x, rows, w, {}, routes, scratch, err, executor,
+                        detail ? &detail->selection : nullptr,experts)) throw std::runtime_error(err);
+    if (detail) {
+        detail->selected += routes.expert_indices.size();
+        detail->route.assign(routes.expert_indices.begin(),routes.expert_indices.end());
+    }
     a.timing.stop(a.timing.router,start);
     a.timing.stop_layer(layer,Weights::Timings::LayerField::router,start);
     start=a.timing.start();
@@ -207,8 +216,21 @@ inline V feed(Weights &a, S p, int layer, const V &x, moe::StreamedExperts *stre
         if (hybrid) {
             auto start=a.timing.start();
             hybrid->observe(layer, std::vector<int>(routes.expert_indices.begin(),routes.expert_indices.end()));
-            for (auto slot : plan.route_slots)
-                add(out, hybrid->execute(layer,routes.expert_indices[slot],x), routes.routing_weights[slot]);
+            std::array<int,8> offsets;
+            const bool group=hybrid->grouped_decode_enabled() && plan.route_slots.size()<=offsets.size();
+            if (group) hybrid->run_resident(layer,x,plan.route_slots,routes.expert_indices,offsets);
+            for (size_t j=0;j<plan.route_slots.size();++j) {
+                auto slot=plan.route_slots[j];
+                bool ready=group && offsets[j]>=0;
+                V single;
+                if (!ready) single=hybrid->execute(layer,routes.expert_indices[slot],x);
+                auto tick=a.timing.decode_detail ? weights::clock_ms() : 0;
+                if (ready) {
+                    auto values=hybrid->routed_row(offsets[j],x.size());
+                    for (size_t i=0;i<x.size();++i) out[i]+=routes.routing_weights[slot]*values[i];
+                } else add(out,single,routes.routing_weights[slot]);
+                if (tick) a.timing.stop(a.timing.per_layer[layer].combine,tick);
+            }
             a.timing.stop(a.timing.experts,start);
             return out;
         }

@@ -55,6 +55,7 @@ struct WeightEvent {
     }
 };
 struct TransferStats {
+    double gap = 0;
     double copy = 0, compute = 0, overlap = 0, blocked = 0, fence = 0, completion = 0;
     size_t stalls = 0, peak = 0;
 };
@@ -116,6 +117,7 @@ class WeightPipeline {
             stats.overlap += std::max(0., std::min(b, last_compute_end_) - std::max(a, last_compute_start_));
         } else {
             stats.compute += b - a;
+            if (last_compute_end_ > 0) stats.gap += std::max(0., a - last_compute_end_);
             BhramaWeightPredictor::sample(predictor_.compute, b - a);
             last_compute_start_ = a;
             last_compute_end_ = b;

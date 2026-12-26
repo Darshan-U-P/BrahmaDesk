@@ -1,13 +1,13 @@
 <div align="center">
 
-<img src="https://raw.githubusercontent.com/Darshan-U-P/BrahmaDesk/v1.0.12/desktop/src/assets/lotus-3d.webp" width="112" alt="Animated Brahma Desk lotus">
+<img src="https://raw.githubusercontent.com/Darshan-U-P/BrahmaDesk/v1.0.14/desktop/src/assets/lotus-3d.webp" width="112" alt="Animated Brahma Desk lotus">
 
 # Brahma Desk
 
 **Chat with a local AI model, ask questions about files, and keep separate workspaces on your Windows PC.**
 
-[![Download Windows x64](https://img.shields.io/badge/Download-Windows_x64-6959cc?style=for-the-badge)](https://github.com/Darshan-U-P/BrahmaDesk/releases/download/v1.0.12/BrahmaDesk-Setup-1.0.12-Early-Access.exe)
-[![Early Access](https://img.shields.io/badge/Early_Access-v1.0.12-205a66?style=for-the-badge)](https://github.com/Darshan-U-P/BrahmaDesk/releases/tag/v1.0.12)
+[![Download Windows x64](https://img.shields.io/badge/Download-Windows_x64-6959cc?style=for-the-badge)](https://github.com/Darshan-U-P/BrahmaDesk/releases/download/v1.0.14/BrahmaDesk-Setup-1.0.14-Early-Access.exe)
+[![Early Access](https://img.shields.io/badge/Early_Access-v1.0.14-205a66?style=for-the-badge)](https://github.com/Darshan-U-P/BrahmaDesk/releases/tag/v1.0.14)
 
 [Quick start](#quick-start) · [Working with files](#working-with-files) · [Engine benchmarks](#engine-benchmarks) · [Build from source](#build-from-source)
 
@@ -17,7 +17,7 @@
 
 ## Quick start
 
-1. **Install Brahma Desk.** Download the [Windows x64 installer](https://github.com/Darshan-U-P/BrahmaDesk/releases/download/v1.0.12/BrahmaDesk-Setup-1.0.12-Early-Access.exe) and choose an installation folder. The Early Access installer is unsigned. [SHA-256 checksums](https://github.com/Darshan-U-P/BrahmaDesk/releases/download/v1.0.12/SHA256SUMS.txt) are available for verification.
+1. **Install Brahma Desk.** Download the [Windows x64 installer](https://github.com/Darshan-U-P/BrahmaDesk/releases/download/v1.0.14/BrahmaDesk-Setup-1.0.14-Early-Access.exe) and choose an installation folder. The Early Access installer is unsigned. [SHA-256 checksums](https://github.com/Darshan-U-P/BrahmaDesk/releases/download/v1.0.14/SHA256SUMS.txt) are available for verification.
 2. **Open Model Setup.** Choose a folder for model files. Select a compatible local GGUF or download a model from the catalog. The installer includes the native engine. Model weights are separate.
 3. **Start a chat.** Try **Qwen2.5 3B Instruct** for everyday questions or **Qwen2.5 0.5B** for a smaller download. Leave inference placement on **Automatic** for your first run, then validate the model and open **Chat**.
 
@@ -64,7 +64,7 @@ Inference runs on your PC. Chat history and profile data are stored locally in S
 
 ² VRAM samples include the desktop and other GPU activity. No SSD transfers occurred in this test.
 
-[Method and results](https://github.com/Darshan-U-P/BrahmaDesk/blob/v1.0.12/engine/benchmarks/step9_gpu_resident_kv_report.md) · [Raw requests and measurements](https://github.com/Darshan-U-P/BrahmaDesk/tree/v1.0.12/engine/benchmarks/step9_runs/20261217_024416)
+[Method and results](https://github.com/Darshan-U-P/BrahmaDesk/blob/v1.0.14/engine/benchmarks/step9_gpu_resident_kv_report.md) · [Raw requests and measurements](https://github.com/Darshan-U-P/BrahmaDesk/tree/v1.0.14/engine/benchmarks/step9_runs/20261217_024416)
 
 <details>
 <summary><strong>Long prompts · How much does batched prefill help?</strong></summary>
@@ -80,7 +80,7 @@ Prefill is the time the engine spends reading new prompt tokens before it starts
 
 This separate experiment used the same model with 12 streamed output tokens, prefetch off and a 640 MiB KV budget. Each length had one extension followed by four cache hits. Prefill times reflect the single extension. Decode averages include all five requests. The sequential baseline came from an earlier run, and laptop thermals were uncontrolled.
 
-[Prefill report](https://github.com/Darshan-U-P/BrahmaDesk/blob/v1.0.12/engine/benchmarks/step11_prefill_report.md) · [Measurements as CSV](https://github.com/Darshan-U-P/BrahmaDesk/blob/v1.0.12/engine/benchmarks/step11_runs/summary.csv)
+[Prefill report](https://github.com/Darshan-U-P/BrahmaDesk/blob/v1.0.14/engine/benchmarks/step11_prefill_report.md) · [Measurements as CSV](https://github.com/Darshan-U-P/BrahmaDesk/blob/v1.0.14/engine/benchmarks/step11_runs/summary.csv)
 
 </details>
 
@@ -108,26 +108,28 @@ BrahmaDesk embeds **BhramaEngine** as its local inference runtime. The following
 
 The immediate development focus remains 2K decode optimization; longer contexts are deferred.
 
+The V2.6.3 engine research report records a ten-run Qwen3-30B-A3B test using a repeated 2K prompt, with median decode of 5.823 tokens/s, 35.06 prompt tokens/s, 58.42-second TTFT and 3.424 GiB peak sampled VRAM. All 320 measured output token IDs matched the reference. This is a workload- and hardware-specific engine result, not a desktop feature or a performance promise; Qwen3 MoE is not supported through the complete desktop path. [Read the profiling report](engine/docs/kv26/V2.6.3_DECODE_PROFILING_REPORT.md).
+
 ## Model compatibility
 
 The native runtime validates **dense Qwen2 and Qwen2.5** models in single-file GGUF v2/v3 format. Every tensor must pass the engine’s checks. The desktop also offers native CPU previews for specific Llama 2/3, Mistral, Phi-3.5/4 Mini, Gemma 2/3, Mamba and SmolVLM files. [See the checkpoint tests](engine/docs/architecture_registry/NATIVE_CPU_PREVIEW.md). Qwen3 and full MoE models remain blocked in the desktop. The 72B catalog entry is unverified for SSD streaming.
 
-[Native compatibility guide](https://github.com/Darshan-U-P/BrahmaDesk/blob/v1.0.12/engine/COMPATIBILITY.md) · [Catalog definitions](https://github.com/Darshan-U-P/BrahmaDesk/blob/v1.0.12/backend/app/installer.py)
+[Native compatibility guide](https://github.com/Darshan-U-P/BrahmaDesk/blob/v1.0.14/engine/COMPATIBILITY.md) · [Catalog definitions](https://github.com/Darshan-U-P/BrahmaDesk/blob/v1.0.14/backend/app/installer.py)
 
 ## Build from source
 
-Use the [v1.0.12 source tree](https://github.com/Darshan-U-P/BrahmaDesk/tree/v1.0.12) to match this release. The Windows packaging scripts expect Visual Studio 2022 with C++ tools, CMake, the CUDA Toolkit with `nvcc`, Python 3.12, Node.js and npm.
+Use the [v1.0.14 source tree](https://github.com/Darshan-U-P/BrahmaDesk/tree/v1.0.14) to match this release. The Windows packaging scripts expect Visual Studio 2022 with C++ tools, CMake, the CUDA Toolkit with `nvcc`, Python 3.12, Node.js and npm.
 
 ```powershell
-git clone --branch v1.0.12 --single-branch https://github.com/Darshan-U-P/BrahmaDesk.git
+git clone --branch v1.0.14 --single-branch https://github.com/Darshan-U-P/BrahmaDesk.git
 Set-Location BrahmaDesk\desktop
 npm ci
 npm run dist:win
 ```
 
-The build downloads and verifies the pinned stable-diffusion.cpp CPU release, stages BhramaEngine, compiles the React interface, packages the FastAPI backend and produces an NSIS installer in `desktop/release/v1.0.12/`.
+The build downloads and verifies the pinned stable-diffusion.cpp CPU release, builds and stages BhramaEngine V2.6.3 with CUDA, compiles the React interface, packages the FastAPI backend and produces an NSIS installer in `desktop/release/v1.0.14/`.
 
-[Desktop](https://github.com/Darshan-U-P/BrahmaDesk/tree/v1.0.12/desktop) · [Backend and tests](https://github.com/Darshan-U-P/BrahmaDesk/tree/v1.0.12/backend/app) · [Native engine](https://github.com/Darshan-U-P/BrahmaDesk/tree/v1.0.12/engine) · [Earlier developer notes](https://github.com/Darshan-U-P/BrahmaDesk/blob/8182b8481c5762fd8202cfbf5d63fbe2e38d1a8c/README.md)
+[Desktop](https://github.com/Darshan-U-P/BrahmaDesk/tree/v1.0.14/desktop) · [Backend and tests](https://github.com/Darshan-U-P/BrahmaDesk/tree/v1.0.14/backend/app) · [Native engine](https://github.com/Darshan-U-P/BrahmaDesk/tree/v1.0.14/engine) · [Earlier developer notes](https://github.com/Darshan-U-P/BrahmaDesk/blob/8182b8481c5762fd8202cfbf5d63fbe2e38d1a8c/README.md)
 
 ---
 

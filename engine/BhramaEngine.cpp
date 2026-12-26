@@ -73,7 +73,11 @@
 
 namespace bhrama {
 
-static constexpr const char* ENGINE_VERSION = "BhramaEngine v0.3.1 (native-cpp20+avx2+cuda+cache)";
+#ifdef BHRAMA_USE_CUDA
+static constexpr const char* ENGINE_VERSION = "BhramaEngine v2.6.3 (native-cpp20+avx2+cuda+cache)";
+#else
+static constexpr const char* ENGINE_VERSION = "BhramaEngine v2.6.3 (native-cpp20+avx2+cache)";
+#endif
 
 // ---------------------------------------------------------------------------
 // Minimal JSON helpers (self-contained, zero external dependencies)
@@ -875,6 +879,9 @@ struct LayerWeights {
 
 class PersistentThreadPool {
 public:
+    // Only the submitting thread touches these counters.
+    bool measure_decode = false;
+    double notify_ms = 0, join_ms = 0;
     explicit PersistentThreadPool(int n_threads) { resize(n_threads); }
     ~PersistentThreadPool() { stop(); }
 
@@ -959,6 +966,8 @@ public:
         const auto dispatch_start = std::chrono::steady_clock::now();
         ++diag_dispatches_;
 #endif
+        using DecodeClock = std::chrono::steady_clock;
+        auto stamp = measure_decode ? DecodeClock::now() : DecodeClock::time_point{};
         fn_ = &fn;
         total_ = total;
         remaining_.store(nt - 1, std::memory_order_release);
@@ -966,6 +975,7 @@ public:
         gen_.notify_all();
 
         // Worker 0 (calling thread) executes slice 0
+        if (measure_decode) notify_ms += std::chrono::duration<double,std::milli>(DecodeClock::now()-stamp).count();
         const int64_t r0 = 0;
         const int64_t r1 = total / nt;
 #ifdef BHRAMA_CPU_DIAGNOSTICS
@@ -983,6 +993,7 @@ public:
 #endif
 
         // Spin-wait with pause for low-latency completion
+        if (measure_decode) stamp = DecodeClock::now();
         int spins = 0;
         while (remaining_.load(std::memory_order_acquire) > 0) {
 #if defined(__AVX2__) || defined(_MSC_VER)
@@ -995,6 +1006,7 @@ public:
                 spins = 0;
             }
         }
+        if (measure_decode) join_ms += std::chrono::duration<double,std::milli>(DecodeClock::now()-stamp).count();
 #ifdef BHRAMA_CPU_DIAGNOSTICS
         const auto dispatch_done = std::chrono::steady_clock::now();
         diag_sync_wait_ns_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(dispatch_done - caller_done).count());
@@ -3331,11 +3343,18 @@ static std::string build_prompt_from_messages(
     const json::Value* messages,
     const std::string& chat_template,
     const json::Value* tools_val = nullptr,
-    bool enable_thinking = false
+    bool enable_thinking = false,
+    architecture::ModelArchitecture arch = architecture::ModelArchitecture::Unknown
 ) {
     if (!messages || messages->type != json::Value::Array) return "";
     const bool use_chatml = (chat_template == "chatml" || chat_template.find("qwen") != std::string::npos);
-    if (use_chatml) {
+    const bool use_qwen3 = (
+        arch == architecture::ModelArchitecture::Qwen3 ||
+        arch == architecture::ModelArchitecture::Qwen3Moe ||
+        chat_template.find("qwen3") != std::string::npos ||
+        (tools_val && tools_val->type == json::Value::Array && !tools_val->arr_val.empty())
+    );
+    if (use_chatml && use_qwen3) {
         std::vector<bhrama::agent::ChatMessage> chat_msgs;
         chat_msgs.reserve(messages->arr_val.size());
         for (const auto& m : messages->arr_val) {
@@ -3358,6 +3377,18 @@ static std::string build_prompt_from_messages(
             }
         }
         return bhrama::agent::serialize_qwen3_chat(chat_msgs, tools, true, enable_thinking);
+    }
+    if (use_chatml) {
+        std::ostringstream oss;
+        for (const auto& m : messages->arr_val) {
+            const auto* r = m.get("role");
+            const auto* c = m.get("content");
+            std::string role = r ? r->as_string("user") : "user";
+            std::string content = c ? c->as_string("") : "";
+            oss << "<|im_start|>" << role << "\n" << content << "<|im_end|>\n";
+        }
+        oss << "<|im_start|>assistant\n";
+        return oss.str();
     }
     std::ostringstream oss;
     for (const auto& m : messages->arr_val) {
@@ -3456,7 +3487,9 @@ static void handle_client(SOCKET client, const TransformerEngine& engine, const 
         }
 
         const auto* msgs = req.get("messages");
-        std::string prompt = build_prompt_from_messages(msgs, engine.cfg.chat_template);
+        const auto* tools_val = req.get("tools");
+        bool enable_thinking = req.get("enable_thinking") ? req.get("enable_thinking")->as_bool(false) : false;
+        std::string prompt = build_prompt_from_messages(msgs, engine.cfg.chat_template, tools_val, enable_thinking, engine.cfg.architecture);
         if (prompt.empty()) {
             if (const auto* p = req.get("prompt")) prompt = p->as_string("");
         }

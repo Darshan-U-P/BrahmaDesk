@@ -198,6 +198,7 @@ struct Decoder : Weights {
                 return q;
             }
             bhrama::cuda_attention::AttentionTiming cuda_time;
+            cuda_time.detail=timing.decode_detail;
             stage=timing.start();
             check(flash->run_cuda_attention(l, q.data(), heads, kv, hd, pos + 1, out.data(),
                                              timing.active?&cuda_time:nullptr),
@@ -206,6 +207,12 @@ struct Decoder : Weights {
             if(timing.active) {
                 auto &row=timing.per_layer[size_t(l)];
                 row.attention_kernel+=cuda_time.kernel_ms;
+                row.score+=cuda_time.score_ms;
+                row.attn_launch+=cuda_time.launch_ms;
+                row.attn_wait+=cuda_time.wait_ms;
+                row.kv_stage+=cuda_time.staging_ms;
+                row.softmax_cycles+=cuda_time.softmax_cycles;
+                row.aggregation_cycles+=cuda_time.aggregation_cycles;
                 row.attention_h2d+=cuda_time.h2d_ms;
                 row.attention_d2h+=cuda_time.d2h_ms;
                 row.attention_sync+=std::max(0.0,(weights::clock_ms()-stage)-cuda_time.kernel_ms-
@@ -272,6 +279,12 @@ struct Decoder : Weights {
             for (auto &a : x)
                 a *= std::sqrt(float(width));
         for (int l = 0; l < layers; l++) {
+            auto detail = timing.decode_detail ? &timing.per_layer[l] : nullptr;
+            if (detail) {
+                detail->notify -= pool.notify_ms;
+                detail->join -= pool.join_ms;
+                if (hybrid) hybrid->record_boundary(l,-1);
+            }
             S p = "blk." + std::to_string(l) + ".";
             auto stage=timing.start();
             auto z = norm(p + "attn_norm", x, eps);
@@ -282,15 +295,19 @@ struct Decoder : Weights {
             }
             if (flash && flash->config().enable_prefetch && !flash->config().lookahead.enabled)
                 flash->schedule(l, pos, cuda_kv ? layers : 0);
+            stage=detail ? timing.start() : 0;
             if (hybrid)
                 hybrid->predict(l);
+            if (detail) timing.stop(detail->predict,stage);
             auto start=timing.start();
             auto a = attend(l, p, z, pos);
             timing.stop(timing.attention,start);
             timing.stop_layer(l,Weights::Timings::LayerField::attention_total,start);
             if (gemma)
                 a = norm(p + "post_attention_norm", a, eps);
+            stage=detail ? timing.start() : 0;
             add(x, a);
+            if (detail) timing.stop(detail->residual,stage);
             if(flash && flash->config().lookahead.enabled)
                 flash->schedule(l,pos,cuda_kv?layers:0,true,x);
             stage=timing.start();
@@ -302,7 +319,14 @@ struct Decoder : Weights {
             if(timing.active)++timing.per_layer[size_t(l)].expert_calls;
             if (gemma)
                 y = norm(p + "post_ffw_norm", y, eps);
+            stage=detail ? timing.start() : 0;
             add(x, y);
+            if (detail) {
+                timing.stop(detail->residual,stage);
+                if (hybrid) hybrid->record_boundary(l,1);
+                detail->notify += pool.notify_ms;
+                detail->join += pool.join_ms;
+            }
         }
         if (!logits)
             return {};
@@ -490,19 +514,25 @@ struct Decoder : Weights {
         throw std::runtime_error("empty prompt");
     }
     V output_logits(V x) {
+        auto mark=timing.decode_detail ? timing.start() : 0;
         auto h = norm("output_norm", x, eps);
+        timing.stop(timing.final_norm,mark);
         auto start=timing.start();
         auto y = linear(has("output.weight") ? "output" : "token_embd", h);
         timing.stop(timing.head,start);
+        mark=timing.decode_detail ? timing.start() : 0;
         if (capture_head)
             head_input = std::move(h);
         check(y.size() == tokenizer.vocab.size(), "invalid output vocabulary");
         float cap = real("final_logit_softcapping", 0);
         for (auto &a : y) {
-            check(std::isfinite(a), "nonfinite logits");
+            if (fast_logit_check) {
+                if (!std::isfinite(a)) throw std::runtime_error("nonfinite logits");
+            } else check(std::isfinite(a), "nonfinite logits");
             if (cap)
                 a = cap * std::tanh(a / cap);
         }
+        timing.stop(timing.logits,mark);
         return y;
     }
 };

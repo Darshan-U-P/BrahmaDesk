@@ -11,6 +11,9 @@ struct AttentionTiming {
     double h2d_ms = 0.0;
     double kernel_ms = 0.0;
     double d2h_ms = 0.0;
+    bool detail = false;
+    double score_ms = 0, wait_ms = 0, launch_ms = 0, staging_ms = 0;
+    double softmax_cycles = 0, aggregation_cycles = 0;
 };
 
 // KV pointers refer to FlashKV blocks laid out as [K plane | V plane]. The

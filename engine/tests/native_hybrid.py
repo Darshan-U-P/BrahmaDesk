@@ -142,12 +142,30 @@ if __name__ == "__main__":
                 assert resident == grouped and stats["gpu_peak_cached"] + stats["scratch"] <= capacity << 20
                 assert bool(stats["preferred"]) == (capacity > 1)
                 np.testing.assert_array_equal(scores, actual)
+                optimized, scores, detail = run(path, *flags, "--group-prefill-experts",
+                    "--prompt-expert-residency", "--group-decode-experts",
+                    "--parallel-decode-router", "--fast-logit-check", "--bench-decode-stage-timing")
+                assert optimized == grouped
+                np.testing.assert_array_equal(scores, actual)
+                if capacity == 1:
+                    assert detail["grouped_calls"] == 0
+                    mapped, scores, staged = run(path, *flags, "--group-prefill-experts",
+                        "--prompt-expert-residency", "--mapped-decode-staging",
+                        "--group-decode-experts", "--bench-decode-stage-timing")
+                    assert mapped == grouped and staged["mapped_bytes"] > 0
+                    np.testing.assert_array_equal(scores, actual)
+                else:
+                    assert detail["grouped_calls"] > 0
+                    assert detail["cuda_kernels"] < stats["cuda_kernels"]
                 if length >= 64:
                     result, scores, _ = run(path, *flags, "--group-prefill-experts", "--parallel-prefill-router")
                     assert result == grouped
                     np.testing.assert_array_equal(scores, actual)
             run(path, *flags, "--group-prefill-experts", "--fused-moe-gate-up",
                 fail="requires native Qwen3 MoE")
+            run(path, *flags, "--group-decode-experts", fail="requires grouped prefill")
+            run(path, *flags, "--bench-decode-stage-timing", "--bench-no-stage-timing",
+                fail="choose only one benchmark stage-timing mode")
             for mode in ("off", "pipeline", "adaptive"):
                 flags = ["--token-ids", "0,1,0,1,"*4 + "1", "--flash-weight", "full",
                          "--weight-stream-mb", "1", "--weight-cache-mb", "1",

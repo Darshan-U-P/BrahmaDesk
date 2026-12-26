@@ -1,6 +1,7 @@
 {
   "name": "brahma-desk",
-  "version": "1.0.13",
+  "version": "1.0.14",
+  "bhramaEngineVersion": "2.6.3",
   "private": true,
   "type": "module",
   "main": "electron/main.cjs",
@@ -11,7 +12,7 @@
     "stage:runtime": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-native-runtime.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-diffusion.ps1",
     "stage:model": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/stage-bundled-model.ps1",
     "build:backend": "powershell -NoProfile -ExecutionPolicy Bypass -File ../backend/build_backend.ps1",
-    "dist:win": "node scripts/setup-art.cjs && npm run stage:runtime && npm run build && npm run build:backend && electron-builder --win nsis --publish never",
+    "dist:win": "node scripts/setup-art.cjs && npm run stage:runtime && npm run build && npm run build:backend && electron-builder --win nsis --publish never && node scripts/verify-release.cjs",
     "dist:dir": "npm run stage:runtime && npm run build && electron-builder --dir --publish never"
   },
   "dependencies": {
@@ -28,6 +29,7 @@
     "concurrently": "^9.1.0",
     "electron": "^33.2.1",
     "electron-builder": "^25.1.8",
+    "js-yaml": "4.3.2",
     "playwright": "^1.64.1",
     "png-to-ico": "^3.0.2",
     "pngjs": "^7.0.0",
@@ -43,7 +45,7 @@
     "icon": "src/assets/lotus-3d.png",
     "asar": true,
     "directories": {
-      "output": "release/v1.0.13",
+      "output": "release/v1.0.14",
       "buildResources": "build"
     },
     "files": [
@@ -61,7 +63,7 @@
       {
         "from": "build/native",
         "to": "engine",
-        "filter": ["BhramaEngine.exe", "*.dll"]
+        "filter": ["BhramaEngine.exe", "msvcp140.dll", "msvcp140_atomic_wait.dll", "vcruntime140.dll", "vcruntime140_1.dll"]
       }
     ],
     "win": {
@@ -73,7 +75,7 @@
           ]
         }
       ],
-      "artifactName": "BrahmaDesk-Setup-1.0.13-Early-Access.${ext}",
+      "artifactName": "BrahmaDesk-Setup-${version}-Early-Access.${ext}",
       "icon": "src/assets/lotus-3d.png"
     },
     "msi": {

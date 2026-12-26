@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <chrono>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -106,8 +107,11 @@ __global__ void attention_values_kernel(
 
 // Exact short-context variant. Share exponentials across the 128 value
 // channels while retaining token order for both floating-point sums.
+template<bool Measure=false>
 __global__ void shared_values128(const float* scores, const float* const* blocks,
-                                float* output, int heads, int kv_heads, int block_tokens, int length) {
+                                float* output, int heads, int kv_heads, int block_tokens, int length,
+                                float* phase_cycles) {
+    const auto begin = Measure ? clock64() : 0;
     const int head = blockIdx.x, row = blockIdx.y, d = threadIdx.x;
     const int visible = length - int(gridDim.y) + 1 + row;
     const float* logits = scores + (row*heads+head)*length;
@@ -132,6 +136,7 @@ __global__ void shared_values128(const float* scores, const float* const* blocks
     __syncthreads();
     for (int t = d; t < visible; t += 128) probabilities[t] /= scratch[0];
     __syncthreads();
+    const auto normalized = Measure ? clock64() : 0;
     const int group = head/(heads/kv_heads);
     float value = 0.f;
     for (int base = 0; base < visible; base += block_tokens) {
@@ -140,6 +145,11 @@ __global__ void shared_values128(const float* scores, const float* const* blocks
         for (int k = 0; k < count; ++k) value += probabilities[base+k] * v[k*kv_heads*128];
     }
     output[(row*heads+head)*128+d] = value;
+    if (Measure && !d) {
+        const auto end = clock64();
+        phase_cycles[2*head] = float(normalized-begin);
+        phase_cycles[2*head+1] = float(end-normalized);
+    }
 }
 
 // Summarize just the final prompt row, without copying its complete score matrix.
@@ -304,32 +314,64 @@ bool CUDAAttentionEngine::run(
 
     constexpr int threads = 256;
     // Keep one CTA per key for short single-query contexts.
+    using Clock = std::chrono::steady_clock;
+    const bool detail = timing && timing->detail && !direct && batch==1;
+    const bool measure_values = detail && shared_softmax && p.head_dim==128 && context_len<=2080;
+    auto stamp = detail ? Clock::now() : Clock::time_point{};
     if (p.head_dim==128 && (batch>1 || context_len>=2048))
         attention_scores128<<<dim3((context_len+7)/8,p.n_heads,batch),threads,0,p.stream>>>(
             direct ? query_host : p.d_query,p.d_blocks,p.d_scores,p.n_heads,p.n_kv_heads,p.block_tokens,context_len,rsqrtf(128.f));
     else attention_scores_kernel<<<dim3(context_len, p.n_heads,batch), threads, 0, p.stream>>>(
         direct ? query_host : p.d_query, p.d_blocks, p.d_scores, p.n_heads, p.n_kv_heads, p.head_dim, kv_dim,
         p.block_tokens, context_len, rsqrtf(static_cast<float>(p.head_dim)));
-    if (shared_softmax && p.head_dim == 128 && context_len <= 2080)
-        shared_values128<<<dim3(p.n_heads,batch),128,context_len*sizeof(float),p.stream>>>(
-            p.d_scores,p.d_blocks,direct ? output_host : p.d_output,p.n_heads,p.n_kv_heads,p.block_tokens,context_len);
+    if (detail) {
+        timing->launch_ms = std::chrono::duration<double,std::milli>(Clock::now()-stamp).count();
+        // The write event is unused for host queries. No additional synchronization.
+        if (cudaEventRecord(p.write_end,p.stream)!=cudaSuccess) {
+            cudaStreamSynchronize(p.stream);
+            return false;
+        }
+        stamp=Clock::now();
+    }
+    // Scores have consumed the query, so its staging space can now hold two
+    // cycle samples per head without allocating another device buffer.
+    if (measure_values)
+        shared_values128<true><<<p.n_heads,128,context_len*sizeof(float),p.stream>>>(
+            p.d_scores,p.d_blocks,p.d_output,p.n_heads,p.n_kv_heads,p.block_tokens,context_len,p.d_query);
+    else if (shared_softmax && p.head_dim == 128 && context_len <= 2080)
+        shared_values128<false><<<dim3(p.n_heads,batch),128,context_len*sizeof(float),p.stream>>>(
+            p.d_scores,p.d_blocks,direct ? output_host : p.d_output,p.n_heads,p.n_kv_heads,p.block_tokens,context_len,nullptr);
     else attention_values_kernel<<<dim3(p.n_heads,batch), threads, 0, p.stream>>>(
         p.d_scores, p.d_blocks, direct ? output_host : p.d_output, p.n_heads, p.n_kv_heads, p.head_dim, kv_dim,
         p.block_tokens, context_len);
     // Direct mode leaves the host fallback output buffers available for metadata.
+    if (detail) timing->launch_ms += std::chrono::duration<double,std::milli>(Clock::now()-stamp).count();
     if(peaks) block_peaks<<<unsigned(num_blocks),32,0,p.stream>>>(
         p.d_scores+size_t(batch-1)*p.n_heads*context_len,p.d_output,context_len,p.block_tokens,p.n_heads);
     if (cudaGetLastError() != cudaSuccess || cudaEventRecord(p.kernel_end, p.stream) != cudaSuccess ||
         cudaEventRecord(p.d2h_start, p.stream) != cudaSuccess ||
+        (measure_values && cudaMemcpyAsync(p.h_query,p.d_query,2*p.n_heads*sizeof(float),cudaMemcpyDeviceToHost,p.stream)!=cudaSuccess) ||
         (peaks && cudaMemcpyAsync(p.h_output,p.d_output,num_blocks*sizeof(float),cudaMemcpyDeviceToHost,p.stream)!=cudaSuccess) ||
         (!direct && cudaMemcpyAsync(p.h_output, p.d_output, q_count * size_t(batch) * sizeof(float), cudaMemcpyDeviceToHost, p.stream) != cudaSuccess) ||
         cudaEventRecord(p.d2h_end, p.stream) != cudaSuccess) {
         cudaStreamSynchronize(p.stream);
         return false;
     }
+    if (detail) stamp=Clock::now();
     if (cudaEventSynchronize(p.d2h_end) != cudaSuccess) {
         cudaStreamSynchronize(p.stream);
         return false;
+    }
+    if (detail) {
+        timing->wait_ms=std::chrono::duration<double,std::milli>(Clock::now()-stamp).count();
+        float score=0;
+        if (cudaEventElapsedTime(&score,p.kernel_start,p.write_end)!=cudaSuccess) return false;
+        timing->score_ms=score;
+        timing->softmax_cycles=timing->aggregation_cycles=0;
+        if (measure_values) for (int h=0; h<p.n_heads; ++h) {
+            timing->softmax_cycles+=p.h_query[2*h]/p.n_heads;
+            timing->aggregation_cycles+=p.h_query[2*h+1]/p.n_heads;
+        }
     }
     if(peaks) std::memcpy(peaks,p.h_output,num_blocks*sizeof(float));
     if (!direct) std::memcpy(output_host, p.h_output, q_count * size_t(batch) * sizeof(float));

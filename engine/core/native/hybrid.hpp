@@ -27,6 +27,8 @@ struct StreamOptions {
     bool predict = true, profile = false, adaptive_host = true;
     bool fused_moe_gate_up = false;
     bool prompt_residency = false;
+    bool group_decode = false;
+    bool mapped_decode = false;
     std::shared_ptr<StreamBudget> budget;
 };
 
@@ -64,6 +66,10 @@ class Hybrid {
     } prompt;
     std::vector<Counters> steps;
     size_t projection_h2d = 0, projection_d2h = 0, projection_launches = 0;
+    V routed_outputs;
+    size_t grouped_rows=0, grouped_calls=0;
+    size_t mapped_bytes=0, mapped_serial=0;
+    double mapped_copy=0;
     void service() {
         std::unique_lock lock(mutex);
         for (;;) {
@@ -216,6 +222,28 @@ class Hybrid {
     // 64 requests so a changed route can restore host caching.
     template<class Consume>
     void gpu_source(const Matrix &m, Consume consume) {
+#ifdef BHRAMA_USE_CUDA
+        // Only on demand, after the last prefill read has retired. Reuse the
+        // same two pinned leases. A slot must finish DMA before CPU reuse.
+        if (opt.mapped_decode && !w.timing.collecting_prefill && pipeline && pool.data()) {
+            reader.discard_hint();
+            const size_t cap=reader.tile_bytes()/m.stride;
+            check(cap && m.offset<=reader.file_size() && m.rows<=(reader.file_size()-m.offset)/m.stride,
+                  "invalid mapped expert extent");
+            for (size_t first=0;first<m.rows;first+=cap) {
+                const auto n=std::min(cap,m.rows-first);
+                size_t slot=mapped_serial++%2;
+                pipeline->release_host(slot);
+                auto dst=pool.data()+slot*reader.tile_bytes();
+                auto tick=w.timing.decode_detail ? weights::clock_ms() : 0;
+                std::memcpy(dst,w.file.raw_base()+m.offset+first*m.stride,n*m.stride);
+                w.timing.stop(mapped_copy,tick);
+                mapped_bytes+=n*m.stride;
+                consume(first,n,static_cast<const uint8_t*>(dst));
+            }
+            return;
+        }
+#endif
         if (opt.adaptive_host && !dense && opt.dynamic()) {
             ++host_trials;
             if (host_trials>64 && cache.hits()*32 < host_trials && host_trials%64) {
@@ -288,6 +316,7 @@ class Hybrid {
     }
 #ifdef BHRAMA_USE_CUDA
     void hint(const Matrix &m, int layer, int proj, int expert, int distance) {
+        if (opt.mapped_decode && !w.timing.collecting_prefill && pipeline && pool.data()) return;
         if (!opt.predictive() || !pipeline || cache.contains(m.offset))
             return;
         if(index.contains(m.offset))return;
@@ -322,9 +351,11 @@ class Hybrid {
                 throw std::runtime_error("split batched projection");
             if (opt.profile)
                 bhrama_cuda::profile(&baseline);
+            auto submit = w.timing.decode_detail ? weights::clock_ms() : 0;
             bool ok = bhrama_cuda::matmul_vec_device(ptr, int(m.type), n, m.cols, m.stride,
                                                      static_cast<float *>(src.get()),
                                                      static_cast<float *>(dst.get()) + base + first, batch);
+            if (submit) w.timing.stop(w.timing.per_layer[layer].expert_launch,submit);
             if (opt.profile)
                 bhrama_cuda::profile(nullptr);
             check(ok && !baseline.failed, "expert CUDA GEMV");
@@ -648,6 +679,110 @@ class Hybrid {
             steps.push_back({gpu_hits, misses, evictions, uploads, kernels, gpu_rows, gpu_batches});
 #endif
     }
+    // Retire event pairs only after the existing blocking result download.
+    // The default stream can have other work between expert GEMVs.
+    void record_boundary(int layer, int sign) {
+#ifdef BHRAMA_USE_CUDA
+        if (!w.timing.decode_detail || !pipeline || dense || opt.placement!=Placement::Fixed) return;
+        finish();
+        pipeline->drain();
+        auto &s = pipeline->stats;
+        auto &r = w.timing.per_layer[layer];
+        r.lookup += sign * w.timing.lookup;
+        r.gemv += sign * s.compute;
+        r.fence += sign * s.fence;
+        r.gap += sign * s.gap;
+        r.weight_copy += sign * s.copy;
+        r.read_wait += sign * reader.stats().wait_ms;
+        r.read_service += sign * reader.stats().read_ms;
+        r.read_queue += sign * reader.stats().queue_ms;
+        r.mapped_copy += sign * mapped_copy;
+        r.hits += sign * gpu_hits;
+        r.misses += sign * misses;
+        r.evicted += sign * evictions;
+        r.uploaded += sign * uploads;
+        r.launches += sign * kernels;
+#endif
+    }
+    // Return a compact set of fully resident routes. No cache admission is
+    // allowed between gathering these addresses and the result download.
+    bool grouped_decode_enabled() const { return opt.group_decode && !w.timing.collecting_prefill; }
+    template<class Slots, class Indices>
+    void run_resident(int layer, const V &input, const Slots &slots, const Indices &ids,
+                      std::array<int,8> &offsets) {
+        offsets.fill(-1);
+#ifdef BHRAMA_USE_CUDA
+        if (!grouped_decode_enabled() || slots.size()>8 || !pipeline) return;
+        std::array<Expert,8> group{};
+        std::array<size_t,8> order{};
+        size_t n=0;
+        for (size_t j=0;j<slots.size();++j) {
+            auto e=bind(layer,int(ids[slots[j]]));
+            if (e[0].cols!=input.size() || e[0].cols>1048576/slots.size() ||
+                e[0].rows>1048576/slots.size()) return;
+            bool ready=true;
+            for (int p=0;p<3;++p) {
+                const auto &m=e[p];
+                auto it=index.find(m.offset);
+                if (it==index.end() || it->second->bytes!=m.bytes()) { ready=false;break; }
+                if (n && (m.rows!=group[0][p].rows || m.cols!=group[0][p].cols ||
+                          m.stride!=group[0][p].stride || m.type!=group[0][p].type)) return;
+            }
+            if (ready) { order[n]=j; group[n++]=e; }
+        }
+        if (n<2) return;
+        in_expert=true;
+        routed_outputs.resize(n*input.size());
+        bhrama_cuda::ExpertMatrices matrices[3]{};
+        for (size_t i=0;i<n;++i) {
+            offsets[order[i]]=int(i);
+            for (int p=0;p<3;++p) {
+                auto ptr=prepare(group[i][p],false);
+                check(ptr!=nullptr,"resident decode projection disappeared");
+                matrices[p].weights[i]=ptr;
+            }
+        }
+        auto *dx=static_cast<float*>(x.get()), *dy=static_cast<float*>(y.get()), *dz=static_cast<float*>(z.get());
+        auto *detail=w.timing.decode_detail ? &w.timing.per_layer[layer] : nullptr;
+        auto tick=detail ? weights::clock_ms() : 0;
+        check(bhrama_cuda::upload(dx,input.data(),input.size()),"routed activation upload");
+        if (detail) w.timing.stop(detail->input_upload,tick);
+        auto project_group=[&](int p,const float *src,float *dst) {
+            auto start=w.timing.start();
+            const auto &m=group[0][p];
+            pipeline->gemv([&] {
+                auto launch=detail ? weights::clock_ms() : 0;
+                check(bhrama_cuda::routed_gemv_device(matrices[p],int(n),int(m.type),int(m.rows),int(m.cols),
+                                                       m.stride,src,dst,p!=2),"routed GEMV failed");
+                if (detail) w.timing.stop(detail->expert_launch,launch);
+            });
+            w.timing.stop_layer(layer,Weights::Timings::LayerField::expert_projection_wall,start);
+            if (start) ++w.timing.per_layer[layer].expert_projection_calls;
+        };
+        project_group(0,dx,dy);
+        project_group(1,dx,dz);
+        tick=detail ? weights::clock_ms() : 0;
+        check(bhrama_cuda::silu_mul_device(dy,dz,n*group[0][0].rows),"routed SwiGLU failed");
+        if (detail) w.timing.stop(detail->expert_launch,tick);
+        project_group(2,dy,dx);
+        tick=w.timing.start();
+        check(bhrama_cuda::download(routed_outputs.data(),dx,routed_outputs.size()),"routed output download");
+        w.timing.stop(w.timing.download,tick);
+        w.timing.stop_layer(layer,Weights::Timings::LayerField::expert_output_download,tick);
+        ++epoch;
+        planner.gpu+=n;
+        kernels+=4;
+        if (opt.measure) {
+            gpu_rows+=n;
+            ++gpu_batches;
+            grouped_rows+=n;
+            ++grouped_calls;
+        }
+#endif
+    }
+    const float *routed_row(size_t row, size_t width) const {
+        return routed_outputs.data()+row*width;
+    }
     V execute(int layer, int id, const V &input, int batch = 1) {
         in_expert=id>=0;
         auto expert_start = opt.measure && id>=0 ? weights::clock_ms() : 0;
@@ -682,7 +817,9 @@ class Hybrid {
                 ++gpu_batches;
                 max_gpu_batch = std::max(max_gpu_batch, size_t(batch));
             }
+            auto activation_start = w.timing.decode_detail ? weights::clock_ms() : 0;
             check(bhrama_cuda::upload(x.get(), input.data(), input.size()), "expert input upload");
+            if (activation_start) w.timing.stop(w.timing.per_layer[layer].input_upload,activation_start);
             if (start_layer > 0) {
                 weights::BhramaWeightPredictor::sample(layer_ms, weights::clock_ms() - start_layer);
                 start_layer = 0;
@@ -724,9 +861,11 @@ class Hybrid {
                 hint(e[1], layer, 1, id, 1);
                 gpu_project(e[1], x, z, layer, batch);
                 hint(e[2], layer, 2, id, 1);
+                auto submit = w.timing.decode_detail ? weights::clock_ms() : 0;
                 check(bhrama_cuda::silu_mul_device(static_cast<float *>(y.get()), static_cast<float *>(z.get()),
                                                    e[0].rows * batch),
                       "CUDA SwiGLU failed");
+                if (submit) w.timing.stop(w.timing.per_layer[layer].expert_launch,submit);
                 ++kernels;
             }
             gpu_project(e[2], y, x, layer, batch);
@@ -775,6 +914,8 @@ class Hybrid {
                       << " misses=" << prompt.misses << " evictions=" << prompt.evictions
                       << " h2d=" << prompt.uploaded << " kernels=" << prompt.launches << "\n"
                       << "expert_decode rows=" << gpu_rows-prompt.rows << " batches=" << gpu_batches-prompt.batches
+                      << " grouped_rows=" << grouped_rows << " grouped_calls=" << grouped_calls
+                      << " mapped_bytes=" << mapped_bytes
                       << " hits=" << gpu_hits-prompt.hits << " misses=" << misses-prompt.misses
                       << " evictions=" << evictions-prompt.evictions << " h2d=" << uploads-prompt.uploaded
                       << " kernels=" << kernels-prompt.launches << "\n";

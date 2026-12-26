@@ -1,5 +1,7 @@
 # BhramaEngine V2.6 Validation Results
 
+For the native Qwen3 MoE decode comparison, per-layer timings and opt-in flags, see [V2.6.3 decode profiling and optimization](V2.6.3_DECODE_PROFILING_REPORT.md).
+
 For the 2K-only native MoE optimizations, the 120-second benchmark limit and full-model comparisons, see [V2.6.2 2K profiling](V2.6.2_2K_REPORT.md).
 
 **Status:** source and tests are implemented. Full-model 2K and 4K runs completed. The requested 8K full-model run was cancelled at the user's direction after 1 h 55 min without completing prefill; 8K acceptance is not met. Final build and CTest results are listed below.

@@ -10,11 +10,17 @@ inline int run(int argc, char **argv) {
         bool prefetch=true, bench=false, batch_prefill_attention=false, batch_prefill_output_projection=false;
         bool cuda_projections=false, parallel_router=false;
         int mtp = 1;
+        bool bench_no_timing = false, bench_decode_only = false;
+        bool parallel_decode=false, fast_logits=false;
         int count = 32, threads = 6;
         for (int i = 2; i < argc; ++i) {
             S arg = argv[i];
             if(arg=="--reference-prefill"){ reference=true;continue; }
             if(arg=="--group-prefill-experts"){ group_experts=true;continue; }
+            if(arg=="--group-decode-experts"){ opts.group_decode=true;continue; }
+            if(arg=="--mapped-decode-staging"){ opts.mapped_decode=true;continue; }
+            if(arg=="--parallel-decode-router"){ parallel_decode=true;continue; }
+            if(arg=="--fast-logit-check"){ fast_logits=true;continue; }
             if(arg=="--cuda-prefill-projections"){ cuda_projections=true;continue; }
             if(arg=="--parallel-prefill-router"){ parallel_router=true;continue; }
             if(arg=="--prompt-expert-residency"){ opts.prompt_residency=true;continue; }
@@ -22,6 +28,8 @@ inline int run(int argc, char **argv) {
             if(arg=="--expert-vram-mb")explicit_vram=true;
             if(arg=="--profile-weights"){ opts.profile=true; continue; }
             if(arg=="--kv-timeline"){kvconfig.lookahead.trace=true;continue;}
+            if (arg == "--bench-no-stage-timing") { bench = true; bench_no_timing = true; continue; }
+            if (arg == "--bench-decode-stage-timing") { bench = true; bench_decode_only = true; continue; }
             if (arg == "--bench-flash") {
                 bench=true;
                 continue;
@@ -163,6 +171,7 @@ inline int run(int argc, char **argv) {
               "expected -m MODEL -p PROMPT [-t 1..64] [-n 1..4096]");
         check(image.empty() == projector.empty(), "supply both --image and --mmproj");
         opts.measure=bench;
+        check(!(bench_no_timing && bench_decode_only), "choose only one benchmark stage-timing mode");
         if(opts.placement==Placement::Mapped) {
             check(!opts.limit.host,"mapped placement requires an unconstrained host working set");
             opts.vram=kvconfig.vram_budget_bytes=0;
@@ -201,7 +210,7 @@ inline int run(int argc, char **argv) {
         PersistentThreadPool pool(threads);
         Decoder model(path, pool, streaming ? &opts : nullptr);
         auto ready=weights::clock_ms();
-        model.timing.active=bench;
+        model.timing.active=bench && !bench_no_timing && !bench_decode_only;
         check(!batch_prefill_attention || (kvconfig.enabled && kvconfig.vram_budget_bytes),
               "--batch-prefill-attention requires CUDA FlashKV (--flash-kv-dir and --kv-vram-mb)");
         model.batch_prefill_attention=batch_prefill_attention;
@@ -214,6 +223,10 @@ inline int run(int argc, char **argv) {
               "--shared-attention-softmax requires CUDA FlashKV");
         check(!parallel_router || group_experts, "--parallel-prefill-router requires grouped experts");
         check(!opts.prompt_residency || group_experts, "--prompt-expert-residency requires grouped experts");
+        check(!opts.mapped_decode || (group_experts && !opts.limit.host && !opts.profile),
+              "--mapped-decode-staging requires grouped prefill, event-based weights and an unconstrained host mapping");
+        check(!opts.group_decode || (group_experts && opts.prompt_residency && !opts.profile),
+              "--group-decode-experts requires grouped prefill, prompt residency and event-based weights");
         model.parallel_prefill_router=parallel_router;
         model.cuda_prefill_projections=cuda_projections;
         model.batch_prefill_output_projection=batch_prefill_output_projection;
@@ -300,6 +313,12 @@ inline int run(int argc, char **argv) {
             ++pos;
         }
         auto prefilled=Clock::now();
+        model.parallel_decode_router=parallel_decode;
+        model.fast_logit_check=fast_logits;
+        if (bench_decode_only) {
+            model.timing.active=model.timing.decode_detail=true;
+            pool.measure_decode=true;
+        }
         const auto &timers=model.timing;
         const double router=timers.router, experts=timers.experts, download=timers.download,
                      attention=timers.attention, kv_time=timers.kv;
@@ -310,8 +329,16 @@ inline int run(int argc, char **argv) {
                 std::cerr << " " << std::setprecision(9) << z;
             std::cerr << "\n";
         }
+        std::vector<std::vector<Weights::Timings::Layer>> decode_layer_snapshots;
+        struct TokenSample {
+            double setup, embedding, head, norm, logits, selection, notify, join;
+        };
+        std::vector<TokenSample> token_samples;
+        if (bench_decode_only && count > 1) decode_layer_snapshots.reserve(size_t(count - 1));
         for (int i = 0; i < count; i++) {
+            double tick=bench_decode_only ? weights::clock_ms() : 0;
             int id = int(std::max_element(logits.begin(), logits.end()) - logits.begin());
+            if (bench_decode_only && i) token_samples.back().selection=weights::clock_ms()-tick;
             if(bench)greedy.push_back(id);
             if (id == tok.eos_id || tok.vocab[id] == "<end_of_utterance>" || tok.vocab[id] == "<|eot_id|>" ||
                 tok.vocab[id] == "<|im_end|>") { eos=true; break; }
@@ -321,10 +348,24 @@ inline int run(int argc, char **argv) {
                 if(emitted)intervals.push_back(std::chrono::duration<double,std::milli>(last-prev).count());
                 if(!emitted++) first=last;
             }
+            if (bench_decode_only) tick=weights::clock_ms();
             std::cout << tok.decode(id) << std::flush;
+            double prep=bench_decode_only ? weights::clock_ms() : 0;
             auto embedding = prediction.verified_embedding(id, count - i - 1);
             if (i + 1 < count) {
+                if (bench_decode_only)
+                    token_samples.push_back({prep-tick,weights::clock_ms()-prep,timers.head,
+                                             timers.final_norm,timers.logits,0,pool.notify_ms,pool.join_ms});
                 logits = model.forward(std::move(embedding), pos++, true);
+                if (bench_decode_only) {
+                    auto &s=token_samples.back();
+                    s.head=timers.head-s.head;
+                    s.norm=timers.final_norm-s.norm;
+                    s.logits=timers.logits-s.logits;
+                    s.notify=pool.notify_ms-s.notify;
+                    s.join=pool.join_ms-s.join;
+                    decode_layer_snapshots.push_back(model.timing.per_layer);
+                }
                 if(bench && model.hybrid) model.hybrid->record_decode_step();
             }
         }
@@ -349,7 +390,8 @@ inline int run(int argc, char **argv) {
                      <<" batch_cuda="<<model.batch_prefill_attention
                      <<" batch_output_projection="<<model.batch_prefill_output_projection
                      <<" grouped_experts="<<model.group_prefill_experts<<"\n";
-            for(size_t i=0;i<t.per_layer.size();++i) {
+            std::cerr<<"stage_timing_scope "<<(bench_no_timing ? "disabled" : bench_decode_only ? "decode" : "prefill_and_decode")<<"\n";
+            if (model.timing.active) for(size_t i=0;i<t.per_layer.size();++i) {
                 const auto &layer=t.per_layer[i];
                 std::cerr<<"layer_profile layer="<<i<<" attention_ms="<<layer.attention_total
                          <<" attn_norm_ms="<<layer.attention_norm<<" qkv_ms="<<layer.qkv
@@ -363,6 +405,43 @@ inline int run(int argc, char **argv) {
                          <<" expert_projection_calls="<<layer.expert_projection_calls
                          <<" expert_download_ms="<<layer.expert_output_download<<" expert_calls="<<layer.expert_calls
                          <<" cuda_attention_calls="<<layer.attention_calls<<"\n";
+            }
+            if (bench_decode_only) std::cerr << std::setprecision(12);
+            for (size_t step=0; step<token_samples.size(); ++step) {
+                const auto &s=token_samples[step];
+                std::cerr<<"decode_token step="<<step<<" prepare_ms="<<s.setup<<" embedding_ms="<<s.embedding
+                         <<" head_ms="<<s.head<<" final_norm_ms="<<s.norm<<" logits_ms="<<s.logits
+                         <<" greedy_ms="<<s.selection<<" notify_ms="<<s.notify<<" join_ms="<<s.join<<"\n";
+            }
+            for (size_t step=0; step<decode_layer_snapshots.size(); ++step) for (size_t i=0; i<decode_layer_snapshots[step].size(); ++i) {
+                const auto &layer=decode_layer_snapshots[step][i];
+                std::ostringstream log;
+                log<<std::setprecision(12)<<"decode_layer_snapshot_cumulative step="<<step<<" layer="<<i<<" attention_ms="<<layer.attention_total
+                         <<" attn_norm_ms="<<layer.attention_norm<<" qkv_ms="<<layer.qkv
+                         <<" qk_norm_ms="<<layer.qk_norm<<" rope_ms="<<layer.rope
+                         <<" kv_write_ms="<<layer.kv_write<<" cuda_api_ms="<<layer.attention_api
+                         <<" cuda_kernel_ms="<<layer.attention_kernel<<" h2d_ms="<<layer.attention_h2d
+                         <<" d2h_ms="<<layer.attention_d2h<<" cuda_host_sync_ms="<<layer.attention_sync
+                         <<" attn_output_ms="<<layer.attention_output<<" ffn_norm_ms="<<layer.ffn_norm
+                         <<" router_ms="<<layer.router<<" dispatch_ms="<<layer.dispatch
+                         <<" expert_ms="<<layer.expert_total<<" expert_projection_ms="<<layer.expert_projection_wall
+                         <<" expert_projection_calls="<<layer.expert_projection_calls
+                         <<" expert_download_ms="<<layer.expert_output_download<<" expert_calls="<<layer.expert_calls
+                         <<" cuda_attention_calls="<<layer.attention_calls
+                         <<" score_ms="<<layer.score<<" attn_wait_ms="<<layer.attn_wait<<" attn_launch_ms="<<layer.attn_launch
+                         <<" softmax_cycles="<<layer.softmax_cycles<<" aggregation_cycles="<<layer.aggregation_cycles
+                         <<" kv_stage_ms="<<layer.kv_stage<<" predict_ms="<<layer.predict<<" residual_ms="<<layer.residual
+                         <<" read_wait_ms="<<layer.read_wait<<" read_service_ms="<<layer.read_service
+                         <<" read_queue_ms="<<layer.read_queue<<" mapped_copy_ms="<<layer.mapped_copy
+                         <<" topk_ms="<<layer.selection<<" combine_ms="<<layer.combine<<" lookup_ms="<<layer.lookup
+                         <<" copy_event_ms="<<layer.weight_copy<<" gemv_event_ms="<<layer.gemv<<" fence_ms="<<layer.fence
+                         <<" gemv_gap_ms="<<layer.gap<<" expert_launch_ms="<<layer.expert_launch
+                         <<" expert_input_ms="<<layer.input_upload<<" notify_ms="<<layer.notify<<" join_ms="<<layer.join
+                         <<" hits="<<layer.hits<<" misses="<<layer.misses<<" evicted="<<layer.evicted
+                         <<" weight_h2d="<<layer.uploaded<<" launches="<<layer.launches<<" selected="<<layer.selected
+                         <<" route=";
+                for (auto id : layer.route) log<<id<<',';
+                std::cerr<<log.str()<<'\n';
             }
             if(!model.flash) {
                 std::cerr<<"interval_ms";

@@ -1,14 +1,15 @@
 # Build outputs
 /build/
-cmake-build-*/
-out/
-Debug/
-Release/
-cmake-out/
-CMakeFiles/
-CMakeCache.txt
-cmake_install.cmake
-Makefile
+/out/
+/Debug/
+/Release/
+/cmake-out/
+/CMakeFiles/
+/CMakeCache.txt
+/cmake_install.cmake
+/Makefile
+/build-*/
+/cmake-build-*/
 *.obj
 *.o
 *.a
@@ -20,6 +21,8 @@ Makefile
 *.dll
 *.so
 *.dylib
+*.tlog
+*.lastbuildstate
 
 # CUDA build outputs
 *.cubin
@@ -31,11 +34,22 @@ Makefile
 *.gguf
 *.safetensors
 *.bin
+*.ckpt
+*.pt
+*.pth
+*.onnx
 
 # Cache
 *.bcache
-cache/
+/cache/
+/cache*/
+/.cache/
+/**/cache/
+/**/.cache/
 *.cache
+__pycache__/
+*.pyc
+*.pyo
 
 # Python
 __pycache__/
@@ -47,6 +61,8 @@ venv/
 .ruff_cache/
 .coverage
 htmlcov/
+*.egg-info/
+dist/
 
 # IDE
 .vs/
@@ -54,8 +70,35 @@ htmlcov/
 .idea/
 *.suo
 *.user
+*.code-workspace
 
 # Logs
 *.log
+*.tmp
+*.temp
+*.trace
+*.nsys-rep
+*.nsys
+*.qdrep
+*.sqlite
+*.sqlite3
+
+# Benchmark scratch and temporary reports
+/tmp/
+/benchmark_runs/
+/diagnostic_runs/
+/**/*_runs/
+/**/runs/
+/**/raw/
+*.prof
+*.stackdump
+
+# Backups
+*.bak
+*.bak-*
+*.backup
+*.orig
+*.rej
+
 # Legacy local files and benchmark scratch
 .runtimes/

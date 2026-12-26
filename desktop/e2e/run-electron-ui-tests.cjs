@@ -81,7 +81,7 @@ function assertRequestSetting(key, expected) {
 }
 
 test("Home window renders and composer is available", async () => {
-  await window.getByRole("textbox", { name: /Message Brahma/i }).waitFor({ timeout: 20000 });
+  await window.getByRole("textbox", { name: "Message Manoj", exact: true }).waitFor({ timeout: 20000 });
   await screenshot("01-home.png");
 });
 
@@ -151,7 +151,7 @@ test("Real desktop chat sends saved settings to backend and receives model outpu
   window.on("request", onRequest);
   try {
     await window.getByRole("combobox", { name: "Reasoning budget", exact: true }).selectOption("medium");
-    const composer = window.getByRole("textbox", { name: /Message Brahma/i });
+    const composer = window.getByRole("textbox", { name: "Message Manoj", exact: true });
     await composer.fill("Reply with exactly E2E_TEST_RESPONSE_7F3A and nothing else.");
     await window.getByRole("button", { name: /^Send$/i }).click();
     await window.getByText("E2E_TEST_RESPONSE_7F3A", { exact: true }).last().waitFor({ timeout: 120000 });

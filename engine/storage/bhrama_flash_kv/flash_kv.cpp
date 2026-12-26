@@ -884,6 +884,8 @@ bool FlashKVCacheStorage::run_cuda_attention(
     }
     auto ready = std::chrono::steady_clock::now();
     counters_.staging_ms += std::chrono::duration<double,std::milli>(ready-start).count();
+    if (timing && timing->detail)
+        timing->staging_ms = std::chrono::duration<double,std::milli>(ready-start).count();
     const bool ok = attention_tx_->run(query, device_ptrs.data(), device_ptrs.size(), visible, output, timing, device_key, device_value, batch,
                                        summary ? summary->peaks.data() : nullptr,
                                        pipeline_ ? pipeline_->dependencies.data() : nullptr,

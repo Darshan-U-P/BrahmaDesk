@@ -39,6 +39,12 @@ bool add_device(float* device_dst, const float* device_a, const float* device_b,
 bool add_scaled_device(float* device_dst, const float* device_src, float scale, size_t count);
 bool zero_device(float* device_dst, size_t count);
 bool silu_mul_device(float* device_a, const float* device_b, size_t count);
+// Pass cached addresses by value so the launch owns its pointer table.
+struct ExpertMatrices {
+    const void* weights[8];
+};
+bool routed_gemv_device(const ExpertMatrices& weights, int count, int type, int rows, int cols,
+                        size_t stride, const float* input, float* output, bool shared_input);
 bool moe_route_topk_device(
     const float* d_x,
     const float* d_router_w,

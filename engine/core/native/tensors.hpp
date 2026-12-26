@@ -36,8 +36,11 @@ struct Weights {
     // Retain every mapping for as long as tensor descriptors can be accessed.
     std::vector<std::unique_ptr<GGUFFile>> shards;
     PersistentThreadPool &pool;
+    bool parallel_decode_router=false, fast_logit_check=false;
     struct Timings {
         bool active=false;
+        bool decode_detail=false;
+        double final_norm=0, logits=0;
         double router=0, dispatch=0, experts=0, attention=0, kv=0, head=0, lookup=0, admission=0, allocation=0, download=0;
         struct Layer {
             double attention_total=0, attention_norm=0, qkv=0, qk_norm=0, rope=0, kv_write=0;
@@ -45,6 +48,13 @@ struct Weights {
             double attention_output=0, ffn_norm=0, router=0, dispatch=0, expert_total=0;
             double expert_projection_wall=0, expert_output_download=0;
             uint64_t attention_calls=0, expert_calls=0, expert_projection_calls=0;
+            double residual=0, selection=0, combine=0, predict=0, lookup=0;
+            double weight_copy=0, gemv=0, fence=0, gap=0, expert_launch=0, input_upload=0;
+            double score=0, attn_wait=0, attn_launch=0, softmax_cycles=0, aggregation_cycles=0;
+            double kv_stage=0, notify=0, join=0;
+            double read_wait=0, read_service=0, read_queue=0, mapped_copy=0;
+            uint64_t hits=0, misses=0, evicted=0, uploaded=0, launches=0, selected=0;
+            std::vector<uint32_t> route;
         };
         enum class LayerField {
             attention_total, attention_norm, qkv, qk_norm, rope, kv_write, attention_api,
