@@ -31,7 +31,8 @@ public:
         float* output_host,
         AttentionTiming* timing = nullptr,
         // When supplied, Q, K, V and output are device pointers on the default stream.
-        const float* key = nullptr, const float* value = nullptr, int batch = 1, float* peaks = nullptr
+        const float* key = nullptr, const float* value = nullptr, int batch = 1, float* peaks = nullptr,
+        void* const* ready_events = nullptr, size_t event_count = 0, bool shared_softmax = false
     );
     void shutdown();
     bool is_initialized() const noexcept;

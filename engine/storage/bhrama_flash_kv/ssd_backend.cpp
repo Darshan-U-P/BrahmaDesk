@@ -20,7 +20,7 @@ std::filesystem::path SSDStorageBackend::block_path(uint64_t block_id) const {
 }
 
 bool SSDStorageBackend::initialize(const std::filesystem::path& storage_directory) {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::unique_lock<std::shared_mutex> lock(mtx_);
     if (storage_directory.empty()) return false;
 
     std::error_code ec;
@@ -76,7 +76,7 @@ bool SSDStorageBackend::write_block(
     size_t size,
     KVDataType dtype
 ) {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::unique_lock<std::shared_mutex> lock(mtx_);
     if (!initialized_ || !data || size == 0 || size > kMaxBFKVPayloadBytes) return false;
     if (meta.block_id == 0 || meta.layer_id < 0 || meta.token_start < 0 || meta.token_count <= 0) return false;
 
@@ -138,49 +138,51 @@ bool SSDStorageBackend::write_block(
 }
 
 bool SSDStorageBackend::read_block(uint64_t block_id, void* destination, size_t capacity, size_t* out_bytes) {
-    std::lock_guard<std::mutex> lock(mtx_);
-    struct Measure {
-        LogicalReads &r;
-        double start = now_ms();
-        ~Measure() { r.ms += now_ms() - start; }
-    } measure{reads_};
-    ++reads_.count;
-    ++reads_.failed;
-    if (!initialized_ || block_id == 0 || !destination || capacity == 0) return false;
-
-    const auto path = block_path(block_id);
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) return false;
-
-    const uint64_t fsize = std::filesystem::file_size(path, ec);
-    if (ec || fsize < sizeof(BFKVHeader)) return false;
-
-    std::ifstream ifs(path, std::ios::binary);
-    if (!ifs) return false;
-
-    BFKVHeader hdr{};
-    if (!ifs.read(reinterpret_cast<char*>(&hdr), sizeof(hdr))) return false;
-    if (!validate_bfkv_header(hdr, block_id)) return false;
-    if (hdr.payload_size > capacity) return false;
-    if (fsize != sizeof(BFKVHeader) + hdr.payload_size) return false; // Truncated or trailing garbage
-
-    std::vector<uint8_t> staging(static_cast<size_t>(hdr.payload_size));
-    if (!ifs.read(reinterpret_cast<char*>(staging.data()), static_cast<std::streamsize>(hdr.payload_size))) {
-        return false;
+    const double started=now_ms();
+    size_t transferred=0;
+    bool ok=false;
+    {
+        // Concurrent immutable reads share this lock; writes, deletes and
+        // reinitialization retain exclusive ownership for file consistency.
+        std::shared_lock<std::shared_mutex> lock(mtx_);
+        const uint64_t active=active_reads_.fetch_add(1,std::memory_order_relaxed)+1;
+        uint64_t peak=peak_reads_.load(std::memory_order_relaxed);
+        while(active>peak && !peak_reads_.compare_exchange_weak(peak,active,std::memory_order_relaxed)){}
+        struct ActiveRead {std::atomic<uint64_t>& count;~ActiveRead(){count.fetch_sub(1,std::memory_order_relaxed);}} active_read{active_reads_};
+        do {
+            if (!initialized_ || block_id == 0 || !destination || capacity == 0) break;
+            const auto path = block_path(block_id);
+            std::error_code ec;
+            if (!std::filesystem::exists(path, ec)) break;
+            const uint64_t fsize = std::filesystem::file_size(path, ec);
+            if (ec || fsize < sizeof(BFKVHeader)) break;
+            std::ifstream ifs(path, std::ios::binary);
+            if (!ifs) break;
+            BFKVHeader hdr{};
+            if (!ifs.read(reinterpret_cast<char*>(&hdr), sizeof(hdr))) break;
+            if (!validate_bfkv_header(hdr, block_id) || hdr.payload_size > capacity ||
+                fsize != sizeof(BFKVHeader) + hdr.payload_size) break;
+            // The caller-owned destination may be pinned host memory. Avoid the
+            // intermediate vector and permit independent reads to overlap.
+            if (!ifs.read(static_cast<char*>(destination), static_cast<std::streamsize>(hdr.payload_size))) break;
+            if (fnv1a_64(destination, static_cast<size_t>(hdr.payload_size)) != hdr.checksum) break;
+            transferred=static_cast<size_t>(hdr.payload_size);
+            ok=true;
+        } while(false);
     }
-    if (fnv1a_64(staging.data(), staging.size()) != hdr.checksum) {
-        return false; // Corrupted payload
+    {
+        std::lock_guard<std::mutex> metrics_lock(metrics_mtx_);
+        ++reads_.count;
+        reads_.ms+=now_ms()-started;
+        if(ok)reads_.bytes+=transferred;
+        else ++reads_.failed;
     }
-
-    std::memcpy(destination, staging.data(), staging.size());
-    reads_.bytes += staging.size();
-    --reads_.failed;
-    if (out_bytes) *out_bytes = staging.size();
-    return true;
+    if(ok && out_bytes)*out_bytes=transferred;
+    return ok;
 }
 
 bool SSDStorageBackend::delete_block(uint64_t block_id) {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::unique_lock<std::shared_mutex> lock(mtx_);
     if (!initialized_ || block_id == 0) return false;
 
     const auto path = block_path(block_id);
@@ -199,21 +201,21 @@ bool SSDStorageBackend::delete_block(uint64_t block_id) {
 }
 
 bool SSDStorageBackend::block_exists(uint64_t block_id) const {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::shared_lock<std::shared_mutex> lock(mtx_);
     if (!initialized_) return false;
     std::error_code ec;
     return std::filesystem::exists(block_path(block_id), ec);
 }
 
 std::optional<SSDBlockInfo> SSDStorageBackend::get_block_metadata(uint64_t block_id) const {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::shared_lock<std::shared_mutex> lock(mtx_);
     auto it = index_.find(block_id);
     if (it == index_.end()) return std::nullopt;
     return it->second;
 }
 
 uint64_t SSDStorageBackend::get_storage_usage() const {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::shared_lock<std::shared_mutex> lock(mtx_);
     return storage_usage_bytes_;
 }
 
@@ -222,7 +224,7 @@ void SSDStorageBackend::flush() {
 }
 
 void SSDStorageBackend::shutdown() {
-    std::lock_guard<std::mutex> lock(mtx_);
+    std::unique_lock<std::shared_mutex> lock(mtx_);
     initialized_ = false;
     index_.clear();
     storage_usage_bytes_ = 0;

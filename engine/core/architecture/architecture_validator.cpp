@@ -152,7 +152,11 @@ ValidationResult validate_tensors(const ArchitectureDetectionResult& detection, 
         add_issue(result, Severity::Warning, "tensors", "Architecture is unknown; no layout assumptions were applied");
         return result;
     }
-    if (detection.architecture != ModelArchitecture::Qwen2 && detection.architecture != ModelArchitecture::Qwen3) {
+    const bool is_moe = detection.architecture == ModelArchitecture::Qwen2Moe ||
+                        detection.architecture == ModelArchitecture::Qwen3Moe;
+    if (detection.architecture != ModelArchitecture::Qwen2 &&
+        detection.architecture != ModelArchitecture::Qwen3 &&
+        !is_moe) {
         result.state = ValidationState::NotImplemented;
         add_issue(result, Severity::Warning, "tensors", "Tensor layout rules are not implemented for this architecture");
         return result;
@@ -185,7 +189,9 @@ ValidationResult validate_tensors(const ArchitectureDetectionResult& detection, 
     const uint64_t kv_heads = read_positive("attention.head_count_kv", heads);
     const uint64_t head_dim = read_positive("attention.key_length", heads ? embd / heads : 0);
     const uint64_t ffn = read_positive("feed_forward_length");
-    if (!embd || !layers || !heads || !kv_heads || !head_dim || !ffn) {
+    const uint64_t expert_count = is_moe ? read_positive("expert_count") : 0;
+    const uint64_t expert_ffn = is_moe ? read_positive("expert_feed_forward_length", ffn) : ffn;
+    if (!embd || !layers || !heads || !kv_heads || !head_dim || (!is_moe && !ffn) || (is_moe && (!expert_count || !expert_ffn))) {
         result.state = ValidationState::Invalid;
         add_issue(result, Severity::Error, "architecture metadata", "Cannot validate native Qwen tensor dimensions because required dimensions are missing or invalid");
         return result;
@@ -225,9 +231,53 @@ ValidationResult validate_tensors(const ArchitectureDetectionResult& detection, 
         require("attn_v.weight", embd, kv_dim);
         require("attn_output.weight", q_dim, embd);
         require("ffn_norm.weight", embd);
-        require("ffn_gate.weight", embd, ffn);
-        require("ffn_up.weight", embd, ffn);
-        require("ffn_down.weight", ffn, embd);
+        if (!is_moe) {
+            require("ffn_gate.weight", embd, ffn);
+            require("ffn_up.weight", embd, ffn);
+            require("ffn_down.weight", ffn, embd);
+        } else {
+            require("ffn_gate_inp.weight", embd, expert_count);
+            if (const auto* bias = find_tensor(by_name, p + "ffn_gate_inp.bias")) {
+                if (!shape_is(bias, expert_count))
+                    add_issue(result, Severity::Error, p + "ffn_gate_inp.bias", "Router bias dimensions do not match expert_count", std::to_string(expert_count));
+            }
+            const auto* gate_exps = find_tensor(by_name, p + "ffn_gate_exps.weight");
+            const auto* up_exps = find_tensor(by_name, p + "ffn_up_exps.weight");
+            const auto* down_exps = find_tensor(by_name, p + "ffn_down_exps.weight");
+            if (gate_exps && up_exps && down_exps) {
+                auto shape3 = [](const TensorDescriptor* t, uint64_t d0, uint64_t d1, uint64_t d2) {
+                    return t && t->dimensions.size() == 3 && t->dimensions[0] == d0 && t->dimensions[1] == d1 && t->dimensions[2] == d2;
+                };
+                if (!shape3(gate_exps, embd, expert_ffn, expert_count))
+                    add_issue(result, Severity::Error, p + "ffn_gate_exps.weight", "Expert gate tensor shape mismatch");
+                if (!shape3(up_exps, embd, expert_ffn, expert_count))
+                    add_issue(result, Severity::Error, p + "ffn_up_exps.weight", "Expert up tensor shape mismatch");
+                if (!shape3(down_exps, expert_ffn, embd, expert_count))
+                    add_issue(result, Severity::Error, p + "ffn_down_exps.weight", "Expert down tensor shape mismatch");
+            } else {
+                for (uint64_t e = 0; e < expert_count; ++e) {
+                    const std::string es = "." + std::to_string(e) + ".weight";
+                    require("ffn_gate" + es, embd, expert_ffn);
+                    require("ffn_up" + es, embd, expert_ffn);
+                    require("ffn_down" + es, expert_ffn, embd);
+                }
+            }
+            if (const auto* gate_sh = find_tensor(by_name, p + "ffn_gate_shexp.weight")) {
+                const uint64_t sh_ffn = read_positive("expert_shared_feed_forward_length",
+                    gate_sh->dimensions.size() >= 2 ? gate_sh->dimensions[1] : 0);
+                if (!sh_ffn) {
+                    add_issue(result, Severity::Error, p + "ffn_gate_shexp.weight", "Shared expert feed_forward_length is missing or invalid");
+                } else {
+                    require("ffn_gate_shexp.weight", embd, sh_ffn);
+                    require("ffn_up_shexp.weight", embd, sh_ffn);
+                    require("ffn_down_shexp.weight", sh_ffn, embd);
+                    if (const auto* sh_inp = find_tensor(by_name, p + "ffn_gate_inp_shexp.weight")) {
+                        if (!shape_is(sh_inp, embd))
+                            add_issue(result, Severity::Error, p + "ffn_gate_inp_shexp.weight", "Shared expert router gate dimensions do not match embedding_length");
+                    }
+                }
+            }
+        }
         for (const auto* optional : {"attn_q.bias", "attn_k.bias", "attn_v.bias"}) {
             if (const auto* tensor = find_tensor(by_name, p + optional)) {
                 const uint64_t expected = optional[5] == 'q' ? q_dim : kv_dim;

@@ -162,6 +162,17 @@ static bool run_case(const Case& c, int block_tokens, double& max_abs, double& m
         mean_abs += error;
     }
     mean_abs /= output.size();
+    if (c.head_dim == 128 && c.context <= 2080) {
+        for (int batch : {1, 8}) {
+            std::vector<float> q(query.size()*batch), baseline(q.size()), shared(q.size());
+            for (size_t i=0; i<q.size(); ++i) q[i] = std::cos(float(i+1)*.0027f);
+            assert(gpu.run(q.data(),device_ptrs.data(),n_blocks,c.context,baseline.data(),
+                           nullptr,nullptr,nullptr,batch));
+            assert(gpu.run(q.data(),device_ptrs.data(),n_blocks,c.context,shared.data(),
+                           nullptr,nullptr,nullptr,batch,nullptr,nullptr,0,true));
+            assert(baseline == shared);
+        }
+    }
     if (n_blocks>=3) {
         // Preserve absolute key vectors but normalize over just the first and last blocks.
         auto compact=c;
@@ -255,6 +266,25 @@ int main() {
     double flash_max = 0.0;
     for (size_t i = 0; i < flash_out.size(); ++i) flash_max = std::max(flash_max, std::abs(double(flash_out[i]) - flash_ref[i]));
     assert(flash_max < 2.0e-4);
+    std::vector<float> batch_query(2 * query.size()), batch_out(2 * query.size());
+    std::copy(query.begin(),query.end(),batch_query.begin());
+    for(size_t i=0;i<query.size();++i)batch_query[query.size()+i]=std::cos(float(i+17)*.021f);
+    auto before_batch = flash.get_statistics();
+    assert(flash.run_cuda_attention(0,batch_query.data(),4,2,16,17,batch_out.data(),nullptr,nullptr,nullptr,2));
+    auto after_batch = flash.get_statistics();
+    assert(after_batch.h2d - before_batch.h2d == batch_query.size()*sizeof(float) + 2*sizeof(float*));
+    assert(after_batch.d2h - before_batch.d2h == batch_out.size()*sizeof(float));
+    Case prior=integration;prior.context=16;
+    auto prior_ref=cpu_attention(std::vector<float>(batch_query.begin(),batch_query.begin()+query.size()),
+                                 host_blocks,prior,16);
+    auto final_ref=cpu_attention(std::vector<float>(batch_query.begin()+query.size(),batch_query.end()),
+                                 host_blocks,integration,16);
+    double batch_max=0.0;
+    for(size_t i=0;i<query.size();++i) {
+        batch_max=std::max(batch_max,std::abs(double(batch_out[i])-prior_ref[i]));
+        batch_max=std::max(batch_max,std::abs(double(batch_out[query.size()+i])-final_ref[i]));
+    }
+    assert(batch_max<2.0e-4);
     assert(flash.transfer_block_to_ram(0, 0)); // Kernel completion released the block references.
     flash.reset();
 

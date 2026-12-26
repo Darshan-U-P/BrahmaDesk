@@ -1,0 +1,52 @@
+      Start  1: test_kv_block_manager
+ 1/24 Test  #1: test_kv_block_manager ............   Passed    0.01 sec
+      Start  2: test_ssd_backend
+ 2/24 Test  #2: test_ssd_backend .................   Passed    0.02 sec
+      Start  3: test_memory_tier_manager
+ 3/24 Test  #3: test_memory_tier_manager .........   Passed    0.01 sec
+      Start  4: test_eviction_manager
+ 4/24 Test  #4: test_eviction_manager ............   Passed    0.01 sec
+      Start  5: test_async_io
+ 5/24 Test  #5: test_async_io ....................   Passed    0.01 sec
+      Start  6: test_cuda_kv_transfer
+ 6/24 Test  #6: test_cuda_kv_transfer ............   Passed    1.38 sec
+      Start  7: test_kv_pipeline
+ 7/24 Test  #7: test_kv_pipeline .................   Passed    0.44 sec
+      Start  8: test_cuda_attention
+ 8/24 Test  #8: test_cuda_attention ..............   Passed    0.83 sec
+      Start  9: test_cuda_execution
+ 9/24 Test  #9: test_cuda_execution ..............   Passed    0.11 sec
+      Start 10: test_selection
+10/24 Test #10: test_selection ...................   Passed    0.01 sec
+      Start 11: test_prefetch_engine
+11/24 Test #11: test_prefetch_engine .............   Passed    0.18 sec
+      Start 12: test_kv_cache_storage
+12/24 Test #12: test_kv_cache_storage ............   Passed    0.01 sec
+      Start 13: test_predictive_kv
+13/24 Test #13: test_predictive_kv ...............   Passed    0.05 sec
+      Start 14: test_flash_kv_cache_storage
+14/24 Test #14: test_flash_kv_cache_storage ......   Passed    0.13 sec
+      Start 15: test_architecture_framework
+15/24 Test #15: test_architecture_framework ......   Passed    0.01 sec
+      Start 16: test_moe_router
+16/24 Test #16: test_moe_router ..................   Passed    0.01 sec
+      Start 17: test_moe_dispatcher
+17/24 Test #17: test_moe_dispatcher ..............   Passed    0.01 sec
+      Start 18: test_moe_expert_cpu
+18/24 Test #18: test_moe_expert_cpu ..............   Passed    0.01 sec
+      Start 19: test_moe_vram_cache
+19/24 Test #19: test_moe_vram_cache ..............   Passed    0.01 sec
+      Start 20: test_agent_tools
+20/24 Test #20: test_agent_tools .................   Passed    0.01 sec
+      Start 21: test_weight_stream
+21/24 Test #21: test_weight_stream ...............   Passed    0.01 sec
+      Start 22: test_flash_weight
+22/24 Test #22: test_flash_weight ................   Passed    0.12 sec
+      Start 23: reject_removed_runtime
+23/24 Test #23: reject_removed_runtime ...........   Passed    0.02 sec
+      Start 24: native_packed
+24/24 Test #24: native_packed ....................   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 24
+
+Total Test time (real) =   3.44 sec

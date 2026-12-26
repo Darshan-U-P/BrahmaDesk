@@ -1,0 +1,16 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="D:\all project\Projects\AI projects\BrahmaDesk\BrahmaDesk-Phase1-Starter\Main\engine\tests\test_weight_stream.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <CustomBuild Include="D:\all project\Projects\AI projects\BrahmaDesk\BrahmaDesk-Phase1-Starter\Main\engine\CMakeLists.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="Source Files">
+      <UniqueIdentifier>{3D14A08F-9280-35E1-AEA0-D7E690A910B7}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

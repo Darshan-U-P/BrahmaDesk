@@ -65,6 +65,11 @@
 #include "core/architecture/architecture_detector.hpp"
 #include "core/architecture/architecture_validator.hpp"
 #include "core/architecture/model_compatibility.hpp"
+#include "core/moe/moe_router.hpp"
+#include "core/moe/moe_dispatcher.hpp"
+#include "core/moe/moe_expert_cache.hpp"
+#include "core/agent/chat_template.hpp"
+#include "core/agent/tool_calling.hpp"
 
 namespace bhrama {
 
@@ -339,16 +344,36 @@ struct Tokenizer {
     std::vector<float> scores;
     std::unordered_map<std::string, int> token_to_id;
     std::unordered_map<std::string, int> merge_rank;
+    std::vector<std::string> special_tokens;
     int bos_id = 1;
     int eos_id = 2;
     bool is_gpt2_bpe = false;
 
     void init(const GGUFFile& gguf) {
+        special_tokens.clear();
+        std::vector<int32_t> ttypes;
+        if (const auto* m = gguf.meta("tokenizer.ggml.token_type")) {
+            ttypes = m->i32_arr;
+        }
         if (const auto* m = gguf.meta("tokenizer.ggml.tokens")) {
             vocab = m->str_arr;
             for (size_t i = 0; i < vocab.size(); ++i) {
                 token_to_id[vocab[i]] = static_cast<int>(i);
+                const int32_t tt = (i < ttypes.size()) ? ttypes[i] : 1;
+                if (tt == 3 || tt == 4 ||
+                    (vocab[i].size() >= 5 && vocab[i].rfind("<|", 0) == 0 && vocab[i].compare(vocab[i].size() - 2, 2, "|>") == 0) ||
+                    vocab[i] == "<think>" || vocab[i] == "</think>" ||
+                    vocab[i] == "<tool_call>" || vocab[i] == "</tool_call>" ||
+                    vocab[i] == "<tools>" || vocab[i] == "</tools>" ||
+                    vocab[i] == "<tool_response>" || vocab[i] == "</tool_response>") {
+                    special_tokens.push_back(vocab[i]);
+                }
             }
+            // Match longest special token first
+            std::sort(special_tokens.begin(), special_tokens.end(),
+                      [](const std::string& a, const std::string& b) {
+                          return a.size() != b.size() ? a.size() > b.size() : a < b;
+                      });
         }
         if (const auto* m = gguf.meta("tokenizer.ggml.scores")) {
             scores = m->f32_arr;
@@ -369,20 +394,51 @@ struct Tokenizer {
         }
     }
 
+    static void append_utf8(std::string& out, uint32_t cp) {
+        if (cp < 0x80) {
+            out += static_cast<char>(cp);
+        } else if (cp < 0x800) {
+            out += static_cast<char>(0xC0 | (cp >> 6));
+            out += static_cast<char>(0x80 | (cp & 0x3F));
+        } else if (cp < 0x10000) {
+            out += static_cast<char>(0xE0 | (cp >> 12));
+            out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (cp & 0x3F));
+        } else {
+            out += static_cast<char>(0xF0 | (cp >> 18));
+            out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+            out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (cp & 0x3F));
+        }
+    }
+
+    static const std::array<uint32_t, 256>& gpt2_b2u_table() {
+        static const std::array<uint32_t, 256> tbl = []() {
+            std::array<uint32_t, 256> t{};
+            std::array<bool, 256> direct{};
+            for (int b = 33; b <= 126; ++b) direct[b] = true;
+            for (int b = 161; b <= 172; ++b) direct[b] = true;
+            for (int b = 174; b <= 255; ++b) direct[b] = true;
+            uint32_t extra = 256;
+            for (int b = 0; b < 256; ++b) {
+                t[b] = direct[b] ? static_cast<uint32_t>(b) : extra++;
+            }
+            return t;
+        }();
+        return tbl;
+    }
+
     static std::string gpt2_encode_bytes(const std::string& text) {
-        // Minimal UTF-8 / space -> Ġ mapping for GPT2-style BPE vocabularies
+        const auto& tbl = gpt2_b2u_table();
         std::string out;
         out.reserve(text.size() * 2);
         for (unsigned char c : text) {
-            if (c == ' ') out += "\xC4\xA0"; // Ġ
-            else if (c == '\n') out += "\xC4\x8A"; // Ċ
-            else out += static_cast<char>(c);
+            append_utf8(out, tbl[c]);
         }
         return out;
     }
 
     static std::string decode_token_text(const std::string& tok, bool gpt2) {
-        // Handle <0xXX> byte tokens
         if (tok.size() == 6 && tok.compare(0, 3, "<0x") == 0 && tok[5] == '>') {
             char* endp = nullptr;
             unsigned long val = std::strtoul(tok.c_str() + 3, &endp, 16);
@@ -390,29 +446,48 @@ struct Tokenizer {
                 return std::string(1, static_cast<char>(val));
             }
         }
+        static const std::unordered_map<uint32_t, unsigned char> u2b = []() {
+            std::unordered_map<uint32_t, unsigned char> m;
+            const auto& tbl = gpt2_b2u_table();
+            for (int b = 0; b < 256; ++b) m[tbl[b]] = static_cast<unsigned char>(b);
+            return m;
+        }();
         std::string out;
         out.reserve(tok.size());
         for (size_t i = 0; i < tok.size();) {
-            // SentencePiece ▁ (U+2581: E2 96 81)
             if (!gpt2 && i + 2 < tok.size() &&
                 static_cast<unsigned char>(tok[i]) == 0xE2 &&
                 static_cast<unsigned char>(tok[i + 1]) == 0x96 &&
                 static_cast<unsigned char>(tok[i + 2]) == 0x81) {
                 out += ' ';
                 i += 3;
-            } else if (gpt2 && i + 1 < tok.size() &&
-                       static_cast<unsigned char>(tok[i]) == 0xC4 &&
-                       static_cast<unsigned char>(tok[i + 1]) == 0xA0) {
-                out += ' ';
-                i += 2;
-            } else if (gpt2 && i + 1 < tok.size() &&
-                       static_cast<unsigned char>(tok[i]) == 0xC4 &&
-                       static_cast<unsigned char>(tok[i + 1]) == 0x8A) {
-                out += '\n';
-                i += 2;
-            } else {
-                out += tok[i++];
+                continue;
             }
+            if (gpt2) {
+                unsigned char c0 = static_cast<unsigned char>(tok[i]);
+                uint32_t cp = c0;
+                size_t len = 1;
+                if ((c0 & 0xE0) == 0xC0 && i + 1 < tok.size()) {
+                    cp = ((c0 & 0x1F) << 6) | (static_cast<unsigned char>(tok[i + 1]) & 0x3F);
+                    len = 2;
+                } else if ((c0 & 0xF0) == 0xE0 && i + 2 < tok.size()) {
+                    cp = ((c0 & 0x0F) << 12) | ((static_cast<unsigned char>(tok[i + 1]) & 0x3F) << 6) |
+                         (static_cast<unsigned char>(tok[i + 2]) & 0x3F);
+                    len = 3;
+                } else if ((c0 & 0xF8) == 0xF0 && i + 3 < tok.size()) {
+                    cp = ((c0 & 0x07) << 18) | ((static_cast<unsigned char>(tok[i + 1]) & 0x3F) << 12) |
+                         ((static_cast<unsigned char>(tok[i + 2]) & 0x3F) << 6) |
+                         (static_cast<unsigned char>(tok[i + 3]) & 0x3F);
+                    len = 4;
+                }
+                auto it = u2b.find(cp);
+                if (it != u2b.end()) {
+                    out += static_cast<char>(it->second);
+                    i += len;
+                    continue;
+                }
+            }
+            out += tok[i++];
         }
         return out;
     }
@@ -424,25 +499,32 @@ struct Tokenizer {
         }
         if (text.empty() || vocab.empty()) return ids;
 
-        // Split on special tokens like <|im_start|>, <|im_end|>, <|endoftext|> if present in vocab
         size_t pos = 0;
         while (pos < text.size()) {
-            size_t sp_start = text.find("<|", pos);
-            if (sp_start != std::string::npos) {
-                size_t sp_end = text.find("|>", sp_start + 2);
-                if (sp_end != std::string::npos) {
-                    std::string sp = text.substr(sp_start, sp_end + 2 - sp_start);
+            size_t best_pos = std::string::npos;
+            size_t best_len = 0;
+            int best_id = -1;
+            for (const auto& sp : special_tokens) {
+                size_t found = text.find(sp, pos);
+                if (found != std::string::npos &&
+                    (best_pos == std::string::npos || found < best_pos ||
+                     (found == best_pos && sp.size() > best_len))) {
                     auto sit = token_to_id.find(sp);
                     if (sit != token_to_id.end()) {
-                        if (sp_start > pos) {
-                            auto sub = encode_segment(text.substr(pos, sp_start - pos));
-                            ids.insert(ids.end(), sub.begin(), sub.end());
-                        }
-                        ids.push_back(sit->second);
-                        pos = sp_end + 2;
-                        continue;
+                        best_pos = found;
+                        best_len = sp.size();
+                        best_id = sit->second;
                     }
                 }
+            }
+            if (best_pos != std::string::npos) {
+                if (best_pos > pos) {
+                    auto sub = encode_segment(text.substr(pos, best_pos - pos));
+                    ids.insert(ids.end(), sub.begin(), sub.end());
+                }
+                ids.push_back(best_id);
+                pos = best_pos + best_len;
+                continue;
             }
             auto sub = encode_segment(text.substr(pos));
             ids.insert(ids.end(), sub.begin(), sub.end());
@@ -451,7 +533,173 @@ struct Tokenizer {
         return ids;
     }
 
+    static bool is_cp_letter(uint32_t cp) noexcept {
+        if (cp < 0x80) return (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z');
+        return cp >= 0xC0 && cp != 0xD7 && cp != 0xF7;
+    }
+    static bool is_cp_number(uint32_t cp) noexcept {
+        return cp >= '0' && cp <= '9';
+    }
+    static bool is_cp_space(uint32_t cp) noexcept {
+        return cp == ' ' || cp == '\t' || cp == '\n' || cp == '\r' || cp == '\v' || cp == '\f' || cp == 0xA0;
+    }
+    static uint32_t next_cp(const std::string& s, size_t i, size_t& len) noexcept {
+        unsigned char c0 = static_cast<unsigned char>(s[i]);
+        if (c0 < 0x80) { len = 1; return c0; }
+        if ((c0 & 0xE0) == 0xC0 && i + 1 < s.size()) {
+            len = 2;
+            return ((c0 & 0x1F) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3F);
+        }
+        if ((c0 & 0xF0) == 0xE0 && i + 2 < s.size()) {
+            len = 3;
+            return ((c0 & 0x0F) << 12) | ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 6) |
+                   (static_cast<unsigned char>(s[i + 2]) & 0x3F);
+        }
+        if ((c0 & 0xF8) == 0xF0 && i + 3 < s.size()) {
+            len = 4;
+            return ((c0 & 0x07) << 18) | ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 12) |
+                   ((static_cast<unsigned char>(s[i + 2]) & 0x3F) << 6) |
+                   (static_cast<unsigned char>(s[i + 3]) & 0x3F);
+        }
+        len = 1;
+        return c0;
+    }
+
     std::vector<int> encode_segment(const std::string& text) const {
+        std::vector<int> ids;
+        if (text.empty() || vocab.empty()) return ids;
+
+        if (is_gpt2_bpe) {
+            // Exact Qwen2/GPT-2 regex pre-tokenization:
+            // (?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
+            size_t i = 0;
+            while (i < text.size()) {
+                size_t start = i;
+                // 1. Contractions (?i:'s|'t|'re|'ve|'m|'ll|'d)
+                if (text[i] == '\'' && i + 1 < text.size()) {
+                    auto eq_ci = [](char a, char b) {
+                        return (a >= 'A' && a <= 'Z' ? a + 32 : a) == b;
+                    };
+                    char c1 = text[i + 1];
+                    if (eq_ci(c1, 's') || eq_ci(c1, 't') || eq_ci(c1, 'm') || eq_ci(c1, 'd')) {
+                        auto sub = encode_bpe_piece(text.substr(i, 2));
+                        ids.insert(ids.end(), sub.begin(), sub.end());
+                        i += 2;
+                        continue;
+                    }
+                    if (i + 2 < text.size()) {
+                        char c2 = text[i + 2];
+                        if ((eq_ci(c1, 'r') && eq_ci(c2, 'e')) ||
+                            (eq_ci(c1, 'v') && eq_ci(c2, 'e')) ||
+                            (eq_ci(c1, 'l') && eq_ci(c2, 'l'))) {
+                            auto sub = encode_bpe_piece(text.substr(i, 3));
+                            ids.insert(ids.end(), sub.begin(), sub.end());
+                            i += 3;
+                            continue;
+                        }
+                    }
+                }
+
+                size_t len0 = 0;
+                uint32_t cp0 = next_cp(text, i, len0);
+                // 2. [^\r\n\p{L}\p{N}]?\p{L}+
+                if (is_cp_letter(cp0)) {
+                    i += len0;
+                    while (i < text.size()) {
+                        size_t l = 0;
+                        uint32_t cp = next_cp(text, i, l);
+                        if (!is_cp_letter(cp)) break;
+                        i += l;
+                    }
+                } else if (cp0 != '\r' && cp0 != '\n' && !is_cp_number(cp0) && i + len0 < text.size()) {
+                    size_t len1 = 0;
+                    uint32_t cp1 = next_cp(text, i + len0, len1);
+                    if (is_cp_letter(cp1)) {
+                        i += len0 + len1;
+                        while (i < text.size()) {
+                            size_t l = 0;
+                            uint32_t cp = next_cp(text, i, l);
+                            if (!is_cp_letter(cp)) break;
+                            i += l;
+                        }
+                    } else if (cp0 == ' ' && !is_cp_space(cp1) && !is_cp_number(cp1)) {
+                        // 4. ' ' + [^\s\p{L}\p{N}]+[\r\n]*
+                        i += len0;
+                        while (i < text.size()) {
+                            size_t l = 0;
+                            uint32_t cp = next_cp(text, i, l);
+                            if (is_cp_space(cp) || is_cp_letter(cp) || is_cp_number(cp)) break;
+                            i += l;
+                        }
+                        while (i < text.size() && (text[i] == '\r' || text[i] == '\n')) ++i;
+                    } else if (!is_cp_space(cp0)) {
+                        // 4b. [^\s\p{L}\p{N}]+[\r\n]*
+                        i += len0;
+                        while (i < text.size()) {
+                            size_t l = 0;
+                            uint32_t cp = next_cp(text, i, l);
+                            if (is_cp_space(cp) || is_cp_letter(cp) || is_cp_number(cp)) break;
+                            i += l;
+                        }
+                        while (i < text.size() && (text[i] == '\r' || text[i] == '\n')) ++i;
+                    } else {
+                        // 5 & 6. \s*[\r\n]+ | \s+(?!\S) | \s+
+                        size_t j = i;
+                        size_t last_nl_end = std::string::npos;
+                        while (j < text.size()) {
+                            size_t l = 0;
+                            uint32_t cp = next_cp(text, j, l);
+                            if (!is_cp_space(cp)) break;
+                            j += l;
+                            if (cp == '\r' || cp == '\n') last_nl_end = j;
+                        }
+                        if (last_nl_end != std::string::npos) {
+                            i = last_nl_end;
+                        } else if (j < text.size() && j > i + len0) {
+                            // Leave trailing whitespace char before non-space for next match
+                            size_t prev = i;
+                            size_t k = i;
+                            while (k < j) {
+                                size_t l = 0;
+                                next_cp(text, k, l);
+                                if (k + l == j) break;
+                                k += l;
+                                prev = k;
+                            }
+                            i = prev;
+                        } else {
+                            i = j;
+                        }
+                    }
+                } else if (is_cp_number(cp0)) {
+                    // 3. \p{N}
+                    i += len0;
+                } else if (!is_cp_space(cp0)) {
+                    // 4c. single trailing non-space non-letter non-digit at EOF
+                    i += len0;
+                } else {
+                    // 5 & 6. \s*[\r\n]+ | \s+
+                    size_t j = i;
+                    size_t last_nl_end = std::string::npos;
+                    while (j < text.size()) {
+                        size_t l = 0;
+                        uint32_t cp = next_cp(text, j, l);
+                        if (!is_cp_space(cp)) break;
+                        j += l;
+                        if (cp == '\r' || cp == '\n') last_nl_end = j;
+                    }
+                    i = (last_nl_end != std::string::npos) ? last_nl_end : j;
+                }
+
+                auto sub = encode_bpe_piece(text.substr(start, i - start));
+                ids.insert(ids.end(), sub.begin(), sub.end());
+            }
+            return ids;
+        }
+        return encode_bpe_piece(text);
+    }
+
+    std::vector<int> encode_bpe_piece(const std::string& text) const {
         std::vector<int> ids;
         if (text.empty() || vocab.empty()) return ids;
 
@@ -551,6 +799,12 @@ struct ModelConfig {
     int head_dim = 0;
     int q_dim = 0;
     bool neox_rope = false;
+    bool is_moe = false;
+    int n_expert = 0;
+    int n_expert_used = 0;
+    int n_ff_exp = 0;
+    int n_ff_shexp = 0;
+    bool norm_topk_prob = true;
 };
 
 enum class AttentionExecutionMode : uint8_t { CPU, CUDA, AUTO };
@@ -571,6 +825,20 @@ struct LayerWeights {
     const GGUFTensorInfo* w_up = nullptr;
     const GGUFTensorInfo* w_down = nullptr;
 
+    // MoE tensors (3D packed or per-expert 2D) and optional shared expert
+    const GGUFTensorInfo* ffn_gate_inp = nullptr;
+    const GGUFTensorInfo* ffn_gate_inp_b = nullptr;
+    const GGUFTensorInfo* ffn_gate_exps = nullptr;
+    const GGUFTensorInfo* ffn_up_exps = nullptr;
+    const GGUFTensorInfo* ffn_down_exps = nullptr;
+    std::vector<const GGUFTensorInfo*> ffn_gate_e;
+    std::vector<const GGUFTensorInfo*> ffn_up_e;
+    std::vector<const GGUFTensorInfo*> ffn_down_e;
+    const GGUFTensorInfo* ffn_gate_shexp = nullptr;
+    const GGUFTensorInfo* ffn_up_shexp = nullptr;
+    const GGUFTensorInfo* ffn_down_shexp = nullptr;
+    const GGUFTensorInfo* ffn_gate_inp_shexp = nullptr;
+
     // Pre-dequantized F32 caches for zero-overhead per-token norm/bias
     std::vector<float> attn_norm_f32;
     std::vector<float> ffn_norm_f32;
@@ -579,6 +847,9 @@ struct LayerWeights {
     std::vector<float> bq_f32;
     std::vector<float> bk_f32;
     std::vector<float> bv_f32;
+    std::vector<float> ffn_gate_inp_f32;
+    std::vector<float> ffn_gate_inp_b_f32;
+    std::vector<float> ffn_gate_inp_shexp_f32;
 
     // Optional GPU-resident copies (VRAM)
     void* d_wq = nullptr;
@@ -588,6 +859,11 @@ struct LayerWeights {
     void* d_w_gate = nullptr;
     void* d_w_up = nullptr;
     void* d_w_down = nullptr;
+    void* d_ffn_gate_shexp = nullptr;
+    void* d_ffn_up_shexp = nullptr;
+    void* d_ffn_down_shexp = nullptr;
+    void* d_ffn_gate_inp = nullptr;
+    void* d_ffn_gate_inp_b = nullptr;
     void* d_attn_norm = nullptr;
     void* d_ffn_norm = nullptr;
     void* d_q_norm = nullptr;
@@ -849,6 +1125,12 @@ public:
     size_t gpu_free_vram_at_load_bytes = 0;
     size_t gpu_weight_budget_bytes = 0;
     bool cache_loaded_from_ssd = false;
+    float cli_temp = 0.0f;
+    int cli_top_k = 20;
+    float cli_top_p = 0.95f;
+    float cli_repeat_penalty = 1.05f;
+    uint32_t cli_seed = 0;
+    int cli_thinking_budget = 0;
     bhrama::flash_kv::BhramaFlashKVConfig flash_kv_cfg;
     AttentionExecutionMode attention_mode = AttentionExecutionMode::AUTO;
     mutable PersistentThreadPool pool{1};
@@ -860,6 +1142,17 @@ public:
     void* d_output_norm = nullptr;
     void* d_rope_cos = nullptr;
     void* d_rope_sin = nullptr;
+    void* d_moe_accum = nullptr;
+    void* d_moe_out = nullptr;
+    void* d_moe_indices = nullptr;
+    void* d_moe_weights = nullptr;
+    void* d_moe_tok_idx = nullptr;
+    void* d_moe_w_idx = nullptr;
+    int32_t* h_moe_indices_pinned = nullptr;
+    void* h_moe_stage_pinned = nullptr;
+    size_t h_moe_stage_bytes = 0;
+    mutable std::vector<std::vector<int>> moe_last_experts;
+    mutable moe::VramExpertCache moe_vram_cache;
     size_t gpu_workspace_bytes = 0;
     std::vector<float> output_norm_f32;
     std::vector<float> rope_cos;
@@ -1021,6 +1314,21 @@ public:
                 lw.bv_f32.resize(static_cast<size_t>(kv_dim));
                 dequantize_row(lw.bv->data, lw.bv->type, lw.bv_f32.data(), kv_dim);
             }
+            if (lw.ffn_gate_inp) {
+                lw.ffn_gate_inp_f32.resize(static_cast<size_t>(cfg.n_expert) * static_cast<size_t>(dim));
+                for (int e = 0; e < cfg.n_expert; ++e) {
+                    dequantize_row(lw.ffn_gate_inp->row_ptr(e), lw.ffn_gate_inp->type,
+                                   lw.ffn_gate_inp_f32.data() + static_cast<size_t>(e) * static_cast<size_t>(dim), dim);
+                }
+            }
+            if (lw.ffn_gate_inp_b) {
+                lw.ffn_gate_inp_b_f32.resize(static_cast<size_t>(cfg.n_expert));
+                dequantize_row(lw.ffn_gate_inp_b->data, lw.ffn_gate_inp_b->type, lw.ffn_gate_inp_b_f32.data(), cfg.n_expert);
+            }
+            if (lw.ffn_gate_inp_shexp) {
+                lw.ffn_gate_inp_shexp_f32.resize(static_cast<size_t>(dim));
+                dequantize_row(lw.ffn_gate_inp_shexp->data, lw.ffn_gate_inp_shexp->type, lw.ffn_gate_inp_shexp_f32.data(), dim);
+            }
         }
 
         if (!cache_file.empty()) {
@@ -1071,6 +1379,11 @@ public:
             bhrama_cuda::free_device(lw.d_w_gate); lw.d_w_gate = nullptr;
             bhrama_cuda::free_device(lw.d_w_up);   lw.d_w_up = nullptr;
             bhrama_cuda::free_device(lw.d_w_down); lw.d_w_down = nullptr;
+            bhrama_cuda::free_device(lw.d_ffn_gate_shexp); lw.d_ffn_gate_shexp = nullptr;
+            bhrama_cuda::free_device(lw.d_ffn_up_shexp);   lw.d_ffn_up_shexp = nullptr;
+            bhrama_cuda::free_device(lw.d_ffn_down_shexp); lw.d_ffn_down_shexp = nullptr;
+            bhrama_cuda::free_device(lw.d_ffn_gate_inp);   lw.d_ffn_gate_inp = nullptr;
+            bhrama_cuda::free_device(lw.d_ffn_gate_inp_b); lw.d_ffn_gate_inp_b = nullptr;
             bhrama_cuda::free_device(lw.d_attn_norm); lw.d_attn_norm = nullptr;
             bhrama_cuda::free_device(lw.d_ffn_norm); lw.d_ffn_norm = nullptr;
             bhrama_cuda::free_device(lw.d_q_norm); lw.d_q_norm = nullptr;
@@ -1079,6 +1392,17 @@ public:
             bhrama_cuda::free_device(lw.d_bk); lw.d_bk = nullptr;
             bhrama_cuda::free_device(lw.d_bv); lw.d_bv = nullptr;
         }
+        moe_vram_cache.clear([](void* p) { bhrama_cuda::free_device(p); });
+        moe_last_experts.clear();
+        bhrama_cuda::free_device(d_moe_accum);   d_moe_accum = nullptr;
+        bhrama_cuda::free_device(d_moe_out);     d_moe_out = nullptr;
+        bhrama_cuda::free_device(d_moe_indices); d_moe_indices = nullptr;
+        bhrama_cuda::free_device(d_moe_weights); d_moe_weights = nullptr;
+        bhrama_cuda::free_device(d_moe_tok_idx); d_moe_tok_idx = nullptr;
+        bhrama_cuda::free_device(d_moe_w_idx);   d_moe_w_idx = nullptr;
+        bhrama_cuda::free_pinned(h_moe_indices_pinned); h_moe_indices_pinned = nullptr;
+        bhrama_cuda::free_pinned(h_moe_stage_pinned);   h_moe_stage_pinned = nullptr;
+        h_moe_stage_bytes = 0;
         bhrama_cuda::free_device(d_weight_tile); d_weight_tile = nullptr;
         bhrama_cuda::free_device(d_output_weight);
         d_output_weight = nullptr;
@@ -1164,7 +1488,18 @@ public:
         cfg.n_head      = m_int("attention.head_count", 0);
         cfg.n_head_kv   = m_int("attention.head_count_kv", cfg.n_head);
         cfg.n_layer     = m_int("block_count", 0);
-        cfg.n_ff        = m_int("feed_forward_length", 0);
+        cfg.is_moe      = (cfg.architecture == architecture::ModelArchitecture::Qwen2Moe ||
+                           cfg.architecture == architecture::ModelArchitecture::Qwen3Moe);
+        cfg.n_expert      = cfg.is_moe ? m_int("expert_count", 0) : 0;
+        cfg.n_expert_used = cfg.is_moe ? m_int("expert_used_count", 0) : 0;
+        cfg.n_ff          = m_int("feed_forward_length", 0);
+        cfg.n_ff_exp      = cfg.is_moe ? m_int("expert_feed_forward_length", cfg.n_ff) : cfg.n_ff;
+        if (cfg.is_moe && cfg.n_ff <= 0) cfg.n_ff = cfg.n_ff_exp;
+        cfg.n_ff_shexp    = cfg.is_moe ? m_int("expert_shared_feed_forward_length", 0) : 0;
+        cfg.norm_topk_prob = (cfg.architecture == architecture::ModelArchitecture::Qwen3Moe);
+        if (const auto* ewn = gguf.meta(cfg.metadata_prefix + ".expert_weights_norm")) {
+            cfg.norm_topk_prob = (ewn->as_int(cfg.norm_topk_prob ? 1 : 0) != 0);
+        }
         cfg.max_seq_len = std::min(ctx_limit > 0 ? ctx_limit : 2048, m_int("context_length", 2048));
         cfg.rms_eps     = m_flt("attention.layer_norm_rms_epsilon", 1e-5f);
         cfg.rope_theta  = m_flt("rope.freq_base", 10000.0f);
@@ -1176,6 +1511,7 @@ public:
         cfg.head_dim = m_int("attention.key_length", cfg.n_embd / cfg.n_head);
         if(cfg.n_head_kv<=0 || cfg.n_head%cfg.n_head_kv || cfg.head_dim<=0 || cfg.head_dim%2 ||
            cfg.n_head>INT_MAX/cfg.head_dim || cfg.n_ff<=0 || cfg.max_seq_len<=0 ||
+           (cfg.is_moe && (cfg.n_expert<=0 || cfg.n_expert_used<=0 || cfg.n_expert_used>cfg.n_expert || cfg.n_ff_exp<=0)) ||
            size_t(cfg.n_layer)>gguf.tensors.size()/9) {
             err="Invalid attention, feed-forward or layer dimensions";
             return false;
@@ -1196,6 +1532,9 @@ public:
         auto shape=[](const GGUFTensorInfo* t,int cols,int rows=1) {
             return t && t->n_dims<=2 && t->ne0()==cols && t->ne1()==rows;
         };
+        auto shape3=[](const GGUFTensorInfo* t,int d0,int d1,int d2) {
+            return t && t->n_dims==3 && t->ne0()==d0 && t->ne1()==d1 && static_cast<int>(t->dims[2])==d2;
+        };
         if(!shape(tok_embd,cfg.n_embd,cfg.n_vocab) || !shape(output_weight,cfg.n_embd,cfg.n_vocab) ||
            !shape(output_norm,cfg.n_embd)) {err="Invalid embedding or output dimensions";return false;}
         layers.resize(static_cast<size_t>(cfg.n_layer));
@@ -1213,22 +1552,80 @@ public:
             lw.q_norm    = gguf.tensor(p + "attn_q_norm.weight");
             lw.k_norm    = gguf.tensor(p + "attn_k_norm.weight");
             lw.ffn_norm  = gguf.tensor(p + "ffn_norm.weight");
-            lw.w_gate    = gguf.tensor(p + "ffn_gate.weight");
-            lw.w_up      = gguf.tensor(p + "ffn_up.weight");
-            lw.w_down    = gguf.tensor(p + "ffn_down.weight");
-            if (!lw.attn_norm || !lw.wq || !lw.wk || !lw.wv || !lw.wo ||
-                !lw.ffn_norm || !lw.w_gate || !lw.w_up || !lw.w_down) {
-                err = "Missing tensor in layer " + std::to_string(l);
+            if (!lw.attn_norm || !lw.wq || !lw.wk || !lw.wv || !lw.wo || !lw.ffn_norm) {
+                err = "Missing attention/norm tensor in layer " + std::to_string(l);
                 return false;
             }
-            const int d=cfg.n_embd,q=cfg.q_dim,k=cfg.n_head_kv*cfg.head_dim,f=cfg.n_ff;
+            const int d=cfg.n_embd,q=cfg.q_dim,k=cfg.n_head_kv*cfg.head_dim;
             if(!shape(lw.attn_norm,d) || !shape(lw.ffn_norm,d) || !shape(lw.wq,d,q) ||
                !shape(lw.wk,d,k) || !shape(lw.wv,d,k) || !shape(lw.wo,q,d) ||
-               !shape(lw.w_gate,d,f) || !shape(lw.w_up,d,f) || !shape(lw.w_down,f,d) ||
                (lw.bq && !shape(lw.bq,q)) || (lw.bk && !shape(lw.bk,k)) || (lw.bv && !shape(lw.bv,k)) ||
                (lw.q_norm && !shape(lw.q_norm,cfg.head_dim)) || (lw.k_norm && !shape(lw.k_norm,cfg.head_dim))) {
-                err="Incompatible tensor shapes in layer "+std::to_string(l);
+                err="Incompatible attention tensor shapes in layer "+std::to_string(l);
                 return false;
+            }
+            if (!cfg.is_moe) {
+                lw.w_gate = gguf.tensor(p + "ffn_gate.weight");
+                lw.w_up   = gguf.tensor(p + "ffn_up.weight");
+                lw.w_down = gguf.tensor(p + "ffn_down.weight");
+                if (!lw.w_gate || !lw.w_up || !lw.w_down) {
+                    err = "Missing FFN tensor in layer " + std::to_string(l);
+                    return false;
+                }
+                const int f=cfg.n_ff;
+                if (!shape(lw.w_gate,d,f) || !shape(lw.w_up,d,f) || !shape(lw.w_down,f,d)) {
+                    err="Incompatible FFN tensor shapes in layer "+std::to_string(l);
+                    return false;
+                }
+            } else {
+                lw.ffn_gate_inp   = gguf.tensor(p + "ffn_gate_inp.weight");
+                lw.ffn_gate_inp_b = gguf.tensor(p + "ffn_gate_inp.bias");
+                lw.ffn_gate_exps  = gguf.tensor(p + "ffn_gate_exps.weight");
+                lw.ffn_up_exps    = gguf.tensor(p + "ffn_up_exps.weight");
+                lw.ffn_down_exps  = gguf.tensor(p + "ffn_down_exps.weight");
+                if (!lw.ffn_gate_inp || !shape(lw.ffn_gate_inp, d, cfg.n_expert) ||
+                    (lw.ffn_gate_inp_b && !shape(lw.ffn_gate_inp_b, cfg.n_expert))) {
+                    err = "Missing or invalid MoE router tensor in layer " + std::to_string(l);
+                    return false;
+                }
+                if (lw.ffn_gate_exps && lw.ffn_up_exps && lw.ffn_down_exps) {
+                    if (!shape3(lw.ffn_gate_exps, d, cfg.n_ff_exp, cfg.n_expert) ||
+                        !shape3(lw.ffn_up_exps, d, cfg.n_ff_exp, cfg.n_expert) ||
+                        !shape3(lw.ffn_down_exps, cfg.n_ff_exp, d, cfg.n_expert)) {
+                        err = "Incompatible packed MoE expert tensor shapes in layer " + std::to_string(l);
+                        return false;
+                    }
+                } else {
+                    lw.ffn_gate_e.resize(static_cast<size_t>(cfg.n_expert));
+                    lw.ffn_up_e.resize(static_cast<size_t>(cfg.n_expert));
+                    lw.ffn_down_e.resize(static_cast<size_t>(cfg.n_expert));
+                    for (int e = 0; e < cfg.n_expert; ++e) {
+                        const std::string es = "." + std::to_string(e) + ".weight";
+                        lw.ffn_gate_e[e] = gguf.tensor(p + "ffn_gate" + es);
+                        lw.ffn_up_e[e]   = gguf.tensor(p + "ffn_up" + es);
+                        lw.ffn_down_e[e] = gguf.tensor(p + "ffn_down" + es);
+                        if (!shape(lw.ffn_gate_e[e], d, cfg.n_ff_exp) ||
+                            !shape(lw.ffn_up_e[e], d, cfg.n_ff_exp) ||
+                            !shape(lw.ffn_down_e[e], cfg.n_ff_exp, d)) {
+                            err = "Missing or incompatible per-expert MoE tensor in layer " + std::to_string(l);
+                            return false;
+                        }
+                    }
+                }
+                lw.ffn_gate_shexp     = gguf.tensor(p + "ffn_gate_shexp.weight");
+                lw.ffn_up_shexp       = gguf.tensor(p + "ffn_up_shexp.weight");
+                lw.ffn_down_shexp     = gguf.tensor(p + "ffn_down_shexp.weight");
+                lw.ffn_gate_inp_shexp = gguf.tensor(p + "ffn_gate_inp_shexp.weight");
+                if (lw.ffn_gate_shexp) {
+                    const int sh_f = cfg.n_ff_shexp > 0 ? cfg.n_ff_shexp : static_cast<int>(lw.ffn_gate_shexp->ne1());
+                    if (sh_f <= 0 || !shape(lw.ffn_gate_shexp, d, sh_f) ||
+                        !shape(lw.ffn_up_shexp, d, sh_f) || !shape(lw.ffn_down_shexp, sh_f, d) ||
+                        (lw.ffn_gate_inp_shexp && !shape(lw.ffn_gate_inp_shexp, d))) {
+                        err = "Incompatible shared expert tensor shapes in layer " + std::to_string(l);
+                        return false;
+                    }
+                    if (cfg.n_ff_shexp <= 0) cfg.n_ff_shexp = sh_f;
+                }
             }
         }
 
@@ -1252,9 +1649,12 @@ public:
             gpu_name = dev_name;
             gpu_total_vram_bytes = total_vram;
             gpu_free_vram_at_load_bytes = free_vram;
-            size_t max_in = static_cast<size_t>(std::max({cfg.n_embd, cfg.q_dim, cfg.n_ff}));
-            size_t max_out = static_cast<size_t>(std::max({cfg.n_embd, cfg.q_dim, cfg.n_ff, cfg.n_vocab}));
-            constexpr size_t safety_headroom = 320ull * 1024 * 1024;
+            size_t max_in = static_cast<size_t>(std::max({cfg.n_embd, cfg.q_dim, cfg.n_ff, cfg.n_ff_shexp}));
+            size_t max_out = static_cast<size_t>(std::max({cfg.n_embd, cfg.q_dim, cfg.n_ff, cfg.n_ff_shexp, cfg.n_vocab}));
+            const bool use_pipeline=flash_kv_cfg.enabled &&
+                flash_kv_cfg.lookahead.mode!=bhrama::kv::PredictionConfig::Mode::Legacy;
+            const size_t safety_headroom=use_pipeline ?
+                std::max<size_t>(320ull<<20,flash_kv_cfg.lookahead.reserve)+flash_kv_cfg.prefetch_vram : 320ull<<20;
             const size_t attention_reserve = (prefill_mode=="auto" || prefill_mode=="cuda" ? 72ull : 8ull) << 20;
             const size_t kv_reserve = flash_kv_cfg.enabled
                 ? (flash_kv_cfg.vram_budget_bytes ? static_cast<size_t>(flash_kv_cfg.vram_budget_bytes) : 256ull * 1024 * 1024)
@@ -1270,6 +1670,32 @@ public:
                 target_layers = cfg.n_layer;
             } else if (load_mode == "hybrid" && requested_ngl < 0) {
                 target_layers = std::max(1, cfg.n_layer / 2);
+            }
+            if (cfg.is_moe && requested_ngl < 0 && load_mode != "gpu" && !layers.empty()) {
+                // Auto MoE GPU layer capping: keep >= 65% of VRAM budget for VramExpertCache
+                // whenever total expert weights exceed available VRAM (prevents 48/48 thrashing).
+                auto t_bytes = [](const GGUFTensorInfo* t) -> size_t {
+                    return t ? t->row_bytes() * static_cast<size_t>(t->ne1()) : 0;
+                };
+                size_t total_exp_bytes = 0;
+                size_t per_layer_attn_bytes = 0;
+                const auto& l0 = layers[0];
+                per_layer_attn_bytes = t_bytes(l0.wq) + t_bytes(l0.wk) + t_bytes(l0.wv) + t_bytes(l0.wo) +
+                                       t_bytes(l0.ffn_gate_shexp) + t_bytes(l0.ffn_up_shexp) + t_bytes(l0.ffn_down_shexp);
+                for (const auto& lw : layers) {
+                    if (lw.ffn_gate_exps) {
+                        total_exp_bytes += t_bytes(lw.ffn_gate_exps) + t_bytes(lw.ffn_up_exps) + t_bytes(lw.ffn_down_exps);
+                    } else {
+                        for (int e = 0; e < cfg.n_expert; ++e) {
+                            total_exp_bytes += t_bytes(lw.ffn_gate_e[e]) + t_bytes(lw.ffn_up_e[e]) + t_bytes(lw.ffn_down_e[e]);
+                        }
+                    }
+                }
+                if (total_exp_bytes > budget && per_layer_attn_bytes > 0) {
+                    const size_t attn_cap_bytes = (budget * 15) / 100;
+                    const int max_attn_layers = std::max(1, static_cast<int>(attn_cap_bytes / per_layer_attn_bytes));
+                    target_layers = std::min(target_layers, max_attn_layers);
+                }
             }
 
             size_t workspace_bytes = 0;
@@ -1322,63 +1748,196 @@ public:
                 gpu_workspace_bytes = workspace_bytes + ((d_output_norm && d_rope_cos && d_rope_sin) ? rope_bytes + output_norm_bytes : 0);
                 for (int l = 0; l < target_layers; ++l) {
                     auto& lw = layers[l];
-                    size_t lb = tensor_bytes(lw.wq) + tensor_bytes(lw.wk) + tensor_bytes(lw.wv) +
-                                tensor_bytes(lw.wo) + tensor_bytes(lw.w_gate) + tensor_bytes(lw.w_up) +
-                                tensor_bytes(lw.w_down);
                     const size_t aux_bytes = (lw.attn_norm_f32.size() + lw.ffn_norm_f32.size() +
                         lw.q_norm_f32.size() + lw.k_norm_f32.size() + lw.bq_f32.size() +
                         lw.bk_f32.size() + lw.bv_f32.size()) * sizeof(float);
-                    const GGUFTensorInfo* layer_tensors[] = {lw.wq, lw.wk, lw.wv, lw.wo, lw.w_gate, lw.w_up, lw.w_down};
-                    const bool supported = std::all_of(std::begin(layer_tensors), std::end(layer_tensors), [](const GGUFTensorInfo* t) {
-                        return t && bhrama_cuda::supports_ggml_type(static_cast<int>(t->type));
-                    });
-                    if (!supported || used > budget || lb > budget - used || aux_bytes > budget - used - lb) break;
-                    lw.d_wq     = bhrama_cuda::alloc_and_upload(lw.wq->data, tensor_bytes(lw.wq));
-                    lw.d_wk     = bhrama_cuda::alloc_and_upload(lw.wk->data, tensor_bytes(lw.wk));
-                    lw.d_wv     = bhrama_cuda::alloc_and_upload(lw.wv->data, tensor_bytes(lw.wv));
-                    lw.d_wo     = bhrama_cuda::alloc_and_upload(lw.wo->data, tensor_bytes(lw.wo));
-                    lw.d_w_gate = bhrama_cuda::alloc_and_upload(lw.w_gate->data, tensor_bytes(lw.w_gate));
-                    lw.d_w_up   = bhrama_cuda::alloc_and_upload(lw.w_up->data, tensor_bytes(lw.w_up));
-                    lw.d_w_down = bhrama_cuda::alloc_and_upload(lw.w_down->data, tensor_bytes(lw.w_down));
                     auto upload_vec = [](const std::vector<float>& v) -> void* {
                         return v.empty() ? nullptr : bhrama_cuda::alloc_and_upload(v.data(), v.size() * sizeof(float));
                     };
-                    lw.d_attn_norm = upload_vec(lw.attn_norm_f32);
-                    lw.d_ffn_norm = upload_vec(lw.ffn_norm_f32);
-                    lw.d_q_norm = upload_vec(lw.q_norm_f32);
-                    lw.d_k_norm = upload_vec(lw.k_norm_f32);
-                    lw.d_bq = upload_vec(lw.bq_f32);
-                    lw.d_bk = upload_vec(lw.bk_f32);
-                    lw.d_bv = upload_vec(lw.bv_f32);
-                    if (!lw.d_wq || !lw.d_wk || !lw.d_wv || !lw.d_wo || !lw.d_w_gate || !lw.d_w_up || !lw.d_w_down ||
-                        !lw.d_attn_norm || !lw.d_ffn_norm ||
-                        (!lw.q_norm_f32.empty() && !lw.d_q_norm) || (!lw.k_norm_f32.empty() && !lw.d_k_norm) ||
-                        (!lw.bq_f32.empty() && !lw.d_bq) || (!lw.bk_f32.empty() && !lw.d_bk) ||
-                        (!lw.bv_f32.empty() && !lw.d_bv)) {
-                        bhrama_cuda::free_device(lw.d_wq); lw.d_wq = nullptr;
-                        bhrama_cuda::free_device(lw.d_wk); lw.d_wk = nullptr;
-                        bhrama_cuda::free_device(lw.d_wv); lw.d_wv = nullptr;
-                        bhrama_cuda::free_device(lw.d_wo); lw.d_wo = nullptr;
-                        bhrama_cuda::free_device(lw.d_w_gate); lw.d_w_gate = nullptr;
-                        bhrama_cuda::free_device(lw.d_w_up); lw.d_w_up = nullptr;
-                        bhrama_cuda::free_device(lw.d_w_down); lw.d_w_down = nullptr;
-                        bhrama_cuda::free_device(lw.d_attn_norm); lw.d_attn_norm = nullptr;
-                        bhrama_cuda::free_device(lw.d_ffn_norm); lw.d_ffn_norm = nullptr;
-                        bhrama_cuda::free_device(lw.d_q_norm); lw.d_q_norm = nullptr;
-                        bhrama_cuda::free_device(lw.d_k_norm); lw.d_k_norm = nullptr;
-                        bhrama_cuda::free_device(lw.d_bq); lw.d_bq = nullptr;
-                        bhrama_cuda::free_device(lw.d_bk); lw.d_bk = nullptr;
-                        bhrama_cuda::free_device(lw.d_bv); lw.d_bv = nullptr;
-                        break;
+                    if (!cfg.is_moe) {
+                        size_t lb = tensor_bytes(lw.wq) + tensor_bytes(lw.wk) + tensor_bytes(lw.wv) +
+                                    tensor_bytes(lw.wo) + tensor_bytes(lw.w_gate) + tensor_bytes(lw.w_up) +
+                                    tensor_bytes(lw.w_down);
+                        const GGUFTensorInfo* layer_tensors[] = {lw.wq, lw.wk, lw.wv, lw.wo, lw.w_gate, lw.w_up, lw.w_down};
+                        const bool supported = std::all_of(std::begin(layer_tensors), std::end(layer_tensors), [](const GGUFTensorInfo* t) {
+                            return t && bhrama_cuda::supports_ggml_type(static_cast<int>(t->type));
+                        });
+                        if (!supported || used > budget || lb > budget - used || aux_bytes > budget - used - lb) break;
+                        lw.d_wq     = bhrama_cuda::alloc_and_upload(lw.wq->data, tensor_bytes(lw.wq));
+                        lw.d_wk     = bhrama_cuda::alloc_and_upload(lw.wk->data, tensor_bytes(lw.wk));
+                        lw.d_wv     = bhrama_cuda::alloc_and_upload(lw.wv->data, tensor_bytes(lw.wv));
+                        lw.d_wo     = bhrama_cuda::alloc_and_upload(lw.wo->data, tensor_bytes(lw.wo));
+                        lw.d_w_gate = bhrama_cuda::alloc_and_upload(lw.w_gate->data, tensor_bytes(lw.w_gate));
+                        lw.d_w_up   = bhrama_cuda::alloc_and_upload(lw.w_up->data, tensor_bytes(lw.w_up));
+                        lw.d_w_down = bhrama_cuda::alloc_and_upload(lw.w_down->data, tensor_bytes(lw.w_down));
+                        lw.d_attn_norm = upload_vec(lw.attn_norm_f32);
+                        lw.d_ffn_norm = upload_vec(lw.ffn_norm_f32);
+                        lw.d_q_norm = upload_vec(lw.q_norm_f32);
+                        lw.d_k_norm = upload_vec(lw.k_norm_f32);
+                        lw.d_bq = upload_vec(lw.bq_f32);
+                        lw.d_bk = upload_vec(lw.bk_f32);
+                        lw.d_bv = upload_vec(lw.bv_f32);
+                        if (!lw.d_wq || !lw.d_wk || !lw.d_wv || !lw.d_wo || !lw.d_w_gate || !lw.d_w_up || !lw.d_w_down ||
+                            !lw.d_attn_norm || !lw.d_ffn_norm ||
+                            (!lw.q_norm_f32.empty() && !lw.d_q_norm) || (!lw.k_norm_f32.empty() && !lw.d_k_norm) ||
+                            (!lw.bq_f32.empty() && !lw.d_bq) || (!lw.bk_f32.empty() && !lw.d_bk) ||
+                            (!lw.bv_f32.empty() && !lw.d_bv)) {
+                            bhrama_cuda::free_device(lw.d_wq); lw.d_wq = nullptr;
+                            bhrama_cuda::free_device(lw.d_wk); lw.d_wk = nullptr;
+                            bhrama_cuda::free_device(lw.d_wv); lw.d_wv = nullptr;
+                            bhrama_cuda::free_device(lw.d_wo); lw.d_wo = nullptr;
+                            bhrama_cuda::free_device(lw.d_w_gate); lw.d_w_gate = nullptr;
+                            bhrama_cuda::free_device(lw.d_w_up); lw.d_w_up = nullptr;
+                            bhrama_cuda::free_device(lw.d_w_down); lw.d_w_down = nullptr;
+                            bhrama_cuda::free_device(lw.d_attn_norm); lw.d_attn_norm = nullptr;
+                            bhrama_cuda::free_device(lw.d_ffn_norm); lw.d_ffn_norm = nullptr;
+                            bhrama_cuda::free_device(lw.d_q_norm); lw.d_q_norm = nullptr;
+                            bhrama_cuda::free_device(lw.d_k_norm); lw.d_k_norm = nullptr;
+                            bhrama_cuda::free_device(lw.d_bq); lw.d_bq = nullptr;
+                            bhrama_cuda::free_device(lw.d_bk); lw.d_bk = nullptr;
+                            bhrama_cuda::free_device(lw.d_bv); lw.d_bv = nullptr;
+                            bhrama_cuda::free_device(lw.d_ffn_gate_inp); lw.d_ffn_gate_inp = nullptr;
+                            bhrama_cuda::free_device(lw.d_ffn_gate_inp_b); lw.d_ffn_gate_inp_b = nullptr;
+                            break;
+                        }
+                        used += lb + aux_bytes;
+                        gpu_workspace_bytes += lb + aux_bytes;
+                        ++gpu_layers_offloaded;
+                    } else {
+                        size_t lb = tensor_bytes(lw.wq) + tensor_bytes(lw.wk) + tensor_bytes(lw.wv) + tensor_bytes(lw.wo);
+                        bool upload_sh = false;
+                        if (lw.ffn_gate_shexp && lw.ffn_up_shexp && lw.ffn_down_shexp &&
+                            bhrama_cuda::supports_ggml_type(static_cast<int>(lw.ffn_gate_shexp->type)) &&
+                            bhrama_cuda::supports_ggml_type(static_cast<int>(lw.ffn_up_shexp->type)) &&
+                            bhrama_cuda::supports_ggml_type(static_cast<int>(lw.ffn_down_shexp->type))) {
+                            upload_sh = true;
+                            lb += tensor_bytes(lw.ffn_gate_shexp) + tensor_bytes(lw.ffn_up_shexp) + tensor_bytes(lw.ffn_down_shexp);
+                        }
+                        const GGUFTensorInfo* attn_tensors[] = {lw.wq, lw.wk, lw.wv, lw.wo};
+                        const bool supported = std::all_of(std::begin(attn_tensors), std::end(attn_tensors), [](const GGUFTensorInfo* t) {
+                            return t && bhrama_cuda::supports_ggml_type(static_cast<int>(t->type));
+                        });
+                        if (!supported || used > budget || lb > budget - used || aux_bytes > budget - used - lb) break;
+                        lw.d_wq = bhrama_cuda::alloc_and_upload(lw.wq->data, tensor_bytes(lw.wq));
+                        lw.d_wk = bhrama_cuda::alloc_and_upload(lw.wk->data, tensor_bytes(lw.wk));
+                        lw.d_wv = bhrama_cuda::alloc_and_upload(lw.wv->data, tensor_bytes(lw.wv));
+                        lw.d_wo = bhrama_cuda::alloc_and_upload(lw.wo->data, tensor_bytes(lw.wo));
+                        if (upload_sh) {
+                            lw.d_ffn_gate_shexp = bhrama_cuda::alloc_and_upload(lw.ffn_gate_shexp->data, tensor_bytes(lw.ffn_gate_shexp));
+                            lw.d_ffn_up_shexp   = bhrama_cuda::alloc_and_upload(lw.ffn_up_shexp->data, tensor_bytes(lw.ffn_up_shexp));
+                            lw.d_ffn_down_shexp = bhrama_cuda::alloc_and_upload(lw.ffn_down_shexp->data, tensor_bytes(lw.ffn_down_shexp));
+                        }
+                        lw.d_attn_norm = upload_vec(lw.attn_norm_f32);
+                        lw.d_ffn_norm  = upload_vec(lw.ffn_norm_f32);
+                        lw.d_ffn_gate_inp   = upload_vec(lw.ffn_gate_inp_f32);
+                        lw.d_ffn_gate_inp_b = upload_vec(lw.ffn_gate_inp_b_f32);
+                        lw.d_q_norm = upload_vec(lw.q_norm_f32);
+                        lw.d_k_norm = upload_vec(lw.k_norm_f32);
+                        lw.d_bq = upload_vec(lw.bq_f32);
+                        lw.d_bk = upload_vec(lw.bk_f32);
+                        lw.d_bv = upload_vec(lw.bv_f32);
+                        if (!lw.d_wq || !lw.d_wk || !lw.d_wv || !lw.d_wo || !lw.d_attn_norm || !lw.d_ffn_norm ||
+                            (!lw.ffn_gate_inp_f32.empty() && !lw.d_ffn_gate_inp) ||
+                            (!lw.ffn_gate_inp_b_f32.empty() && !lw.d_ffn_gate_inp_b) ||
+                            (upload_sh && (!lw.d_ffn_gate_shexp || !lw.d_ffn_up_shexp || !lw.d_ffn_down_shexp)) ||
+                            (!lw.q_norm_f32.empty() && !lw.d_q_norm) || (!lw.k_norm_f32.empty() && !lw.d_k_norm) ||
+                            (!lw.bq_f32.empty() && !lw.d_bq) || (!lw.bk_f32.empty() && !lw.d_bk) ||
+                            (!lw.bv_f32.empty() && !lw.d_bv)) {
+                            bhrama_cuda::free_device(lw.d_wq); lw.d_wq = nullptr;
+                            bhrama_cuda::free_device(lw.d_wk); lw.d_wk = nullptr;
+                            bhrama_cuda::free_device(lw.d_wv); lw.d_wv = nullptr;
+                            bhrama_cuda::free_device(lw.d_wo); lw.d_wo = nullptr;
+                            bhrama_cuda::free_device(lw.d_ffn_gate_shexp); lw.d_ffn_gate_shexp = nullptr;
+                            bhrama_cuda::free_device(lw.d_ffn_up_shexp);   lw.d_ffn_up_shexp = nullptr;
+                            bhrama_cuda::free_device(lw.d_ffn_down_shexp); lw.d_ffn_down_shexp = nullptr;
+                            bhrama_cuda::free_device(lw.d_attn_norm); lw.d_attn_norm = nullptr;
+                            bhrama_cuda::free_device(lw.d_ffn_norm);  lw.d_ffn_norm = nullptr;
+                            bhrama_cuda::free_device(lw.d_q_norm); lw.d_q_norm = nullptr;
+                            bhrama_cuda::free_device(lw.d_k_norm); lw.d_k_norm = nullptr;
+                            bhrama_cuda::free_device(lw.d_bq); lw.d_bq = nullptr;
+                            bhrama_cuda::free_device(lw.d_bk); lw.d_bk = nullptr;
+                            bhrama_cuda::free_device(lw.d_bv); lw.d_bv = nullptr;
+                            bhrama_cuda::free_device(lw.d_ffn_gate_inp); lw.d_ffn_gate_inp = nullptr;
+                            bhrama_cuda::free_device(lw.d_ffn_gate_inp_b); lw.d_ffn_gate_inp_b = nullptr;
+                            break;
+                        }
+                        used += lb + aux_bytes;
+                        gpu_workspace_bytes += lb + aux_bytes;
+                        ++gpu_layers_offloaded;
                     }
-                    used += lb + aux_bytes;
-                    gpu_workspace_bytes += lb + aux_bytes;
-                    ++gpu_layers_offloaded;
                 }
                 size_t out_b = tensor_bytes(output_weight);
                 if (gpu_layers_offloaded == cfg.n_layer && bhrama_cuda::supports_ggml_type(static_cast<int>(output_weight->type)) && used + out_b <= budget) {
                     d_output_weight = bhrama_cuda::alloc_and_upload(output_weight->data, out_b);
-                    if (d_output_weight) gpu_workspace_bytes += out_b;
+                    if (d_output_weight) {
+                        used += out_b;
+                        gpu_workspace_bytes += out_b;
+                    }
+                }
+                if (cfg.is_moe && gpu_layers_offloaded > 0) {
+                    const size_t batch_cap = static_cast<size_t>(std::max(1, capacity));
+                    const size_t acc_bytes = batch_cap * static_cast<size_t>(cfg.n_embd) * sizeof(float);
+                    const size_t out_vec_bytes = static_cast<size_t>(cfg.n_embd) * sizeof(float);
+                    const size_t route_slots_cap = batch_cap * static_cast<size_t>(cfg.n_expert_used);
+                    const size_t idx_bytes = route_slots_cap * sizeof(int32_t);
+                    const size_t w_bytes = route_slots_cap * sizeof(float);
+                    const size_t extra_bytes = acc_bytes + out_vec_bytes + 3 * idx_bytes + w_bytes;
+                    if (used + extra_bytes <= budget) {
+                        std::vector<float> zeros(batch_cap * static_cast<size_t>(cfg.n_embd), 0.0f);
+                        std::vector<int32_t> z_idx(route_slots_cap, 0);
+                        std::vector<float> z_w(route_slots_cap, 0.0f);
+                        d_moe_accum   = bhrama_cuda::alloc_and_upload(zeros.data(), acc_bytes);
+                        d_moe_out     = bhrama_cuda::alloc_and_upload(zeros.data(), out_vec_bytes);
+                        d_moe_indices = bhrama_cuda::alloc_and_upload(z_idx.data(), idx_bytes);
+                        d_moe_weights = bhrama_cuda::alloc_and_upload(z_w.data(), w_bytes);
+                        d_moe_tok_idx = bhrama_cuda::alloc_and_upload(z_idx.data(), idx_bytes);
+                        d_moe_w_idx   = bhrama_cuda::alloc_and_upload(z_idx.data(), idx_bytes);
+                        h_moe_indices_pinned = static_cast<int32_t*>(bhrama_cuda::alloc_pinned(idx_bytes));
+                        size_t max_slice = 0;
+                        if (!layers.empty()) {
+                            const auto& l0 = layers[0];
+                            if (l0.ffn_gate_exps) {
+                                max_slice = std::max({
+                                    l0.ffn_gate_exps->row_bytes() * static_cast<size_t>(l0.ffn_gate_exps->ne1()),
+                                    l0.ffn_up_exps->row_bytes()   * static_cast<size_t>(l0.ffn_up_exps->ne1()),
+                                    l0.ffn_down_exps->row_bytes() * static_cast<size_t>(l0.ffn_down_exps->ne1())
+                                });
+                            } else if (!l0.ffn_gate_e.empty()) {
+                                max_slice = std::max({
+                                    tensor_bytes(l0.ffn_gate_e[0]),
+                                    tensor_bytes(l0.ffn_up_e[0]),
+                                    tensor_bytes(l0.ffn_down_e[0])
+                                });
+                            }
+                        }
+                        if (max_slice > 0) {
+                            h_moe_stage_pinned = bhrama_cuda::alloc_pinned(max_slice);
+                            if (h_moe_stage_pinned) h_moe_stage_bytes = max_slice;
+                        }
+                        if (d_moe_accum && d_moe_out && d_moe_indices && d_moe_weights &&
+                            d_moe_tok_idx && d_moe_w_idx && h_moe_indices_pinned) {
+                            used += extra_bytes;
+                            gpu_workspace_bytes += extra_bytes;
+                            moe_last_experts.assign(static_cast<size_t>(cfg.n_layer), {});
+                        } else {
+                            bhrama_cuda::free_device(d_moe_accum);   d_moe_accum = nullptr;
+                            bhrama_cuda::free_device(d_moe_out);     d_moe_out = nullptr;
+                            bhrama_cuda::free_device(d_moe_indices); d_moe_indices = nullptr;
+                            bhrama_cuda::free_device(d_moe_weights); d_moe_weights = nullptr;
+                            bhrama_cuda::free_device(d_moe_tok_idx); d_moe_tok_idx = nullptr;
+                            bhrama_cuda::free_device(d_moe_w_idx);   d_moe_w_idx = nullptr;
+                            bhrama_cuda::free_pinned(h_moe_indices_pinned); h_moe_indices_pinned = nullptr;
+        bhrama_cuda::free_pinned(h_moe_stage_pinned);   h_moe_stage_pinned = nullptr;
+        h_moe_stage_bytes = 0;
+                        }
+                    }
+                    size_t exp_budget = budget > used ? (budget - used) : 0;
+                    if (const char* env_mb = std::getenv("BHRAMA_MOE_EXPERT_VRAM_MB")) {
+                        const size_t cap = static_cast<size_t>(std::max(0, std::atoi(env_mb))) * 1024ull * 1024ull;
+                        exp_budget = std::min(exp_budget, cap);
+                    }
+                    moe_vram_cache.configure(d_moe_accum && d_moe_out ? exp_budget : 0);
+                    if(use_pipeline)flash_kv_cfg.lookahead.reserve+=moe_vram_cache.budget_bytes();
                 }
             }
             if (gpu_layers_offloaded == 0 && !d_weight_tile) {
@@ -1508,6 +2067,11 @@ public:
 
     struct ForwardScratch {
         std::vector<float> x, xb, xb2, q, att, hb, hb2, logits, gpu_att;
+        std::vector<float> moe_hb, moe_hb2, moe_exp_out, moe_accum;
+        moe::RoutingResult moe_routes;
+        moe::RoutingScratch moe_routing_scratch;
+        moe::MoeDispatchPlan moe_plan;
+        moe::DispatchScratch moe_dispatch_scratch;
         void ensure(const ModelConfig& c) {
             if (static_cast<int>(x.size()) != c.n_embd) x.resize(c.n_embd);
             if (static_cast<int>(xb.size()) != c.n_embd) xb.resize(c.n_embd);
@@ -1518,6 +2082,13 @@ public:
             if (static_cast<int>(hb2.size()) != c.n_ff) hb2.resize(c.n_ff);
             if (static_cast<int>(logits.size()) != c.n_vocab) logits.resize(c.n_vocab);
             if (static_cast<int>(gpu_att.size()) != c.q_dim) gpu_att.resize(c.q_dim);
+            if (c.is_moe) {
+                const int max_exp_ff = std::max(c.n_ff_exp, c.n_ff_shexp);
+                if (static_cast<int>(moe_hb.size()) != max_exp_ff) moe_hb.resize(max_exp_ff);
+                if (static_cast<int>(moe_hb2.size()) != max_exp_ff) moe_hb2.resize(max_exp_ff);
+                if (static_cast<int>(moe_exp_out.size()) != c.n_embd) moe_exp_out.resize(c.n_embd);
+                if (static_cast<int>(moe_accum.size()) != c.n_embd) moe_accum.resize(c.n_embd);
+            }
         }
     };
 
@@ -1763,6 +2334,8 @@ public:
         auto* flash = dynamic_cast<bhrama::flash_kv::FlashKVCacheStorage*>(cache.storage.get());
         if (!flash || !flash->config().prefetch_stats) return;
         auto p = flash->prefetch_statistics();
+        if(flash->config().lookahead.enabled)flash->pipeline_report(std::cerr);
+        if(flash->config().lookahead.enabled)flash->lookahead_metrics().report(std::cerr);
         p.report(std::cerr);
         auto st = flash->get_statistics();
         std::cerr << "PREFETCH attempts=" << p.attempted << " queued=" << p.total_requests
@@ -1941,17 +2514,272 @@ public:
                     bhrama_cuda::add_device(d_x, d_x, d_xb, size_t(batch)*dim) &&
                     capture(pos, d_x, dim, true) &&
                     bhrama_cuda::rms_norm_device(d_xb, d_x, static_cast<const float*>(lw.d_ffn_norm), dim, batch, cfg.rms_eps) &&
-                    capture(pos, d_xb, dim, true) &&
-                    bhrama_cuda::matmul_vec_device(lw.d_w_gate, static_cast<int>(lw.w_gate->type), cfg.n_ff, dim, lw.w_gate->row_bytes(), d_xb, d_hb,batch) &&
-                    capture(pos, d_hb, cfg.n_ff, true) &&
-                    bhrama_cuda::matmul_vec_device(lw.d_w_up, static_cast<int>(lw.w_up->type), cfg.n_ff, dim, lw.w_up->row_bytes(), d_xb, d_hb2,batch) &&
-                    capture(pos, d_hb2, cfg.n_ff, true) &&
-                    bhrama_cuda::silu_mul_device(d_hb, d_hb2, size_t(batch)*cfg.n_ff) &&
-                    capture(pos, d_hb, cfg.n_ff, true) &&
-                    bhrama_cuda::matmul_vec_device(lw.d_w_down, static_cast<int>(lw.w_down->type), dim, cfg.n_ff, lw.w_down->row_bytes(), d_hb, d_xb,batch) &&
-                    capture(pos, d_xb, dim, true) &&
-                    bhrama_cuda::add_device(d_x, d_x, d_xb, size_t(batch)*dim);
-                if (!ok) throw std::runtime_error("CUDA FFN/residual pipeline failed in layer " + std::to_string(l));
+                    capture(pos, d_xb, dim, true);
+                if (!ok) throw std::runtime_error("CUDA attention/FFN-norm pipeline failed in layer " + std::to_string(l));
+                if (!cfg.is_moe) {
+                    ok = bhrama_cuda::matmul_vec_device(lw.d_w_gate, static_cast<int>(lw.w_gate->type), cfg.n_ff, dim, lw.w_gate->row_bytes(), d_xb, d_hb,batch) &&
+                        capture(pos, d_hb, cfg.n_ff, true) &&
+                        bhrama_cuda::matmul_vec_device(lw.d_w_up, static_cast<int>(lw.w_up->type), cfg.n_ff, dim, lw.w_up->row_bytes(), d_xb, d_hb2,batch) &&
+                        capture(pos, d_hb2, cfg.n_ff, true) &&
+                        bhrama_cuda::silu_mul_device(d_hb, d_hb2, size_t(batch)*cfg.n_ff) &&
+                        capture(pos, d_hb, cfg.n_ff, true) &&
+                        bhrama_cuda::matmul_vec_device(lw.d_w_down, static_cast<int>(lw.w_down->type), dim, cfg.n_ff, lw.w_down->row_bytes(), d_hb, d_xb,batch) &&
+                        capture(pos, d_xb, dim, true) &&
+                        bhrama_cuda::add_device(d_x, d_x, d_xb, size_t(batch)*dim);
+                    if (!ok) throw std::runtime_error("CUDA FFN/residual pipeline failed in layer " + std::to_string(l));
+                } else {
+                    auto* d_acc = static_cast<float*>(d_moe_accum);
+                    auto* d_out = static_cast<float*>(d_moe_out);
+                    auto* d_idx = static_cast<int32_t*>(d_moe_indices);
+                    auto* d_w   = static_cast<float*>(d_moe_weights);
+                    if (!d_acc || !d_out || !d_idx || !d_w || !h_moe_indices_pinned || !lw.d_ffn_gate_inp ||
+                        !bhrama_cuda::zero_device(d_acc, static_cast<size_t>(batch) * static_cast<size_t>(dim))) {
+                        throw std::runtime_error("CUDA MoE buffers unavailable in layer " + std::to_string(l));
+                    }
+
+                    if (!bhrama_cuda::moe_route_topk_device(
+                            d_xb,
+                            static_cast<const float*>(lw.d_ffn_gate_inp),
+                            static_cast<const float*>(lw.d_ffn_gate_inp_b),
+                            dim, cfg.n_expert, cfg.n_expert_used, cfg.norm_topk_prob,
+                            d_idx, d_w, h_moe_indices_pinned, batch)) {
+                        throw std::runtime_error("CUDA MoE routing failed in layer " + std::to_string(l));
+                    }
+
+                    auto expert_slice = [](const GGUFTensorInfo* packed, int e) -> GGUFTensorInfo {
+                        GGUFTensorInfo slice;
+                        slice.n_dims = 2;
+                        slice.dims[0] = packed->dims[0];
+                        slice.dims[1] = packed->dims[1];
+                        slice.dims[2] = 1;
+                        slice.dims[3] = 1;
+                        slice.type = packed->type;
+                        slice.data = packed->data + static_cast<size_t>(e) * static_cast<size_t>(packed->dims[1]) * packed->row_bytes();
+                        return slice;
+                    };
+
+                    // Predictive async prefetch for next layer's previously used experts
+                    if (moe_vram_cache.budget_bytes() > 0 && l + 1 < gpu_layers_offloaded &&
+                        static_cast<size_t>(l + 1) < moe_last_experts.size() &&
+                        !std::getenv("BHRAMA_NO_MOE_PREFETCH")) {
+                        const auto& next_lw = layers[l + 1];
+                        for (int pe : moe_last_experts[l + 1]) {
+                            if (moe_vram_cache.contains(l + 1, pe)) continue;
+                            GGUFTensorInfo gs, us, ds;
+                            const GGUFTensorInfo* gp = next_lw.ffn_gate_exps ? (gs = expert_slice(next_lw.ffn_gate_exps, pe), &gs) : next_lw.ffn_gate_e[pe];
+                            const GGUFTensorInfo* up = next_lw.ffn_up_exps   ? (us = expert_slice(next_lw.ffn_up_exps, pe),   &us) : next_lw.ffn_up_e[pe];
+                            const GGUFTensorInfo* dp = next_lw.ffn_down_exps ? (ds = expert_slice(next_lw.ffn_down_exps, pe), &ds) : next_lw.ffn_down_e[pe];
+                            if (bhrama_cuda::supports_ggml_type(static_cast<int>(gp->type)) &&
+                                bhrama_cuda::supports_ggml_type(static_cast<int>(up->type)) &&
+                                bhrama_cuda::supports_ggml_type(static_cast<int>(dp->type))) {
+                                moe_vram_cache.prefetch_async(
+                                    l + 1, pe,
+                                    gp->data, gp->row_bytes() * static_cast<size_t>(gp->ne1()),
+                                    up->data, up->row_bytes() * static_cast<size_t>(up->ne1()),
+                                    dp->data, dp->row_bytes() * static_cast<size_t>(dp->ne1()),
+                                    [this](const void* src, size_t bytes) -> void* {
+                                        if (h_moe_stage_pinned && bytes <= h_moe_stage_bytes) {
+                                            bhrama_cuda::sync_prefetch_stream();
+                                            std::memcpy(h_moe_stage_pinned, src, bytes);
+                                            return bhrama_cuda::alloc_and_upload_async(h_moe_stage_pinned, bytes);
+                                        }
+                                        return bhrama_cuda::alloc_and_upload_async(src, bytes);
+                                    },
+                                    [](void* ptr) { bhrama_cuda::free_device(ptr); });
+                            }
+                        }
+                    }
+                    if (static_cast<size_t>(l) < moe_last_experts.size()) {
+                        moe_last_experts[l].assign(
+                            h_moe_indices_pinned,
+                            h_moe_indices_pinned + std::min(cfg.n_expert_used, batch * cfg.n_expert_used));
+                    }
+
+                    bool host_synced_for_fallback = false;
+                    std::vector<float> h_xb_batch;
+                    std::vector<float> h_weights_batch;
+                    auto ensure_cpu_fallback_inputs = [&]() {
+                        if (host_synced_for_fallback) return;
+                        h_xb_batch.resize(static_cast<size_t>(batch) * static_cast<size_t>(dim));
+                        h_weights_batch.resize(static_cast<size_t>(batch) * static_cast<size_t>(cfg.n_expert_used));
+                        if (!bhrama_cuda::download(h_xb_batch.data(), d_xb, h_xb_batch.size()) ||
+                            !bhrama_cuda::download(h_weights_batch.data(), d_w, h_weights_batch.size())) {
+                            throw std::runtime_error("Failed to download MoE inputs for CPU fallback in layer " + std::to_string(l));
+                        }
+                        host_synced_for_fallback = true;
+                    };
+
+                    if (batch == 1) {
+                        for (int k = 0; k < cfg.n_expert_used; ++k) {
+                            const int e = h_moe_indices_pinned[k];
+                            GGUFTensorInfo gate_s, up_s, down_s;
+                            const GGUFTensorInfo* g_ptr = lw.ffn_gate_exps ? (gate_s = expert_slice(lw.ffn_gate_exps, e), &gate_s) : lw.ffn_gate_e[e];
+                            const GGUFTensorInfo* u_ptr = lw.ffn_up_exps   ? (up_s   = expert_slice(lw.ffn_up_exps, e),   &up_s)   : lw.ffn_up_e[e];
+                            const GGUFTensorInfo* d_ptr = lw.ffn_down_exps ? (down_s = expert_slice(lw.ffn_down_exps, e), &down_s) : lw.ffn_down_e[e];
+
+                            const moe::VramExpertEntry* entry = nullptr;
+                            if (moe_vram_cache.budget_bytes() > 0 &&
+                                bhrama_cuda::supports_ggml_type(static_cast<int>(g_ptr->type)) &&
+                                bhrama_cuda::supports_ggml_type(static_cast<int>(u_ptr->type)) &&
+                                bhrama_cuda::supports_ggml_type(static_cast<int>(d_ptr->type))) {
+                                entry = moe_vram_cache.get_or_upload_sync(
+                                    l, e,
+                                    g_ptr->data, g_ptr->row_bytes() * static_cast<size_t>(g_ptr->ne1()),
+                                    u_ptr->data, u_ptr->row_bytes() * static_cast<size_t>(u_ptr->ne1()),
+                                    d_ptr->data, d_ptr->row_bytes() * static_cast<size_t>(d_ptr->ne1()),
+                                    [](const void* src, size_t bytes) { return bhrama_cuda::alloc_and_upload(src, bytes); },
+                                    [](void* ptr) { bhrama_cuda::free_device(ptr); },
+                                    []() { bhrama_cuda::sync_prefetch_stream(); });
+                            }
+
+                            if (entry) {
+                                const bool e_ok =
+                                    bhrama_cuda::moe_gate_up_silu_device(
+                                        entry->d_gate, static_cast<int>(g_ptr->type),
+                                        entry->d_up,   static_cast<int>(u_ptr->type),
+                                        cfg.n_ff_exp, dim, g_ptr->row_bytes(), u_ptr->row_bytes(),
+                                        d_xb, nullptr, 1, d_hb) &&
+                                    bhrama_cuda::moe_down_add_device(
+                                        entry->d_down, static_cast<int>(d_ptr->type),
+                                        dim, cfg.n_ff_exp, d_ptr->row_bytes(),
+                                        d_hb, nullptr, d_w + k, nullptr, 1, d_acc);
+                                if (!e_ok) throw std::runtime_error("CUDA fused MoE kernel failed in layer " + std::to_string(l));
+                            } else {
+                                ensure_cpu_fallback_inputs();
+                                const float w = h_weights_batch[k];
+                                matmul(s.moe_hb.data(),  g_ptr, h_xb_batch.data(), nullptr, false);
+                                matmul(s.moe_hb2.data(), u_ptr, h_xb_batch.data(), nullptr, false);
+                                for (int i = 0; i < cfg.n_ff_exp; ++i) {
+                                    const float sv = s.moe_hb[i] / (1.0f + std::exp(-s.moe_hb[i]));
+                                    s.moe_hb[i] = sv * s.moe_hb2[i];
+                                }
+                                matmul(s.moe_exp_out.data(), d_ptr, s.moe_hb.data(), nullptr, false);
+                                if (!bhrama_cuda::upload(d_out, s.moe_exp_out.data(), static_cast<size_t>(dim)) ||
+                                    !bhrama_cuda::add_scaled_device(d_acc, d_out, w, static_cast<size_t>(dim))) {
+                                    throw std::runtime_error("CUDA MoE CPU-fallback upload failed in layer " + std::to_string(l));
+                                }
+                            }
+                        }
+                    } else {
+                        // Batched prefill: group (token, route_slot) by expert
+                        std::unordered_map<int, std::pair<std::vector<int32_t>, std::vector<int32_t>>> groups;
+                        for (int t = 0; t < batch; ++t) {
+                            for (int k = 0; k < cfg.n_expert_used; ++k) {
+                                const int slot = t * cfg.n_expert_used + k;
+                                const int e = h_moe_indices_pinned[slot];
+                                auto& grp = groups[e];
+                                grp.first.push_back(t);
+                                grp.second.push_back(slot);
+                            }
+                        }
+                        auto* d_tok = static_cast<int32_t*>(d_moe_tok_idx);
+                        auto* d_wi  = static_cast<int32_t*>(d_moe_w_idx);
+                        for (const auto& [e, grp] : groups) {
+                            const int active = static_cast<int>(grp.first.size());
+                            GGUFTensorInfo gate_s, up_s, down_s;
+                            const GGUFTensorInfo* g_ptr = lw.ffn_gate_exps ? (gate_s = expert_slice(lw.ffn_gate_exps, e), &gate_s) : lw.ffn_gate_e[e];
+                            const GGUFTensorInfo* u_ptr = lw.ffn_up_exps   ? (up_s   = expert_slice(lw.ffn_up_exps, e),   &up_s)   : lw.ffn_up_e[e];
+                            const GGUFTensorInfo* d_ptr = lw.ffn_down_exps ? (down_s = expert_slice(lw.ffn_down_exps, e), &down_s) : lw.ffn_down_e[e];
+
+                            const moe::VramExpertEntry* entry = nullptr;
+                            if (moe_vram_cache.budget_bytes() > 0 &&
+                                bhrama_cuda::supports_ggml_type(static_cast<int>(g_ptr->type)) &&
+                                bhrama_cuda::supports_ggml_type(static_cast<int>(u_ptr->type)) &&
+                                bhrama_cuda::supports_ggml_type(static_cast<int>(d_ptr->type))) {
+                                entry = moe_vram_cache.get_or_upload_sync(
+                                    l, e,
+                                    g_ptr->data, g_ptr->row_bytes() * static_cast<size_t>(g_ptr->ne1()),
+                                    u_ptr->data, u_ptr->row_bytes() * static_cast<size_t>(u_ptr->ne1()),
+                                    d_ptr->data, d_ptr->row_bytes() * static_cast<size_t>(d_ptr->ne1()),
+                                    [](const void* src, size_t bytes) { return bhrama_cuda::alloc_and_upload(src, bytes); },
+                                    [](void* ptr) { bhrama_cuda::free_device(ptr); },
+                                    []() { bhrama_cuda::sync_prefetch_stream(); });
+                            }
+
+                            if (entry && bhrama_cuda::upload(d_tok, reinterpret_cast<const float*>(grp.first.data()), static_cast<size_t>(active)) &&
+                                bhrama_cuda::upload(d_wi, reinterpret_cast<const float*>(grp.second.data()), static_cast<size_t>(active))) {
+                                const bool e_ok =
+                                    bhrama_cuda::moe_gate_up_silu_device(
+                                        entry->d_gate, static_cast<int>(g_ptr->type),
+                                        entry->d_up,   static_cast<int>(u_ptr->type),
+                                        cfg.n_ff_exp, dim, g_ptr->row_bytes(), u_ptr->row_bytes(),
+                                        d_xb, d_tok, active, d_hb) &&
+                                    bhrama_cuda::moe_down_add_device(
+                                        entry->d_down, static_cast<int>(d_ptr->type),
+                                        dim, cfg.n_ff_exp, d_ptr->row_bytes(),
+                                        d_hb, d_tok, d_w, d_wi, active, d_acc);
+                                if (!e_ok) throw std::runtime_error("CUDA batched MoE kernel failed in layer " + std::to_string(l));
+                            } else {
+                                ensure_cpu_fallback_inputs();
+                                for (int idx = 0; idx < active; ++idx) {
+                                    const int tok = grp.first[idx];
+                                    const int slot = grp.second[idx];
+                                    const float w = h_weights_batch[slot];
+                                    const float* xb_t = h_xb_batch.data() + static_cast<size_t>(tok) * static_cast<size_t>(dim);
+                                    matmul(s.moe_hb.data(),  g_ptr, xb_t, nullptr, false);
+                                    matmul(s.moe_hb2.data(), u_ptr, xb_t, nullptr, false);
+                                    for (int i = 0; i < cfg.n_ff_exp; ++i) {
+                                        const float sv = s.moe_hb[i] / (1.0f + std::exp(-s.moe_hb[i]));
+                                        s.moe_hb[i] = sv * s.moe_hb2[i];
+                                    }
+                                    matmul(s.moe_exp_out.data(), d_ptr, s.moe_hb.data(), nullptr, false);
+                                    if (!bhrama_cuda::upload(d_out, s.moe_exp_out.data(), static_cast<size_t>(dim)) ||
+                                        !bhrama_cuda::add_scaled_device(d_acc + static_cast<size_t>(tok) * static_cast<size_t>(dim),
+                                                                        d_out, w, static_cast<size_t>(dim))) {
+                                        throw std::runtime_error("CUDA batched MoE CPU-fallback upload failed in layer " + std::to_string(l));
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (lw.ffn_gate_shexp) {
+                        const int sh_f = static_cast<int>(lw.ffn_gate_shexp->ne1());
+                        for (int t = 0; t < batch; ++t) {
+                            float sh_scale = 1.0f;
+                            if (!lw.ffn_gate_inp_shexp_f32.empty()) {
+                                ensure_cpu_fallback_inputs();
+                                const float* xb_t = h_xb_batch.data() + static_cast<size_t>(t) * static_cast<size_t>(dim);
+                                float dot_s = 0.0f;
+                                for (int i = 0; i < dim; ++i) dot_s += lw.ffn_gate_inp_shexp_f32[i] * xb_t[i];
+                                sh_scale = 1.0f / (1.0f + std::exp(-dot_s));
+                            }
+                            if (lw.d_ffn_gate_shexp && lw.d_ffn_up_shexp && lw.d_ffn_down_shexp) {
+                                const float* d_xbt = d_xb + static_cast<size_t>(t) * static_cast<size_t>(dim);
+                                float* d_acct = d_acc + static_cast<size_t>(t) * static_cast<size_t>(dim);
+                                const bool sh_ok =
+                                    bhrama_cuda::moe_gate_up_silu_device(
+                                        lw.d_ffn_gate_shexp, static_cast<int>(lw.ffn_gate_shexp->type),
+                                        lw.d_ffn_up_shexp,   static_cast<int>(lw.ffn_up_shexp->type),
+                                        sh_f, dim, lw.ffn_gate_shexp->row_bytes(), lw.ffn_up_shexp->row_bytes(),
+                                        d_xbt, nullptr, 1, d_hb) &&
+                                    bhrama_cuda::moe_down_add_device(
+                                        lw.d_ffn_down_shexp, static_cast<int>(lw.ffn_down_shexp->type),
+                                        dim, sh_f, lw.ffn_down_shexp->row_bytes(),
+                                        d_hb, nullptr, nullptr, nullptr, 1, d_acct, sh_scale);
+                                if (!sh_ok) throw std::runtime_error("CUDA MoE shared expert failed in layer " + std::to_string(l));
+                            } else {
+                                ensure_cpu_fallback_inputs();
+                                const float* xb_t = h_xb_batch.data() + static_cast<size_t>(t) * static_cast<size_t>(dim);
+                                matmul(s.moe_hb.data(),  lw.ffn_gate_shexp, xb_t, nullptr, false);
+                                matmul(s.moe_hb2.data(), lw.ffn_up_shexp,   xb_t, nullptr, false);
+                                for (int i = 0; i < sh_f; ++i) {
+                                    const float sv = s.moe_hb[i] / (1.0f + std::exp(-s.moe_hb[i]));
+                                    s.moe_hb[i] = sv * s.moe_hb2[i];
+                                }
+                                matmul(s.moe_exp_out.data(), lw.ffn_down_shexp, s.moe_hb.data(), nullptr, false);
+                                if (!bhrama_cuda::upload(d_out, s.moe_exp_out.data(), static_cast<size_t>(dim)) ||
+                                    !bhrama_cuda::add_scaled_device(d_acc + static_cast<size_t>(t) * static_cast<size_t>(dim),
+                                                                    d_out, sh_scale, static_cast<size_t>(dim))) {
+                                    throw std::runtime_error("CUDA MoE shared expert upload failed in layer " + std::to_string(l));
+                                }
+                            }
+                        }
+                    }
+
+                    if (!bhrama_cuda::add_device(d_x, d_x, d_acc, static_cast<size_t>(batch) * static_cast<size_t>(dim)))
+                        throw std::runtime_error("CUDA MoE residual add failed in layer " + std::to_string(l));
+                }
                 capture(pos, d_x, dim, true);
                 continue;
             }
@@ -2068,19 +2896,101 @@ public:
 
             rms_norm_f32(xb, x, lw.ffn_norm_f32.data(), dim, cfg.rms_eps);
             capture(pos, xb, dim);
-            matmul(hb,  lw.w_gate, xb, cpu ? nullptr : lw.d_w_gate, !cpu);
-            capture(pos, hb, cfg.n_ff);
-            matmul(hb2, lw.w_up,   xb, cpu ? nullptr : lw.d_w_up, !cpu);
-            capture(pos, hb2, cfg.n_ff);
-            for (int i = 0; i < cfg.n_ff; ++i) {
-                float sv = hb[i] / (1.0f + std::exp(-hb[i])); // SiLU
-                hb[i] = sv * hb2[i];
+            if (cfg.is_moe) {
+                moe::MoEConfig moe_cfg;
+                moe_cfg.num_experts = static_cast<size_t>(cfg.n_expert);
+                moe_cfg.experts_per_token = static_cast<size_t>(cfg.n_expert_used);
+                moe_cfg.hidden_size = static_cast<size_t>(dim);
+                moe_cfg.architecture = architecture::ModelArchitecture::Qwen3Moe;
+                moe_cfg.architecture_options = moe::Qwen3MoeRoutingOptions{cfg.norm_topk_prob};
+                moe_cfg.normalization = cfg.norm_topk_prob
+                    ? moe::RoutingNormalization::SelectedSum
+                    : moe::RoutingNormalization::None;
+
+                std::string moe_err;
+                if (!moe::route_moe(moe_cfg,
+                                    std::span<const float>(xb, static_cast<size_t>(dim)),
+                                    1,
+                                    lw.ffn_gate_inp_f32,
+                                    lw.ffn_gate_inp_b_f32,
+                                    s.moe_routes,
+                                    s.moe_routing_scratch,
+                                    moe_err)) {
+                    throw std::runtime_error("MoE routing failed in layer " + std::to_string(l) + ": " + moe_err);
+                }
+                if (!moe::build_dispatch_plan(s.moe_routes, s.moe_plan, s.moe_dispatch_scratch, moe_err)) {
+                    throw std::runtime_error("MoE dispatch failed in layer " + std::to_string(l) + ": " + moe_err);
+                }
+
+                std::fill(s.moe_accum.begin(), s.moe_accum.end(), 0.0f);
+                auto expert_slice = [](const GGUFTensorInfo* packed, int e) -> GGUFTensorInfo {
+                    GGUFTensorInfo slice;
+                    slice.n_dims = 2;
+                    slice.dims[0] = packed->dims[0];
+                    slice.dims[1] = packed->dims[1];
+                    slice.dims[2] = 1;
+                    slice.dims[3] = 1;
+                    slice.type = packed->type;
+                    slice.data = packed->data + static_cast<size_t>(e) * static_cast<size_t>(packed->dims[1]) * packed->row_bytes();
+                    return slice;
+                };
+
+                for (size_t slot : s.moe_plan.route_slots) {
+                    const int e = static_cast<int>(s.moe_routes.expert_indices[slot]);
+                    const float w = s.moe_routes.routing_weights[slot];
+                    GGUFTensorInfo gate_s, up_s, down_s;
+                    const GGUFTensorInfo* g_ptr = lw.ffn_gate_exps ? (gate_s = expert_slice(lw.ffn_gate_exps, e), &gate_s) : lw.ffn_gate_e[e];
+                    const GGUFTensorInfo* u_ptr = lw.ffn_up_exps   ? (up_s   = expert_slice(lw.ffn_up_exps, e),   &up_s)   : lw.ffn_up_e[e];
+                    const GGUFTensorInfo* d_ptr = lw.ffn_down_exps ? (down_s = expert_slice(lw.ffn_down_exps, e), &down_s) : lw.ffn_down_e[e];
+                    matmul(s.moe_hb.data(),  g_ptr, xb, nullptr, false);
+                    matmul(s.moe_hb2.data(), u_ptr, xb, nullptr, false);
+                    for (int i = 0; i < cfg.n_ff_exp; ++i) {
+                        const float sv = s.moe_hb[i] / (1.0f + std::exp(-s.moe_hb[i]));
+                        s.moe_hb[i] = sv * s.moe_hb2[i];
+                    }
+                    matmul(s.moe_exp_out.data(), d_ptr, s.moe_hb.data(), nullptr, false);
+                    for (int i = 0; i < dim; ++i) {
+                        s.moe_accum[i] += w * s.moe_exp_out[i];
+                    }
+                }
+
+                if (lw.ffn_gate_shexp) {
+                    const int sh_f = static_cast<int>(lw.ffn_gate_shexp->ne1());
+                    matmul(s.moe_hb.data(),  lw.ffn_gate_shexp, xb, nullptr, false);
+                    matmul(s.moe_hb2.data(), lw.ffn_up_shexp,   xb, nullptr, false);
+                    for (int i = 0; i < sh_f; ++i) {
+                        const float sv = s.moe_hb[i] / (1.0f + std::exp(-s.moe_hb[i]));
+                        s.moe_hb[i] = sv * s.moe_hb2[i];
+                    }
+                    matmul(s.moe_exp_out.data(), lw.ffn_down_shexp, s.moe_hb.data(), nullptr, false);
+                    float sh_scale = 1.0f;
+                    if (!lw.ffn_gate_inp_shexp_f32.empty()) {
+                        float dot_s = 0.0f;
+                        for (int i = 0; i < dim; ++i) dot_s += lw.ffn_gate_inp_shexp_f32[i] * xb[i];
+                        sh_scale = 1.0f / (1.0f + std::exp(-dot_s));
+                    }
+                    for (int i = 0; i < dim; ++i) {
+                        s.moe_accum[i] += sh_scale * s.moe_exp_out[i];
+                    }
+                }
+
+                for (int i = 0; i < dim; ++i) x[i] += s.moe_accum[i];
+                capture(pos, x, dim);
+            } else {
+                matmul(hb,  lw.w_gate, xb, cpu ? nullptr : lw.d_w_gate, !cpu);
+                capture(pos, hb, cfg.n_ff);
+                matmul(hb2, lw.w_up,   xb, cpu ? nullptr : lw.d_w_up, !cpu);
+                capture(pos, hb2, cfg.n_ff);
+                for (int i = 0; i < cfg.n_ff; ++i) {
+                    float sv = hb[i] / (1.0f + std::exp(-hb[i])); // SiLU
+                    hb[i] = sv * hb2[i];
+                }
+                capture(pos, hb, cfg.n_ff);
+                matmul(xb, lw.w_down, hb, cpu ? nullptr : lw.d_w_down, !cpu);
+                capture(pos, xb, dim);
+                for (int i = 0; i < dim; ++i) x[i] += xb[i];
+                capture(pos, x, dim);
             }
-            capture(pos, hb, cfg.n_ff);
-            matmul(xb, lw.w_down, hb, cpu ? nullptr : lw.d_w_down, !cpu);
-            capture(pos, xb, dim);
-            for (int i = 0; i < dim; ++i) x[i] += xb[i];
-            capture(pos, x, dim);
         }
 
 #ifdef BHRAMA_USE_CUDA
@@ -2221,7 +3131,9 @@ public:
         int top_k = 40,
         float top_p = 0.9f,
         float repeat_penalty = 1.1f,
-        std::string* error = nullptr
+        std::string* error = nullptr,
+        uint32_t seed = 0,
+        int thinking_budget = 0
     ) const {
         try {
         std::vector<int> prompt_tokens = tokenizer.encode(prompt, true);
@@ -2240,7 +3152,7 @@ public:
 #endif
         scratch_.ensure(cfg);
 
-        std::mt19937 rng(static_cast<unsigned int>(
+        std::mt19937 rng(seed != 0 ? seed : static_cast<unsigned int>(
             std::chrono::high_resolution_clock::now().time_since_epoch().count()
         ));
 
@@ -2286,6 +3198,30 @@ public:
             if(!trace) throw std::runtime_error("Cannot open evaluation trace");
             if(const char* text=std::getenv("BHRAMA_EVAL_TEXT")) targets=tokenizer.encode(text,false);
         }
+        const int im_end_id = [&]() {
+            auto it = tokenizer.token_to_id.find("<|im_end|>");
+            return it != tokenizer.token_to_id.end() ? it->second : -1;
+        }();
+        const int endo_id = [&]() {
+            auto it = tokenizer.token_to_id.find("<|endoftext|>");
+            return it != tokenizer.token_to_id.end() ? it->second : -1;
+        }();
+        const int think_start_id = [&]() {
+            auto it = tokenizer.token_to_id.find("<think>");
+            return it != tokenizer.token_to_id.end() ? it->second : -1;
+        }();
+        const int think_end_id = [&]() {
+            auto it = tokenizer.token_to_id.find("</think>");
+            return it != tokenizer.token_to_id.end() ? it->second : -1;
+        }();
+        bool in_thinking = false;
+        int thinking_tokens = 0;
+        if (think_start_id >= 0) {
+            for (int id : history) {
+                if (id == think_start_id) in_thinking = true;
+                else if (id == think_end_id) in_thinking = false;
+            }
+        }
         for (int step = 0; step < max_tokens && pos < cfg.max_seq_len; ++step) {
             if(trace.is_open()) {
                 int target=step<int(targets.size()) ? targets[step] : -1;
@@ -2293,8 +3229,20 @@ public:
                 trace.write(reinterpret_cast<const char*>(scratch_.logits.data()),sizeof(float)*cfg.n_vocab);
                 if(!trace) throw std::runtime_error("Evaluation trace failed");
             }
-            int next_tok = step<int(targets.size()) ? targets[step] : sample_token(scratch_.logits, temperature, top_k, top_p, repeat_penalty, history, rng);
-            if (next_tok == tokenizer.eos_id) break;
+            int next_tok = -1;
+            if (step < int(targets.size())) {
+                next_tok = targets[step];
+            } else if (thinking_budget > 0 && in_thinking && thinking_tokens >= thinking_budget && think_end_id >= 0) {
+                // Thinking budget exhausted: force </think> and close thinking block.
+                next_tok = think_end_id;
+                in_thinking = false;
+            } else {
+                next_tok = sample_token(scratch_.logits, temperature, top_k, top_p, repeat_penalty, history, rng);
+            }
+            if (next_tok == tokenizer.eos_id || next_tok == im_end_id || next_tok == endo_id) break;
+            if (next_tok == think_start_id) { in_thinking = true; thinking_tokens = 0; }
+            else if (next_tok == think_end_id) { in_thinking = false; }
+            else if (in_thinking) { ++thinking_tokens; }
             if(token_metrics) {
                 auto now=std::chrono::steady_clock::now();
                 if(emitted++) intervals.push_back(std::chrono::duration<double,std::milli>(now-last_output).count());
@@ -2344,6 +3292,20 @@ public:
                       << " cumulative_bytes=" << weight_stream->delivered_bytes()
                       << " prompt_tokens=" << max_prompt-prefix_len << " prompt_s=" << prompt_s << "\n";
         if (flash_kv_cfg.prefetch_stats) print_prefetch(cached_kv_);
+        if (cfg.is_moe && std::getenv("BHRAMA_MOE_STATS")) {
+            const auto ms = moe_vram_cache.stats();
+            std::cerr << "MOE_CACHE gpu_layers=" << gpu_layers_offloaded << "/" << cfg.n_layer
+                      << " hits=" << ms.hits << " misses=" << ms.misses
+                      << " evictions=" << ms.evictions << " resident=" << ms.resident_experts
+                      << " prefetch_req=" << ms.prefetch_requests << " prefetch_hits=" << ms.prefetch_hits
+                      << " used_bytes=" << ms.used_bytes << " budget_bytes=" << ms.budget_bytes
+                      << " expert_h2d_bytes=" << ms.h2d_bytes
+#ifdef BHRAMA_USE_CUDA
+                      << " cuda_h2d=" << m.h2d << " cuda_d2h=" << m.d2h
+                      << " cuda_kernels=" << m.kernels << " cuda_kernel_ms=" << m.kernel_ms
+#endif
+                      << "\n";
+        }
         return true;
         } catch (const std::exception& e) {
             std::cerr << "[BhramaEngine] inference failed: " << e.what() << "\n";
@@ -2365,22 +3327,47 @@ public:
 // ---------------------------------------------------------------------------
 // OpenAI-Compatible HTTP/1.1 Server (WinSock2)
 // ---------------------------------------------------------------------------
-static std::string build_prompt_from_messages(const json::Value* messages, const std::string& chat_template) {
+static std::string build_prompt_from_messages(
+    const json::Value* messages,
+    const std::string& chat_template,
+    const json::Value* tools_val = nullptr,
+    bool enable_thinking = false
+) {
     if (!messages || messages->type != json::Value::Array) return "";
+    const bool use_chatml = (chat_template == "chatml" || chat_template.find("qwen") != std::string::npos);
+    if (use_chatml) {
+        std::vector<bhrama::agent::ChatMessage> chat_msgs;
+        chat_msgs.reserve(messages->arr_val.size());
+        for (const auto& m : messages->arr_val) {
+            bhrama::agent::ChatMessage cm;
+            if (const auto* r = m.get("role")) cm.role = r->as_string("user");
+            else cm.role = "user";
+            if (const auto* c = m.get("content")) cm.content = c->as_string("");
+            if (const auto* rc = m.get("reasoning_content")) cm.reasoning_content = rc->as_string("");
+            chat_msgs.push_back(std::move(cm));
+        }
+        std::vector<bhrama::agent::ToolDefinition> tools;
+        if (tools_val && tools_val->type == json::Value::Array) {
+            for (const auto& tv : tools_val->arr_val) {
+                const auto* fn = tv.get("function");
+                const json::Value* src = fn ? fn : &tv;
+                bhrama::agent::ToolDefinition td;
+                if (const auto* nm = src->get("name")) td.name = nm->as_string("");
+                if (const auto* ds = src->get("description")) td.description = ds->as_string("");
+                if (!td.name.empty()) tools.push_back(std::move(td));
+            }
+        }
+        return bhrama::agent::serialize_qwen3_chat(chat_msgs, tools, true, enable_thinking);
+    }
     std::ostringstream oss;
-    const bool use_chatml = (chat_template == "chatml");
     for (const auto& m : messages->arr_val) {
         const auto* r = m.get("role");
         const auto* c = m.get("content");
         std::string role = r ? r->as_string("user") : "user";
         std::string content = c ? c->as_string("") : "";
-        if (use_chatml) {
-            oss << "<|im_start|>" << role << "\n" << content << "<|im_end|>\n";
-        } else {
-            oss << "<|" << role << "|>\n" << content << "\n";
-        }
+        oss << "<|" << role << "|>\n" << content << "\n";
     }
-    oss << (use_chatml ? "<|im_start|>assistant\n" : "<|assistant|>\n");
+    oss << "<|assistant|>\n";
     return oss.str();
 }
 
@@ -2606,6 +3593,7 @@ int main(int argc, char** argv) {
     std::string cli_prompt;
     bool inspect_model = false;
     bool dump_compatibility_json = false;
+    bool tokenize_only = false;
     int port = 8080;
     int threads = 4;
     int ctx_size = 2048;
@@ -2619,6 +3607,12 @@ int main(int argc, char** argv) {
     int prefill_batch=64, prefill_chunk=128;
     bool prefill_stats=false;
     std::string ssd_cache_dir;
+    float cli_temp = 0.0f;
+    int cli_top_k = 20;
+    float cli_top_p = 0.95f;
+    float cli_repeat_penalty = 1.05f;
+    uint32_t cli_seed = 0;
+    int cli_thinking_budget = 0;
     bhrama::flash_kv::BhramaFlashKVConfig flash_kv_cfg;
 #ifdef BHRAMA_CPU_DIAGNOSTICS
     bool print_cpu_diag = false;
@@ -2661,6 +3655,26 @@ int main(int argc, char** argv) {
         } else if(arg=="--inspect-model") {
             next(model_path);
             inspect_model = true;
+        } else if(arg=="--tokenize") {
+            tokenize_only = true;
+        } else if(arg=="--prompt-file") {
+            std::string pfile;
+            next(pfile);
+            std::ifstream pfs(pfile, std::ios::binary);
+            if (!pfs) { std::cerr << "Cannot open prompt file: " << pfile << "\n"; return 1; }
+            cli_prompt.assign(std::istreambuf_iterator<char>(pfs), std::istreambuf_iterator<char>());
+        } else if(arg=="--temp") {
+            std::string v; next(v); cli_temp = std::strtof(v.c_str(), nullptr);
+        } else if(arg=="--top-k") {
+            next_int(cli_top_k);
+        } else if(arg=="--top-p") {
+            std::string v; next(v); cli_top_p = std::strtof(v.c_str(), nullptr);
+        } else if(arg=="--repeat-penalty") {
+            std::string v; next(v); cli_repeat_penalty = std::strtof(v.c_str(), nullptr);
+        } else if(arg=="--seed") {
+            int s = 0; next_int(s); cli_seed = static_cast<uint32_t>(s);
+        } else if(arg=="--thinking-budget") {
+            next_int(cli_thinking_budget);
         } else if(arg=="--dump-compatibility-json") {
             dump_compatibility_json = true;
         } else if (arg == "-m" || arg == "--model") {
@@ -2752,8 +3766,15 @@ int main(int argc, char** argv) {
         } else if (arg == "--kv-prefetch") {
             std::string mode;
             next(mode);
-            if (mode != "on" && mode != "off") return 1;
-            flash_kv_cfg.enable_prefetch = mode == "on";
+            if(!flash_kv_cfg.lookahead.parse(mode))return 1;
+            flash_kv_cfg.enable_prefetch = mode != "off";
+        } else if(arg=="--kv-timeline"){
+            flash_kv_cfg.lookahead.trace=true;
+            flash_kv_cfg.prefetch_stats=true;
+        } else if(arg=="--kv-pinned-mb" || arg=="--kv-reserve-mb"){
+            int n=0;next_int(n);
+            if(n<1 || n>16384)return 1;
+            (arg=="--kv-pinned-mb"?flash_kv_cfg.lookahead.pinned:flash_kv_cfg.lookahead.reserve)=size_t(n)<<20;
         } else if (arg == "--kv-prefetch-stats") {
             flash_kv_cfg.prefetch_stats = true;
         } else if (arg == "--kv-prefetch-lookahead" || arg == "--kv-prefetch-max-inflight" ||
@@ -2803,6 +3824,28 @@ int main(int argc, char** argv) {
         std::cout << bhrama::architecture::compatibility_manifest_json();
         return 0;
     }
+    if (tokenize_only) {
+        if (model_path.empty()) {
+            std::cerr << "Usage: BhramaEngine.exe -m <model.gguf> --tokenize -p <text>\n";
+            return 1;
+        }
+        bhrama::GGUFFile gguf;
+        std::string tok_err;
+        if (!gguf.load(model_path, tok_err)) {
+            std::cerr << "[Tokenizer] ERROR: " << tok_err << "\n";
+            return 2;
+        }
+        bhrama::Tokenizer tok;
+        tok.init(gguf);
+        auto ids = tok.encode(cli_prompt, false);
+        std::cout << "[";
+        for (size_t i = 0; i < ids.size(); ++i) {
+            if (i) std::cout << ",";
+            std::cout << ids[i];
+        }
+        std::cout << "]\n";
+        return 0;
+    }
     if (inspect_model) {
         if (model_path.empty()) {
             std::cerr << "Usage: BhramaEngine.exe --inspect-model <model.gguf>\n";
@@ -2848,6 +3891,11 @@ int main(int argc, char** argv) {
     engine.cache_budget = cache_budget;
     engine.stream_budget = stream_budget;
     engine.prefill_chunk=prefill_chunk;
+    if(flash_kv_cfg.lookahead.enabled && (!flash_kv_cfg.enabled ||
+        flash_kv_cfg.selection!=bhrama::flash_kv::Selection::Exact)){
+        std::cerr<<"lookahead requires --flash-kv with exact attention\n";
+        return 2;
+    }
     engine.flash_kv_cfg = flash_kv_cfg;
     if (attention_backend == "cpu") engine.attention_mode = bhrama::AttentionExecutionMode::CPU;
     else if (attention_backend == "cuda") engine.attention_mode = bhrama::AttentionExecutionMode::CUDA;
@@ -2948,10 +3996,10 @@ int main(int argc, char** argv) {
         }
 #endif
         std::string generation_error;
-        if (!engine.generate(cli_prompt, max_tokens, 0.0f, [](const std::string& tok) {
+        if (!engine.generate(cli_prompt, max_tokens, cli_temp, [](const std::string& tok) {
             std::cout << tok << std::flush;
             return true;
-        }, 40, 0.9f, 1.1f, &generation_error)) {
+        }, cli_top_k, cli_top_p, cli_repeat_penalty, &generation_error, cli_seed, cli_thinking_budget)) {
             std::cerr << "[BhramaEngine] ERROR: " << generation_error << "\n";
             return 1;
         }

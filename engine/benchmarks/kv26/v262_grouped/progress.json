@@ -1,0 +1,10 @@
+[
+  {
+    "iteration": "run_01",
+    "warmup": false,
+    "valid": false,
+    "issue": "exit 4294967295",
+    "wall_s": 123.1936017999833,
+    "token_id_parity": null
+  }
+]

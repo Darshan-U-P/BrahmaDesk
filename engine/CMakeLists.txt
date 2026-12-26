@@ -156,6 +156,11 @@ if(CMAKE_CUDA_COMPILER)
     add_test(NAME test_cuda_kv_transfer COMMAND test_cuda_kv_transfer)
     set_tests_properties(test_cuda_kv_transfer PROPERTIES SKIP_RETURN_CODE 77)
 
+    add_executable(test_kv_pipeline tests/test_kv_pipeline.cpp)
+    target_link_libraries(test_kv_pipeline PRIVATE bhrama_kv_cache)
+    add_test(NAME test_kv_pipeline COMMAND test_kv_pipeline)
+    set_tests_properties(test_kv_pipeline PROPERTIES SKIP_RETURN_CODE 77)
+
     add_executable(test_cuda_attention tests/test_cuda_attention.cpp)
     target_link_libraries(test_cuda_attention PRIVATE bhrama_cuda_kv)
     add_test(NAME test_cuda_attention COMMAND test_cuda_attention)
@@ -167,6 +172,8 @@ if(CMAKE_CUDA_COMPILER)
     set_tests_properties(test_cuda_execution PROPERTIES SKIP_RETURN_CODE 77)
 
     target_compile_definitions(bhrama_kv_cache PUBLIC BHRAMA_USE_CUDA)
+    target_include_directories(bhrama_kv_cache PRIVATE ${CMAKE_CUDA_TOOLKIT_INCLUDE_DIRECTORIES})
+    target_sources(bhrama_kv_cache PRIVATE storage/bhrama_flash_kv/pipeline.cpp)
     target_link_libraries(bhrama_kv_cache PUBLIC bhrama_cuda_kv)
 endif()
 
@@ -180,6 +187,10 @@ add_test(NAME test_prefetch_engine COMMAND test_prefetch_engine)
 add_executable(test_kv_cache_storage tests/test_kv_cache_storage.cpp)
 target_include_directories(test_kv_cache_storage PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME test_kv_cache_storage COMMAND test_kv_cache_storage)
+
+add_executable(test_predictive_kv tests/test_predictive_kv.cpp)
+target_link_libraries(test_predictive_kv PRIVATE bhrama_kv_cache)
+add_test(NAME test_predictive_kv COMMAND test_predictive_kv)
 
 add_executable(test_flash_kv_cache_storage tests/test_flash_kv_cache_storage.cpp)
 target_link_libraries(test_flash_kv_cache_storage PRIVATE bhrama_kv_cache)
@@ -203,6 +214,13 @@ add_test(NAME test_moe_dispatcher COMMAND test_moe_dispatcher)
 add_executable(test_moe_expert_cpu tests/test_moe_expert_cpu.cpp)
 target_link_libraries(test_moe_expert_cpu PRIVATE bhrama_moe)
 add_test(NAME test_moe_expert_cpu COMMAND test_moe_expert_cpu)
+
+add_executable(test_moe_vram_cache tests/test_moe_vram_cache.cpp)
+target_link_libraries(test_moe_vram_cache PRIVATE bhrama_moe)
+add_test(NAME test_moe_vram_cache COMMAND test_moe_vram_cache)
+
+add_executable(test_agent_tools tests/test_agent_tools.cpp)
+add_test(NAME test_agent_tools COMMAND test_agent_tools)
 
 add_executable(test_weight_stream tests/test_weight_stream.cpp)
 target_link_libraries(test_weight_stream PRIVATE bhrama_moe)

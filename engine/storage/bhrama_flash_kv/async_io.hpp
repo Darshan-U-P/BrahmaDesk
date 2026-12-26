@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -52,6 +53,7 @@ struct IOResult {
     size_t bytes_transferred = 0;
     std::string error;
     uint64_t dispatch_order = 0;
+    double queued_at=0, worker_start=0, read_start=0, read_end=0;
 };
 
 struct AsyncIOStats {
@@ -83,6 +85,11 @@ public:
     // Returns request_id (> 0) or 0 if queue is full / scheduler not running / invalid args.
     uint64_t submit_read(uint64_t block_id, size_t capacity, IOPriority priority = IOPriority::HIGH,
                          Forecast hint = {});
+    // destination remains owned by the caller until wait() completes. Optional
+    // notification runs on the I/O worker after the verified read, before completion.
+    uint64_t submit_read_into(uint64_t block_id,void* destination,size_t capacity,
+                              IOPriority priority=IOPriority::HIGH,
+                              std::function<void(bool,size_t,double,double)> completion={});
     uint64_t submit_write(
         const KVBlockMetadata& meta,
         const void* data,
@@ -109,9 +116,11 @@ private:
         KVBlockMetadata write_meta{};
         KVDataType dtype = KVDataType::F32;
         Forecast hint{};
-        double queued_at = 0;
+        double queued_at = 0, worker_start=0, read_start=0, read_end=0;
         uint64_t dispatch_order = 0;
         size_t read_capacity = 0;
+        void* read_destination=nullptr;
+        std::function<void(bool,size_t,double,double)> read_completion;
         std::vector<uint8_t> payload;
         size_t bytes_transferred = 0;
         std::string error;

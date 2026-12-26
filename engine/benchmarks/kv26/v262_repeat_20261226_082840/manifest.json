@@ -1,0 +1,26 @@
+{
+  "created": "20261226_082840",
+  "context": 2048,
+  "output_tokens": 32,
+  "mode": "adaptive",
+  "expert_vram_mb": 2560,
+  "batch_prefill_attention": true,
+  "fused_moe_gate_up": false,
+  "batch_prefill_output_projection": false,
+  "weight_cache_mb": 256,
+  "weight_stream_mb": 8,
+  "warmups": 1,
+  "measured_runs": 10,
+  "per_run_timeout_s": 1800,
+  "model": "D:\\model\\Qwen3-30B-A3B-Q4_K_M.gguf",
+  "prompt_token_ids": [
+    840,
+    20772,
+    1246,
+    264,
+    6366,
+    10533,
+    323,
+    70671
+  ]
+}

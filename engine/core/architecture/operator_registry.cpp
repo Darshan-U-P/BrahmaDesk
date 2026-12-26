@@ -33,8 +33,14 @@ OperatorRegistry::OperatorRegistry() {
     add(Operator::Sampling, ComputeBackend::CPU, CapabilityStatus::Implemented, "Native sampler", "BhramaEngine.cpp");
     add(Operator::Sampling, ComputeBackend::CUDA, CapabilityStatus::Unavailable, "", "Sampling currently runs on the host");
 
+    add(Operator::TopKRouting, ComputeBackend::CPU, CapabilityStatus::Implemented, "Native MoE top-K router", "core/moe/moe_router.cpp; BhramaEngine.cpp");
+    add(Operator::TopKRouting, ComputeBackend::CUDA, CapabilityStatus::Unavailable, "", "MoE routing currently runs on CPU");
+    add(Operator::ExpertDispatch, ComputeBackend::CPU, CapabilityStatus::Implemented, "Native MoE dispatch planner", "core/moe/moe_dispatcher.cpp; BhramaEngine.cpp");
+    add(Operator::ExpertDispatch, ComputeBackend::CUDA, CapabilityStatus::Unavailable, "", "MoE dispatch currently runs on CPU");
+    add(Operator::ExpertAggregation, ComputeBackend::CPU, CapabilityStatus::Implemented, "Native MoE weighted expert aggregation", "BhramaEngine.cpp");
+    add(Operator::ExpertAggregation, ComputeBackend::CUDA, CapabilityStatus::Unavailable, "", "MoE aggregation currently runs on CPU");
+
     for (Operator op : {Operator::Mla, Operator::SlidingWindowAttention, Operator::CrossAttention, Operator::BidirectionalAttention,
-             Operator::TopKRouting, Operator::ExpertDispatch, Operator::ExpertAggregation,
              Operator::StateSpace, Operator::RecurrentState, Operator::Convolution,
              Operator::VisionPatchEmbedding, Operator::AudioFeatures}) {
         add(op, ComputeBackend::CPU, CapabilityStatus::Unavailable, "", "No corresponding native architecture operator");

@@ -12,6 +12,10 @@ struct Profile {
 void profile(Profile* destination);
 bool init(size_t* free_bytes_out, size_t* total_bytes_out, char* device_name_out, size_t name_cap);
 void* alloc_and_upload(const void* host_ptr, size_t bytes);
+void* alloc_and_upload_async(const void* host_ptr, size_t bytes);
+bool sync_prefetch_stream();
+void* alloc_pinned(size_t bytes);
+void free_pinned(void* ptr);
 void* alloc_weight_tile(size_t bytes);
 bool upload_weight_tile(void* dst, const void* src, size_t bytes);
 void free_device(void* ptr);
@@ -32,7 +36,42 @@ bool rms_norm_device(float* device_out, const float* device_x, const float* devi
 bool rope_device(float* device_values, const float* device_cos, const float* device_sin,
                  int n_heads, int head_dim, bool neox_style, int batch=1);
 bool add_device(float* device_dst, const float* device_a, const float* device_b, size_t count);
+bool add_scaled_device(float* device_dst, const float* device_src, float scale, size_t count);
+bool zero_device(float* device_dst, size_t count);
 bool silu_mul_device(float* device_a, const float* device_b, size_t count);
+bool moe_route_topk_device(
+    const float* d_x,
+    const float* d_router_w,
+    const float* d_router_bias,
+    int n_embd,
+    int n_expert,
+    int top_k,
+    bool norm_topk_prob,
+    int32_t* d_indices_out,
+    float* d_weights_out,
+    int32_t* h_indices_pinned_out,
+    int batch
+);
+bool moe_gate_up_silu_device(
+    const void* d_gate, int gate_type,
+    const void* d_up, int up_type,
+    int64_t rows, int64_t cols, size_t gate_row_bytes, size_t up_row_bytes,
+    const float* d_x_base,
+    const int32_t* d_token_indices,
+    int active_count,
+    float* d_out
+);
+bool moe_down_add_device(
+    const void* d_down, int down_type,
+    int64_t rows, int64_t cols, size_t row_bytes,
+    const float* d_hb,
+    const int32_t* d_token_indices,
+    const float* d_route_weights,
+    const int32_t* d_weight_indices,
+    int active_count,
+    float* d_accum_base,
+    float fixed_scale = 1.0f
+);
 bool matmul_vec_device(
     const void* d_weight, int ggml_type, int64_t rows, int64_t cols, size_t row_bytes,
     const float* d_x, float* d_out, int batch=1

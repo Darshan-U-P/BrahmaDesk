@@ -1,4 +1,5 @@
 #pragma once
+#include "../kv/predictive/kv_prediction_config.hpp"
 #include "../memory/stream_budget.hpp"
 
 #include "../../storage/bhrama_flash_kv/selection.hpp"
@@ -30,6 +31,8 @@ struct BhramaFlashKVConfig {
     AdaptiveConfig prediction{};
     std::shared_ptr<StreamBudget> budget;
     bool allow_cuda = true;
+    bool shared_softmax = false;
+    kv::PredictionConfig lookahead;
 };
 
 struct KVCacheStorageStats {

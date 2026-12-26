@@ -1,8 +1,12 @@
 #include "flash_kv.hpp"
+#ifdef BHRAMA_USE_CUDA
+#include "pipeline.hpp"
+#endif
 
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <fstream>
 
 namespace bhrama::flash_kv {
 
@@ -84,6 +88,7 @@ bool FlashKVCacheStorage::initialize(int n_layer, int max_seq_len, int kv_dim) {
 #endif
 
     extra_ = {};
+    scheduler_ = {};
     history_ = {};
     gpu_ms_ = previous_h2d_ = 0;
     previous_bytes_ = 0;
@@ -117,6 +122,12 @@ bool FlashKVCacheStorage::initialize(int n_layer, int max_seq_len, int kv_dim) {
             options.managed = true;
             options.stage_to_vram = tx != nullptr;
             pf_->configure(options);
+#ifdef BHRAMA_USE_CUDA
+            if(tx && cfg_.lookahead.enabled && cfg_.lookahead.mode!=kv::PredictionConfig::Mode::Legacy){
+                pipeline_=std::make_unique<Pipeline>(*io_,cfg_,block_mgr_->bytes_per_block());
+                if(!pipeline_->init())pipeline_.reset();
+            }
+#endif
             eviction_mgr_->on_spill = [this](uint64_t id) { discard(id); };
         }
     }
@@ -124,7 +135,27 @@ bool FlashKVCacheStorage::initialize(int n_layer, int max_seq_len, int kv_dim) {
     return true;
 }
 
+void FlashKVCacheStorage::pipeline_report(std::ostream& out,int generated) const {
+    std::lock_guard lock(mtx_);
+#ifdef BHRAMA_USE_CUDA
+    auto primary=cuda_tx_ ? cuda_tx_->get_statistics().h2d_bytes_transferred : 0;
+    if(pipeline_)pipeline_->report(out,generated,primary);
+    else out<<"pipeline disabled=1 kv_h2d="<<primary<<"\n";
+#else
+    out<<"pipeline disabled=1 kv_h2d=0\n";
+#endif
+    if(ssd_){
+        const auto io=ssd_->reads();
+        out<<"ssd_file logical_reads="<<io.count<<" logical_bytes="<<io.bytes
+           <<" failed="<<io.failed<<" file_read_ms="<<io.ms
+           <<" peak_concurrent_reads="<<io.peak_concurrent<<"\n";
+    }
+}
+
 void FlashKVCacheStorage::stop_predictions() {
+#ifdef BHRAMA_USE_CUDA
+    pipeline_.reset();
+#endif
     if (pf_) {
         pf_->cancel_all();
         while (!pending_.empty()) finish_prediction(pending_.back(), true);
@@ -199,6 +230,7 @@ void FlashKVCacheStorage::finish_prediction(uint64_t id, bool wait) {
                 ++history_.observe(id, int(m->tier)).late;
         }
         state = pf_->poll(id,true);
+        if(cfg_.lookahead.enabled)scheduler_.waited(id,now_ms()-begin);
     }
     if (state == PrefetchState::QUEUED || state == PrefetchState::READING_FROM_SSD ||
         state == PrefetchState::TRANSFERRING_TO_VRAM) return;
@@ -234,6 +266,7 @@ void FlashKVCacheStorage::consumed(uint64_t id) {
     if (!pf_)
         return;
     bool hit = pf_->consume_block(id);
+    if(cfg_.lookahead.enabled)scheduler_.consume(id,hit);
     if (cfg_.prediction.mode == Policy::Full) {
         auto m = block_mgr_->get_metadata(id);
         if (m)
@@ -243,9 +276,76 @@ void FlashKVCacheStorage::consumed(uint64_t id) {
         pf_->notify_evicted(id);
 }
 
-void FlashKVCacheStorage::schedule(int layer, int pos, int gpu_layers, bool decode) {
+void FlashKVCacheStorage::schedule(int layer, int pos, int gpu_layers, bool decode, std::span<const float> residual,const kv::IndexBranch* adapter) {
     std::lock_guard lock(mtx_);
     if (!pf_ || !valid_pos(layer,pos)) return;
+    if (cfg_.lookahead.enabled) {
+        // The ordinary demand path still pins/checks all blocks. Never derive
+        // sparse attention from a hint or prefetch the current write block.
+        if (cfg_.selection != Selection::Exact) return;
+        for (size_t i=pending_.size();i;--i) finish_prediction(pending_[i-1],false);
+        const auto bytes=block_mgr_->bytes_per_block();
+#ifdef BHRAMA_USE_CUDA
+        const bool device_pipeline=pipeline_ && layer+2<gpu_layers;
+        const double occupancy=device_pipeline ? double(tier_mgr_->stats().vram_used_bytes)/cfg_.vram_budget_bytes : 0;
+        if(device_pipeline)pipeline_->begin(layer+2,pos);
+#endif
+        scheduler_.plan(cfg_.lookahead,layer,n_layer_,pos,pos/cfg_.block_size_tokens,residual,adapter,
+            [&](int next,int ordinal){return block_mgr_->find_block_id(next,ordinal*cfg_.block_size_tokens);},
+            [&](uint64_t id,int next){
+                using kv::Admission;
+                auto m=block_mgr_->get_metadata(id);
+                if(!m || m->ref_count)return Admission::Rejected;
+#ifdef BHRAMA_USE_CUDA
+                if(device_pipeline)return pipeline_->offer(*m,pos,occupancy);
+#endif
+                bool gpu=next<gpu_layers;
+                if(m->tier==MemoryTier::VRAM || (!gpu && m->tier==MemoryTier::RAM))
+                    return Admission::Resident;
+                if(pending_.size()>=size_t(cfg_.prefetch_inflight) ||
+                   pf_->get_state(id)!=PrefetchState::NOT_REQUESTED)return Admission::Rejected;
+                if(m->tier==MemoryTier::SSD && cfg_.ram_budget_bytes &&
+                   (pending_.size()+2)*bytes>cfg_.ram_budget_bytes)return Admission::Rejected;
+                bool promote=gpu && can_stage();
+#ifdef BHRAMA_USE_CUDA
+                // Permit one exchange at capacity. A borrowed slot must not
+                // belong to the active layer or either in-flight target.
+                if(gpu && !promote && cuda_tx_ && m->tier==MemoryTier::RAM &&
+                   cfg_.enable_lru_eviction && pending_.empty() && cfg_.prefetch_vram>=bytes &&
+                   !tier_mgr_->can_fit(MemoryTier::VRAM,bytes) &&
+                   tier_mgr_->can_fit(MemoryTier::RAM,2*bytes) &&
+                   cfg_.vram_budget_bytes/bytes>2*(uint64_t(pos/cfg_.block_size_tokens)+1)){
+                    uint64_t victim=0, oldest=UINT64_MAX;
+                    for(const auto& block:block_mgr_->snapshot_all()){
+                        if(block.tier!=MemoryTier::VRAM || block.ref_count ||
+                           block.state!=BlockState::ALLOCATED ||
+                           (block.layer_id>=layer && block.layer_id<=next))continue;
+                        if(block.last_access_tick<oldest){
+                            oldest=block.last_access_tick;
+                            victim=block.block_id;
+                        }
+                    }
+                    if(victim)promote=transfer_block_to_ram_locked(victim);
+                }
+#endif
+                if(m->tier==MemoryTier::RAM && !promote)return Admission::Rejected;
+                if(!pf_->prefetch_block(id,IOPriority::HIGH,promote))return Admission::Rejected;
+                pending_.push_back(id);
+                return Admission::Submitted;
+            },[&](int target,int ordinal){
+#ifdef BHRAMA_USE_CUDA
+                if(device_pipeline){
+                    auto id=block_mgr_->find_block_id(target,ordinal*cfg_.block_size_tokens);
+                    if(id)if(auto m=block_mgr_->get_metadata(*id))return pipeline_->priority(*m,occupancy);
+                }
+#endif
+                return 0.;
+            });
+#ifdef BHRAMA_USE_CUDA
+        if(pipeline_)pipeline_->pump();
+#endif
+        return;
+    }
     // A new prompt invalidates outstanding lookahead from an earlier generation.
     if(!decode && !layer && cfg_.selection!=Selection::Exact && !pending_.empty()) {
         pf_->cancel_all();
@@ -440,6 +540,9 @@ uint64_t FlashKVCacheStorage::ensure_block_in_ram(int layer, int32_t token_start
 
     if (existing.has_value()) {
         const uint64_t id = *existing;
+#ifdef BHRAMA_USE_CUDA
+        if(create_if_missing && pipeline_)pipeline_->invalidate(id);
+#endif
         if (pf_) finish_prediction(id, true);
         auto meta = block_mgr_->get_metadata(id);
         if (!meta.has_value()) return 0;
@@ -530,7 +633,7 @@ const float* FlashKVCacheStorage::k_ptr_for_read(int layer, int pos) {
     auto meta = block_mgr_->get_metadata(id);
     if (!meta.has_value() || !meta->host_ptr) return nullptr;
     const size_t offset = static_cast<size_t>(pos - t_start) * static_cast<size_t>(kv_dim_);
-    if (pf_ && (meta->ref_count || cfg_.prediction.mode != Policy::Fixed))
+    if (pf_ && (cfg_.lookahead.enabled || meta->ref_count || cfg_.prediction.mode != Policy::Fixed))
         consumed(id);
     return static_cast<const float*>(meta->host_ptr) + offset;
 }
@@ -545,7 +648,7 @@ const float* FlashKVCacheStorage::v_ptr_for_read(int layer, int pos) {
     if (!meta.has_value() || !meta->host_ptr) return nullptr;
     const size_t k_elems = static_cast<size_t>(cfg_.block_size_tokens) * static_cast<size_t>(kv_dim_);
     const size_t offset = k_elems + static_cast<size_t>(pos - t_start) * static_cast<size_t>(kv_dim_);
-    if (pf_ && (meta->ref_count || cfg_.prediction.mode != Policy::Fixed))
+    if (pf_ && (cfg_.lookahead.enabled || meta->ref_count || cfg_.prediction.mode != Policy::Fixed))
         consumed(id);
     return static_cast<const float*>(meta->host_ptr) + offset;
 }
@@ -567,6 +670,39 @@ void FlashKVCacheStorage::release_block(int layer, int token_start) {
     if (id.has_value()) {
         block_mgr_->release_ref(*id);
     }
+}
+
+bool FlashKVCacheStorage::archive(const std::filesystem::path& directory,int positions) {
+    std::lock_guard lock(mtx_);
+    if(!initialized_ || positions<=0 || positions>max_seq_ || directory.empty())return false;
+    std::error_code ec;
+    if(!std::filesystem::create_directory(directory,ec))return false;
+    SSDStorageBackend copy;
+    if(!copy.initialize(directory))return false;
+    while(!pending_.empty())finish_prediction(pending_.back(),true);
+    const int step=cfg_.block_size_tokens;
+    std::vector<float> packed;
+    for(int l=0;l<n_layer_;++l)for(int start=0;start<positions;start+=step){
+        auto id=ensure_block_in_ram(l,start,false);
+        if(!id)return false;
+        auto m=block_mgr_->get_metadata(id);
+        if(!m || !m->host_ptr || m->layer_id!=l || m->token_start!=start)return false;
+        m->token_count=std::min(step,positions-start);
+        size_t n=size_t(m->token_count)*kv_dim_;
+        packed.resize(2*n);
+        auto src=static_cast<const float*>(m->host_ptr);
+        std::copy_n(src,n,packed.data());
+        std::copy_n(src+size_t(step)*kv_dim_,n,packed.data()+n);
+        m->block_bytes=packed.size()*sizeof(float);
+        if(!copy.write_block(*m,packed.data(),m->block_bytes))return false;
+    }
+    copy.flush();
+    std::ofstream manifest(directory/"history.tmp");
+    manifest<<"BFKV1 "<<n_layer_<<" "<<positions<<" "<<kv_dim_<<" "<<step<<"\n";
+    manifest.close();
+    if(!manifest)return false;
+    std::filesystem::rename(directory/"history.tmp",directory/"history.complete",ec);
+    return !ec;
 }
 
 void FlashKVCacheStorage::flush() {
@@ -664,7 +800,7 @@ bool FlashKVCacheStorage::run_cuda_attention(
     }
 
     const size_t total = static_cast<size_t>((context_len + cfg_.block_size_tokens - 1) / cfg_.block_size_tokens);
-    if (batch < 1 || batch > context_len || (batch>1 && !device_key)) return false;
+    if (batch < 1 || batch > context_len) return false;
     if ((device_key == nullptr) != (device_value == nullptr)) return false;
     BlockRanking* summary=nullptr;
     if (summarize && device_key && (cfg_.selection==Selection::Importance || cfg_.selection==Selection::Hybrid)) {
@@ -682,6 +818,10 @@ bool FlashKVCacheStorage::run_cuda_attention(
     auto start = std::chrono::steady_clock::now();
     device_ptrs.clear();
     pinned_ids.clear();
+    if(pipeline_){
+        pipeline_->dependencies.clear();
+        pipeline_->pump();
+    }
     device_ptrs.reserve(block_count);
     pinned_ids.reserve(block_count);
 
@@ -695,6 +835,14 @@ bool FlashKVCacheStorage::run_cuda_attention(
         const int32_t token_start = int32_t(selected_.empty() ? i : selected_[i])*cfg_.block_size_tokens;
         auto id = block_mgr_->find_block_id(layer, token_start);
         ++counters_.lookups;
+        if(id && pipeline_){
+            if(token_start+cfg_.block_size_tokens<=context_len-batch){
+                if(auto replica=pipeline_->demand(*id,layer,context_len-1,scheduler_)){
+                    device_ptrs.push_back(replica);
+                    continue;
+                }
+            }else if(device_key)pipeline_->invalidate(*id);
+        }
         if (id && device_blocks_.count(*id) && (!pf_ || pf_->get_state(*id)==PrefetchState::NOT_REQUESTED))
             ++counters_.hits;
         if (pf_ && id) finish_prediction(*id, true);
@@ -706,6 +854,9 @@ bool FlashKVCacheStorage::run_cuda_attention(
         auto meta = block_mgr_->get_metadata(*id);
         if (!meta) { return false; }
         if (device_key && token_start+cfg_.block_size_tokens > context_len-batch && meta->ref_count) return false;
+        // A completed SSD read can still be late for CUDA if only RAM is ready.
+        const bool device_miss=cfg_.lookahead.enabled && meta->tier!=MemoryTier::VRAM;
+        const double demand_start=device_miss ? now_ms() : 0;
         if (meta->tier != MemoryTier::VRAM) {
             ++extra_.demand;
             if (!make_device_room()) return false;
@@ -727,13 +878,17 @@ bool FlashKVCacheStorage::run_cuda_attention(
         if (!meta || meta->tier != MemoryTier::VRAM || !meta->device_ptr || !block_mgr_->acquire_block(*id)) {
             return false;
         }
+        if(device_miss)scheduler_.waited(*id,now_ms()-demand_start);
         pinned_ids.push_back(*id);
         device_ptrs.push_back(static_cast<const float*>(meta->device_ptr));
     }
     auto ready = std::chrono::steady_clock::now();
     counters_.staging_ms += std::chrono::duration<double,std::milli>(ready-start).count();
     const bool ok = attention_tx_->run(query, device_ptrs.data(), device_ptrs.size(), visible, output, timing, device_key, device_value, batch,
-                                       summary ? summary->peaks.data() : nullptr);
+                                       summary ? summary->peaks.data() : nullptr,
+                                       pipeline_ ? pipeline_->dependencies.data() : nullptr,
+                                       pipeline_ ? pipeline_->dependencies.size() : 0, cfg_.shared_softmax);
+    if(pipeline_)pipeline_->complete(layer,context_len-1,ok,scheduler_);
     if (ok) {
         if (pf_) for (auto id : pinned_ids) consumed(id);
         if (summary) {
@@ -745,8 +900,9 @@ bool FlashKVCacheStorage::run_cuda_attention(
         counters_.accessed+=block_count;
         counters_.skipped+=total-block_count;
         counters_.direct += device_key ? batch : 0;
-        counters_.h2d += device_ptrs.size()*sizeof(float*) + (device_key ? 0 : n_heads*head_dim*sizeof(float));
-        counters_.d2h += device_key ? 0 : n_heads*head_dim*sizeof(float);
+        const size_t host_bytes = device_key ? 0 : size_t(batch)*n_heads*head_dim*sizeof(float);
+        counters_.h2d += device_ptrs.size()*sizeof(float*) + host_bytes;
+        counters_.d2h += host_bytes;
         counters_.attention_ms += std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-ready).count();
     }
     // run() synchronizes its completion event before returning, so these references
@@ -898,6 +1054,7 @@ KVCacheStorageStats FlashKVCacheStorage::get_statistics() const {
     if (!initialized_ || !tier_mgr_) return s;
 #ifdef BHRAMA_USE_CUDA
     s = counters_;
+    if(pipeline_)s.h2d+=pipeline_->uploaded_bytes();
     if (cuda_tx_) {
         auto t = cuda_tx_->get_statistics();
         s.h2d += t.h2d_bytes_transferred;

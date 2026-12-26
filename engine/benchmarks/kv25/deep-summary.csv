@@ -1,0 +1,3 @@
+workload,mode,n,ms_median,ms_sd,h2d_median,h2d_sd,d2h_median,d2h_sd,read_bytes_median,read_bytes_sd,read_ms_median,read_ms_sd,evictions_median,evictions_sd,staging_ms_median,staging_ms_sd
+8193,on,10,469.2145,16.59994,25568304.0,0.0,25565184.0,0.0,25559040.0,0.0,118.5005,2.24325,390.0,0.0,439.2865,16.5861
+8193,pipeline,10,353.9305,18.0944,25568304.0,0.0,17176576.0,0.0,25559040.0,373037.45173,104.691,6.92562,262.0,0.0,321.879,18.11479

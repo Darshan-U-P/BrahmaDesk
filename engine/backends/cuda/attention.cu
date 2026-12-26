@@ -104,6 +104,44 @@ __global__ void attention_values_kernel(
     }
 }
 
+// Exact short-context variant. Share exponentials across the 128 value
+// channels while retaining token order for both floating-point sums.
+__global__ void shared_values128(const float* scores, const float* const* blocks,
+                                float* output, int heads, int kv_heads, int block_tokens, int length) {
+    const int head = blockIdx.x, row = blockIdx.y, d = threadIdx.x;
+    const int visible = length - int(gridDim.y) + 1 + row;
+    const float* logits = scores + (row*heads+head)*length;
+    extern __shared__ float probabilities[];
+    __shared__ float scratch[128];
+    float local = -FLT_MAX;
+    for (int t = d; t < visible; t += 128) local = fmaxf(local, logits[t]);
+    scratch[d] = local;
+    __syncthreads();
+    for (int n = 64; n; n >>= 1) {
+        if (d < n) scratch[d] = fmaxf(scratch[d], scratch[d+n]);
+        __syncthreads();
+    }
+    for (int t = d; t < visible; t += 128)
+        probabilities[t] = expf(logits[t] - scratch[0]);
+    __syncthreads();
+    if (!d) {
+        float sum = 0.f;
+        for (int t = 0; t < visible; ++t) sum += probabilities[t];
+        scratch[0] = sum;
+    }
+    __syncthreads();
+    for (int t = d; t < visible; t += 128) probabilities[t] /= scratch[0];
+    __syncthreads();
+    const int group = head/(heads/kv_heads);
+    float value = 0.f;
+    for (int base = 0; base < visible; base += block_tokens) {
+        auto v = blocks[base/block_tokens] + (size_t(block_tokens)*kv_heads+group)*128+d;
+        const int count = min(block_tokens, visible-base);
+        for (int k = 0; k < count; ++k) value += probabilities[base+k] * v[k*kv_heads*128];
+    }
+    output[(row*heads+head)*128+d] = value;
+}
+
 // Summarize just the final prompt row, without copying its complete score matrix.
 __global__ void block_peaks(const float* scores,float* out,int length,int width,int heads) {
     const int start=blockIdx.x*width, valid=min(width,length-start);
@@ -120,6 +158,7 @@ __global__ void block_peaks(const float* scores,float* out,int length,int width,
 } // namespace
 
 struct CUDAAttentionEngine::Impl {
+    static constexpr int max_query_batch = 8;
     int n_heads = 0;
     int n_kv_heads = 0;
     int head_dim = 0;
@@ -165,13 +204,14 @@ bool CUDAAttentionEngine::initialize(int n_heads, int n_kv_heads, int head_dim, 
     const size_t score_count = q_count / static_cast<size_t>(head_dim) * max_context;
     const size_t ptr_bytes = static_cast<size_t>(p.max_blocks) * sizeof(float*);
 
-    if (cudaHostAlloc(&p.h_query, q_count * sizeof(float), cudaHostAllocDefault) != cudaSuccess ||
+    const size_t query_capacity = q_count * Impl::max_query_batch;
+    if (cudaHostAlloc(&p.h_query, query_capacity * sizeof(float), cudaHostAllocDefault) != cudaSuccess ||
         cudaHostAlloc(&p.h_blocks, ptr_bytes, cudaHostAllocDefault) != cudaSuccess ||
-        cudaHostAlloc(&p.h_output, q_count * sizeof(float), cudaHostAllocDefault) != cudaSuccess ||
-        cudaMalloc(&p.d_query, q_count * sizeof(float)) != cudaSuccess ||
+        cudaHostAlloc(&p.h_output, query_capacity * sizeof(float), cudaHostAllocDefault) != cudaSuccess ||
+        cudaMalloc(&p.d_query, query_capacity * sizeof(float)) != cudaSuccess ||
         cudaMalloc(&p.d_blocks, ptr_bytes) != cudaSuccess ||
         cudaMalloc(&p.d_scores, score_count * sizeof(float)) != cudaSuccess ||
-        cudaMalloc(&p.d_output, q_count * sizeof(float)) != cudaSuccess ||
+        cudaMalloc(&p.d_output, query_capacity * sizeof(float)) != cudaSuccess ||
         cudaStreamCreateWithFlags(&p.stream, cudaStreamNonBlocking) != cudaSuccess ||
         cudaEventCreate(&p.write_start)!=cudaSuccess || cudaEventCreate(&p.write_end)!=cudaSuccess ||
         cudaEventCreate(&p.h2d_start) != cudaSuccess || cudaEventCreate(&p.h2d_end) != cudaSuccess ||
@@ -181,7 +221,7 @@ bool CUDAAttentionEngine::initialize(int n_heads, int n_kv_heads, int head_dim, 
         cudaGetLastError(); // Do not propagate a handled allocation failure to the next GEMV.
         return false;
     }
-    p.device_bytes = (q_count * 2 + static_cast<size_t>(p.max_blocks) * sizeof(float*) / sizeof(float) +
+    p.device_bytes = (query_capacity * 2 + static_cast<size_t>(p.max_blocks) * sizeof(float*) / sizeof(float) +
                       score_count) * sizeof(float);
     p.score_capacity = score_count;
     p.initialized = true;
@@ -194,7 +234,8 @@ bool CUDAAttentionEngine::run(
     size_t num_blocks,
     int context_len,
     float* output_host,
-    AttentionTiming* timing, const float* key, const float* value, int batch, float* peaks
+    AttentionTiming* timing, const float* key, const float* value, int batch, float* peaks, void* const* ready_events, size_t event_count,
+    bool shared_softmax
 ) {
     auto& p = *impl_;
     if (!p.initialized || !query_host || !kv_block_device_ptrs || !output_host || context_len <= 0 ||
@@ -203,11 +244,14 @@ bool CUDAAttentionEngine::run(
     if (num_blocks != needed_blocks || num_blocks > static_cast<size_t>(p.max_blocks)) return false;
     for (size_t i = 0; i < num_blocks; ++i) if (!kv_block_device_ptrs[i]) return false;
 
+    for(size_t i=0;i<event_count;++i)
+        if(!ready_events || !ready_events[i] ||
+           cudaStreamWaitEvent(p.stream,static_cast<cudaEvent_t>(ready_events[i]),0)!=cudaSuccess)return false;
     const size_t q_count = static_cast<size_t>(p.n_heads) * p.head_dim;
     if(peaks && (!key || num_blocks>q_count)) return false;
     const size_t ptr_bytes = num_blocks * sizeof(float*);
     const bool direct = key != nullptr;
-    if (direct != (value != nullptr) || batch<1 || batch>context_len || (!direct && batch!=1)) return false;
+    if (direct != (value != nullptr) || batch<1 || batch>context_len || batch>Impl::max_query_batch) return false;
     const size_t scores = size_t(batch)*p.n_heads*context_len;
     if (scores > p.score_capacity) {
         if (scores > (64ull<<20)/sizeof(float)) return false;
@@ -247,10 +291,10 @@ bool CUDAAttentionEngine::run(
             cudaStreamSynchronize(p.stream);
             return false;
         }
-    } else std::memcpy(p.h_query, query_host, q_count * sizeof(float));
+    } else std::memcpy(p.h_query, query_host, q_count * size_t(batch) * sizeof(float));
     std::memcpy(p.h_blocks, kv_block_device_ptrs, ptr_bytes);
     if (cudaEventRecord(p.h2d_start, p.stream) != cudaSuccess ||
-        (!direct && cudaMemcpyAsync(p.d_query, p.h_query, q_count * sizeof(float), cudaMemcpyHostToDevice, p.stream) != cudaSuccess) ||
+        (!direct && cudaMemcpyAsync(p.d_query, p.h_query, q_count * size_t(batch) * sizeof(float), cudaMemcpyHostToDevice, p.stream) != cudaSuccess) ||
         cudaMemcpyAsync(p.d_blocks, p.h_blocks, ptr_bytes, cudaMemcpyHostToDevice, p.stream) != cudaSuccess ||
         cudaEventRecord(p.h2d_end, p.stream) != cudaSuccess ||
         cudaEventRecord(p.kernel_start, p.stream) != cudaSuccess) {
@@ -266,7 +310,10 @@ bool CUDAAttentionEngine::run(
     else attention_scores_kernel<<<dim3(context_len, p.n_heads,batch), threads, 0, p.stream>>>(
         direct ? query_host : p.d_query, p.d_blocks, p.d_scores, p.n_heads, p.n_kv_heads, p.head_dim, kv_dim,
         p.block_tokens, context_len, rsqrtf(static_cast<float>(p.head_dim)));
-    attention_values_kernel<<<dim3(p.n_heads,batch), threads, 0, p.stream>>>(
+    if (shared_softmax && p.head_dim == 128 && context_len <= 2080)
+        shared_values128<<<dim3(p.n_heads,batch),128,context_len*sizeof(float),p.stream>>>(
+            p.d_scores,p.d_blocks,direct ? output_host : p.d_output,p.n_heads,p.n_kv_heads,p.block_tokens,context_len);
+    else attention_values_kernel<<<dim3(p.n_heads,batch), threads, 0, p.stream>>>(
         p.d_scores, p.d_blocks, direct ? output_host : p.d_output, p.n_heads, p.n_kv_heads, p.head_dim, kv_dim,
         p.block_tokens, context_len);
     // Direct mode leaves the host fallback output buffers available for metadata.
@@ -275,7 +322,7 @@ bool CUDAAttentionEngine::run(
     if (cudaGetLastError() != cudaSuccess || cudaEventRecord(p.kernel_end, p.stream) != cudaSuccess ||
         cudaEventRecord(p.d2h_start, p.stream) != cudaSuccess ||
         (peaks && cudaMemcpyAsync(p.h_output,p.d_output,num_blocks*sizeof(float),cudaMemcpyDeviceToHost,p.stream)!=cudaSuccess) ||
-        (!direct && cudaMemcpyAsync(p.h_output, p.d_output, q_count * sizeof(float), cudaMemcpyDeviceToHost, p.stream) != cudaSuccess) ||
+        (!direct && cudaMemcpyAsync(p.h_output, p.d_output, q_count * size_t(batch) * sizeof(float), cudaMemcpyDeviceToHost, p.stream) != cudaSuccess) ||
         cudaEventRecord(p.d2h_end, p.stream) != cudaSuccess) {
         cudaStreamSynchronize(p.stream);
         return false;
@@ -285,7 +332,7 @@ bool CUDAAttentionEngine::run(
         return false;
     }
     if(peaks) std::memcpy(peaks,p.h_output,num_blocks*sizeof(float));
-    if (!direct) std::memcpy(output_host, p.h_output, q_count * sizeof(float));
+    if (!direct) std::memcpy(output_host, p.h_output, q_count * size_t(batch) * sizeof(float));
     if (timing) {
         float h2d = 0.0f, kernel = 0.0f, d2h = 0.0f;
         if (cudaEventElapsedTime(&h2d, p.h2d_start, p.h2d_end) != cudaSuccess ||

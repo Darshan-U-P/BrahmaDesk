@@ -1,5 +1,7 @@
 #pragma once
 #include "packed_dot.hpp"
+#include <cstdint>
+#include <vector>
 // Included after the engine's CPU pool and GGUF kernels.
 namespace bhrama::native {
 using V = std::vector<float>;
@@ -37,8 +39,45 @@ struct Weights {
     struct Timings {
         bool active=false;
         double router=0, dispatch=0, experts=0, attention=0, kv=0, head=0, lookup=0, admission=0, allocation=0, download=0;
+        struct Layer {
+            double attention_total=0, attention_norm=0, qkv=0, qk_norm=0, rope=0, kv_write=0;
+            double attention_api=0, attention_kernel=0, attention_h2d=0, attention_d2h=0, attention_sync=0;
+            double attention_output=0, ffn_norm=0, router=0, dispatch=0, expert_total=0;
+            double expert_projection_wall=0, expert_output_download=0;
+            uint64_t attention_calls=0, expert_calls=0, expert_projection_calls=0;
+        };
+        enum class LayerField {
+            attention_total, attention_norm, qkv, qk_norm, rope, kv_write, attention_api,
+            attention_output, ffn_norm, router, dispatch, expert_total,
+            expert_projection_wall, expert_output_download
+        };
+        std::vector<Layer> per_layer;
+        bool collecting_prefill=false;
+        uint64_t prefill_tokens=0;
         double start() const {return active ? weights::clock_ms() : 0;}
         void stop(double &sum,double t) const {if(t)sum+=weights::clock_ms()-t;}
+        void stop_layer(int layer,LayerField field,double t) {
+            if(!t || !active || layer<0 || size_t(layer)>=per_layer.size())return;
+            auto &r=per_layer[size_t(layer)];
+            double *sum=nullptr;
+            switch(field) {
+            case LayerField::attention_total:sum=&r.attention_total;break;
+            case LayerField::attention_norm:sum=&r.attention_norm;break;
+            case LayerField::qkv:sum=&r.qkv;break;
+            case LayerField::qk_norm:sum=&r.qk_norm;break;
+            case LayerField::rope:sum=&r.rope;break;
+            case LayerField::kv_write:sum=&r.kv_write;break;
+            case LayerField::attention_api:sum=&r.attention_api;break;
+            case LayerField::attention_output:sum=&r.attention_output;break;
+            case LayerField::ffn_norm:sum=&r.ffn_norm;break;
+            case LayerField::router:sum=&r.router;break;
+            case LayerField::dispatch:sum=&r.dispatch;break;
+            case LayerField::expert_total:sum=&r.expert_total;break;
+            case LayerField::expert_projection_wall:sum=&r.expert_projection_wall;break;
+            case LayerField::expert_output_download:sum=&r.expert_output_download;break;
+            }
+            if(sum)*sum+=weights::clock_ms()-t;
+        }
     } timing;
     S arch;
     Weights(const S &path, PersistentThreadPool &p) : pool(p) {

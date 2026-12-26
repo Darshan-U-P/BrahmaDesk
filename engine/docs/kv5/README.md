@@ -1,0 +1,17 @@
+# Phase 5 exact KV lookahead
+
+[Feasibility and model review](FEASIBILITY.md) · [Benchmarks](RESULTS.md) · [Implementation](../../core/kv/predictive/)
+
+## Opt in
+
+In TransformerEngine use `--flash-kv --flash-kv-dir <session-directory> --kv-prefetch lookahead --kv-prefetch-stats`. In the preview decoder use `--experimental-cpu --flash-kv-dir <session-directory> --kv-prefetch lookahead --bench-flash`. Keep model, placement and weight options unchanged. Use a dedicated writable directory per run. Existing off and on settings remain available. Sparse selection is incompatible with this policy. The legacy lookahead distance option belongs to the existing policy.
+
+1. At source layer L, request completed blocks for L+2. TransformerEngine issues deterministic hints at layer entry without copying activations from the GPU. In the preview token loop, scheduling receives the residual after attention and before the feed-forward network. Tiled preview prefill skips these hints. No current model registers a learned branch.
+2. The index branch contract accepts a read-only residual, target, position and bound. A future adapter needs validated model identity, trained weights, normalization, pooling, compatible block geometry and a separate authoritative sparse attention implementation. The fault injector is confined to tests. This API alone cannot enable MFlashKV.
+3. For exact attention all historical blocks are required. Start with at most the first 32 complete blocks in traversal order. Reject invalid ordinals, avoid duplicate IDs, respect in-flight and staging budgets, skip resident blocks. Reuse the existing file-read workers and CUDA transfers. At VRAM capacity one eligible cold block may be moved back to RAM synchronously before a speculative upload. That cost can exceed the overlap saved.
+4. The demand side remains authoritative. Poll completions, wait for pending requests, restore missing data and validate device pointers and pinning before launching attention. CPU reads restore on access. Neither missed hints nor index failure can remove a block from attention. An unrecoverable storage error must propagate or use the existing valid fallback. There is no approximation with missing values.
+5. Counters cover only eligible completed history. Agreement is matched/selected and recall is matched/required. Used counts consumption even when late. Late means demand encountered unfinished work, including admission waits or a required GPU upload after a successful RAM prefetch. Use the lookahead record for these counters. The legacy bench record measures only pending prefetch operations. Unused is submitted minus used, including failed or outstanding hints. Resident hits incur no submission. These are software events, not measurements of hardware stalls.
+
+## Storage boundaries
+
+Active KV can reside on CUDA, warm blocks in RAM and spilled blocks in ordinary files. The preview option `--kv-archive <new-directory>` explicitly exports all materialized layers and positions at the end, including a partial tail. The last sampled token has no KV until evaluated. The destination parent must exist. A completed export has a history.complete marker. Treat incomplete directories as invalid. Export may move active blocks and is excluded from timed generation. It is a synchronous final snapshot, not continuous crash recovery or a cross-session cache. Protect these files as sensitive prompt data. No raw device access or GPU-direct SSD driver is used.

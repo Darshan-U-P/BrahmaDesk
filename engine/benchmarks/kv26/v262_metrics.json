@@ -1,0 +1,8067 @@
+{
+  "v262_batched": {
+    "setup_ms": {
+      "n": 1,
+      "median": 209.692,
+      "min": 209.692,
+      "max": 209.692,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 0.8457,
+      "min": 0.8457,
+      "max": 0.8457,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 26.131,
+      "min": 26.131,
+      "max": 26.131,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 57.1071,
+      "min": 57.1071,
+      "max": 57.1071,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 35.862440922407195,
+      "min": 35.862440922407195,
+      "max": 35.862440922407195,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 57.1072,
+      "min": 57.1072,
+      "max": 57.1072,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 7.56352,
+      "min": 7.56352,
+      "max": 7.56352,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 4.098620748011508,
+      "min": 4.098620748011508,
+      "max": 4.098620748011508,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 236.613,
+      "min": 236.613,
+      "max": 236.613,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 313.459,
+      "min": 313.459,
+      "max": 313.459,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 65.54224129999056,
+      "min": 65.54224129999056,
+      "max": 65.54224129999056,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 150.98455284552844,
+      "min": 150.98455284552844,
+      "max": 150.98455284552844,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 58.296747967479675,
+      "min": 58.296747967479675,
+      "max": 58.296747967479675,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 29.355260162601628,
+      "min": 29.355260162601628,
+      "max": 29.355260162601628,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 86.29268292682927,
+      "min": 86.29268292682927,
+      "max": 86.29268292682927,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 88,
+      "min": 88,
+      "max": 88,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 4165632,
+      "min": 4165632,
+      "max": 4165632,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.2081451416015625,
+      "min": 1.2081451416015625,
+      "max": 1.2081451416015625,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 3.4184837341308594,
+      "min": 3.4184837341308594,
+      "max": 3.4184837341308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 16.70404052734375,
+      "min": 16.70404052734375,
+      "max": 16.70404052734375,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 2.4919395446777344,
+      "min": 2.4919395446777344,
+      "max": 2.4919395446777344,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 34284.0,
+      "min": 34284.0,
+      "max": 34284.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 13470.0,
+      "min": 13470.0,
+      "max": 13470.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 71.7929,
+      "min": 71.7929,
+      "max": 71.7929,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 12979003392.0,
+      "min": 12979003392.0,
+      "max": 12979003392.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 493879296,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 26607297792.0,
+      "min": 26607297792.0,
+      "max": 26607297792.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 11487412224.0,
+      "min": 11487412224.0,
+      "max": 11487412224.0,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 92376.0,
+      "min": 92376.0,
+      "max": 92376.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 63672.0,
+      "min": 63672.0,
+      "max": 63672.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 27552,
+      "min": 27552,
+      "max": 27552,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 13046796288.0,
+      "min": 13046796288.0,
+      "max": 13046796288.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 4.1818100000000005,
+      "min": 4.1818100000000005,
+      "max": 4.1818100000000005,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 26.2715,
+      "min": 26.2715,
+      "max": 26.2715,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 14.9274,
+      "min": 14.9274,
+      "max": 14.9274,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 6.13829,
+      "min": 6.13829,
+      "max": 6.13829,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 30.4106,
+      "min": 30.4106,
+      "max": 30.4106,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 9.331773,
+      "min": 9.331773,
+      "max": 9.331773,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 6.493879,
+      "min": 6.493879,
+      "max": 6.493879,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 4.8600971,
+      "min": 4.8600971,
+      "max": 4.8600971,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 12.9466,
+      "min": 12.9466,
+      "max": 12.9466,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "decode_profile.router_ms": {
+      "n": 1,
+      "median": 535.107,
+      "min": 535.107,
+      "max": 535.107,
+      "sd": null
+    },
+    "decode_profile.expert_ms": {
+      "n": 1,
+      "median": 3577.57,
+      "min": 3577.57,
+      "max": 3577.57,
+      "sd": null
+    },
+    "decode_profile.download_ms": {
+      "n": 1,
+      "median": 715.276,
+      "min": 715.276,
+      "max": 715.276,
+      "sd": null
+    },
+    "decode_profile.attention_ms": {
+      "n": 1,
+      "median": 2565.54,
+      "min": 2565.54,
+      "max": 2565.54,
+      "sd": null
+    },
+    "decode_profile.kv_ms": {
+      "n": 1,
+      "median": 1055.88,
+      "min": 1055.88,
+      "max": 1055.88,
+      "sd": null
+    },
+    "expert_prefill.rows": {
+      "n": 1,
+      "median": 786432.0,
+      "min": 786432.0,
+      "max": 786432.0,
+      "sd": null
+    },
+    "expert_prefill.batches": {
+      "n": 1,
+      "median": 4014.0,
+      "min": 4014.0,
+      "max": 4014.0,
+      "sd": null
+    },
+    "expert_prefill.preferred": {
+      "n": 1,
+      "median": 2808.0,
+      "min": 2808.0,
+      "max": 2808.0,
+      "sd": null
+    },
+    "expert_prefill.max_batch": {
+      "n": 1,
+      "median": 512.0,
+      "min": 512.0,
+      "max": 512.0,
+      "sd": null
+    },
+    "expert_prefill.hits": {
+      "n": 1,
+      "median": 2454.0,
+      "min": 2454.0,
+      "max": 2454.0,
+      "sd": null
+    },
+    "expert_prefill.misses": {
+      "n": 1,
+      "median": 9588.0,
+      "min": 9588.0,
+      "max": 9588.0,
+      "sd": null
+    },
+    "expert_prefill.evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "expert_prefill.h2d": {
+      "n": 1,
+      "median": 9127194624.0,
+      "min": 9127194624.0,
+      "max": 9127194624.0,
+      "sd": null
+    },
+    "expert_prefill.kernels": {
+      "n": 1,
+      "median": 16056.0,
+      "min": 16056.0,
+      "max": 16056.0,
+      "sd": null
+    },
+    "expert_decode.rows": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.batches": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.hits": {
+      "n": 1,
+      "median": 31830.0,
+      "min": 31830.0,
+      "max": 31830.0,
+      "sd": null
+    },
+    "expert_decode.misses": {
+      "n": 1,
+      "median": 3882.0,
+      "min": 3882.0,
+      "max": 3882.0,
+      "sd": null
+    },
+    "expert_decode.evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "expert_decode.h2d": {
+      "n": 1,
+      "median": 3851808768.0,
+      "min": 3851808768.0,
+      "max": 3851808768.0,
+      "sd": null
+    },
+    "expert_decode.kernels": {
+      "n": 1,
+      "median": 47616.0,
+      "min": 47616.0,
+      "max": 47616.0,
+      "sd": null
+    }
+  },
+  "v262_final": {
+    "setup_ms": {
+      "n": 10,
+      "median": 211.8515,
+      "min": 190.271,
+      "max": 250.296,
+      "sd": 17.422892507655938
+    },
+    "map_ms": {
+      "n": 10,
+      "median": 0.8758,
+      "min": 0.8076,
+      "max": 27.263,
+      "sd": 8.338948845188265
+    },
+    "metadata_ms": {
+      "n": 10,
+      "median": 29.14315,
+      "min": 25.4264,
+      "max": 31.2006,
+      "sd": 1.9595281456967584
+    },
+    "prefill_s": {
+      "n": 10,
+      "median": 59.332499999999996,
+      "min": 58.0291,
+      "max": 60.5092,
+      "sd": 0.6723187703760775
+    },
+    "prefill_tps": {
+      "n": 10,
+      "median": 34.517343823751226,
+      "min": 33.846092825553804,
+      "max": 35.29263765938124,
+      "sd": 0.3926937759988078
+    },
+    "ttft_s": {
+      "n": 10,
+      "median": 59.33255,
+      "min": 58.0292,
+      "max": 60.5092,
+      "sd": 0.6723003181449323
+    },
+    "decode_s": {
+      "n": 10,
+      "median": 7.304845,
+      "min": 6.80117,
+      "max": 7.57717,
+      "sd": 0.23539436479849912
+    },
+    "decode_tps": {
+      "n": 10,
+      "median": 4.243760862641246,
+      "min": 4.091237229730889,
+      "max": 4.558039278535899,
+      "sd": 0.14211700198935046
+    },
+    "interval_ms": {
+      "n": 10,
+      "median": 231.3605,
+      "min": 220.078,
+      "max": 234.639,
+      "sd": 4.954823621706655
+    },
+    "p95_ms": {
+      "n": 10,
+      "median": 299.6135,
+      "min": 248.958,
+      "max": 335.871,
+      "sd": 25.10847263729472
+    },
+    "wall_s": {
+      "n": 10,
+      "median": 67.43944015000307,
+      "min": 66.08921099998406,
+      "max": 68.60615759997745,
+      "sd": 0.7260796131214021
+    },
+    "cpu_percent": {
+      "n": 10,
+      "median": 149.25941769630575,
+      "min": 147.89763779527559,
+      "max": 151.19766536964983,
+      "sd": 1.137080846620276
+    },
+    "gpu_percent": {
+      "n": 10,
+      "median": 56.90622047244095,
+      "min": 52.540856031128406,
+      "max": 57.83467741935484,
+      "sd": 1.730772617168458
+    },
+    "gpu_w": {
+      "n": 10,
+      "median": 28.02932787401575,
+      "min": 26.868552529182878,
+      "max": 28.62230980392157,
+      "sd": 0.4575129944070826
+    },
+    "temp_c": {
+      "n": 10,
+      "median": 86.46706089029708,
+      "min": 86.212,
+      "max": 86.7764705882353,
+      "sd": 0.18281437198993516
+    },
+    "max_temp_c": {
+      "n": 10,
+      "median": 89.0,
+      "min": 88,
+      "max": 90,
+      "sd": 0.8755950357709131
+    },
+    "all_disks_read_bytes": {
+      "n": 10,
+      "median": 2927104.0,
+      "min": 872448,
+      "max": 17616896,
+      "sd": 4880784.068201502
+    },
+    "rss_gib": {
+      "n": 10,
+      "median": 1.2145729064941406,
+      "min": 1.2130126953125,
+      "max": 1.2169570922851562,
+      "sd": 0.001520375606040767
+    },
+    "device_gib": {
+      "n": 10,
+      "median": 3.4243431091308594,
+      "min": 3.4243431091308594,
+      "max": 3.4243431091308594,
+      "sd": 0.0
+    },
+    "system_gib": {
+      "n": 10,
+      "median": 15.904979705810547,
+      "min": 15.468505859375,
+      "max": 16.23889923095703,
+      "sd": 0.27095533122783616
+    },
+    "cache_gib": {
+      "n": 10,
+      "median": 2.4919395446777344,
+      "min": 2.4919395446777344,
+      "max": 2.4919395446777344,
+      "sd": 0.0
+    },
+    "hits": {
+      "n": 10,
+      "median": 34284.0,
+      "min": 34284.0,
+      "max": 34284.0,
+      "sd": 0.0
+    },
+    "misses": {
+      "n": 10,
+      "median": 13470.0,
+      "min": 13470.0,
+      "max": 13470.0,
+      "sd": 0.0
+    },
+    "hit_percent": {
+      "n": 10,
+      "median": 71.7929,
+      "min": 71.7929,
+      "max": 71.7929,
+      "sd": 0.0
+    },
+    "evictions": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "weight_h2d": {
+      "n": 10,
+      "median": 12979003392.0,
+      "min": 12979003392.0,
+      "max": 12979003392.0,
+      "sd": 0.0
+    },
+    "kv_h2d": {
+      "n": 10,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": 0.0
+    },
+    "kv_d2h": {
+      "n": 10,
+      "median": 493879296.0,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": 0.0
+    },
+    "h2d": {
+      "n": 10,
+      "median": 26607297792.0,
+      "min": 26607297792.0,
+      "max": 26607297792.0,
+      "sd": 0.0
+    },
+    "d2h": {
+      "n": 10,
+      "median": 11487412224.0,
+      "min": 11487412224.0,
+      "max": 11487412224.0,
+      "sd": 0.0
+    },
+    "kernels": {
+      "n": 10,
+      "median": 92376.0,
+      "min": 92376.0,
+      "max": 92376.0,
+      "sd": 0.0
+    },
+    "expert_kernels": {
+      "n": 10,
+      "median": 63672.0,
+      "min": 63672.0,
+      "max": 63672.0,
+      "sd": 0.0
+    },
+    "attention_kernels": {
+      "n": 10,
+      "median": 27552.0,
+      "min": 27552,
+      "max": 27552,
+      "sd": 0.0
+    },
+    "logical_weight_bytes": {
+      "n": 10,
+      "median": 13046796288.0,
+      "min": 13046796288.0,
+      "max": 13046796288.0,
+      "sd": 0.0
+    },
+    "weight_wait_s": {
+      "n": 10,
+      "median": 4.27676,
+      "min": 4.09059,
+      "max": 4.42558,
+      "sd": 0.1128962124155536
+    },
+    "expert_s": {
+      "n": 10,
+      "median": 27.24475,
+      "min": 26.6605,
+      "max": 27.6482,
+      "sd": 0.30097222094036785
+    },
+    "download_s": {
+      "n": 10,
+      "median": 15.582350000000002,
+      "min": 15.1274,
+      "max": 15.7401,
+      "sd": 0.17064599353958224
+    },
+    "router_s": {
+      "n": 10,
+      "median": 6.2803700000000005,
+      "min": 5.98106,
+      "max": 6.33148,
+      "sd": 0.12073046731367268
+    },
+    "attention_s": {
+      "n": 10,
+      "median": 31.255699999999997,
+      "min": 30.8578,
+      "max": 32.0334,
+      "sd": 0.35144085340842807
+    },
+    "attn_kernel_s": {
+      "n": 10,
+      "median": 9.7849295,
+      "min": 9.728453,
+      "max": 10.024908,
+      "sd": 0.09727443895403479
+    },
+    "attn_qkv_s": {
+      "n": 10,
+      "median": 6.671262,
+      "min": 6.554301,
+      "max": 6.771987,
+      "sd": 0.07305588381810496
+    },
+    "attn_out_s": {
+      "n": 10,
+      "median": 4.9338581999999995,
+      "min": 4.8640311,
+      "max": 4.993167000000001,
+      "sd": 0.04206773056645291
+    },
+    "kv_attention_s": {
+      "n": 10,
+      "median": 13.53025,
+      "min": 13.4179,
+      "max": 13.9297,
+      "sd": 0.16362876173419735
+    },
+    "kv_hits": {
+      "n": 10,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": 0.0
+    },
+    "kv_lookups": {
+      "n": 10,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": 0.0
+    },
+    "kv_vram": {
+      "n": 10,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": 0.0
+    },
+    "kv_ram": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_ssd": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_reads": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_evictions": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_submitted": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_resident": {
+      "n": 10,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": 0.0
+    },
+    "kv_late": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_unused": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "decode_profile.router_ms": {
+      "n": 10,
+      "median": 529.1115,
+      "min": 500.642,
+      "max": 537.138,
+      "sd": 11.133718880050811
+    },
+    "decode_profile.expert_ms": {
+      "n": 10,
+      "median": 3467.085,
+      "min": 3284.97,
+      "max": 3597.23,
+      "sd": 89.66982213159072
+    },
+    "decode_profile.download_ms": {
+      "n": 10,
+      "median": 693.0785,
+      "min": 642.953,
+      "max": 768.426,
+      "sd": 39.535829916250236
+    },
+    "decode_profile.attention_ms": {
+      "n": 10,
+      "median": 2462.3,
+      "min": 2244.14,
+      "max": 2566.59,
+      "sd": 105.07995189378425
+    },
+    "decode_profile.kv_ms": {
+      "n": 10,
+      "median": 1022.8299999999999,
+      "min": 952.258,
+      "max": 1096.88,
+      "sd": 39.58152294751233
+    },
+    "expert_prefill.rows": {
+      "n": 10,
+      "median": 786432.0,
+      "min": 786432.0,
+      "max": 786432.0,
+      "sd": 0.0
+    },
+    "expert_prefill.batches": {
+      "n": 10,
+      "median": 4014.0,
+      "min": 4014.0,
+      "max": 4014.0,
+      "sd": 0.0
+    },
+    "expert_prefill.preferred": {
+      "n": 10,
+      "median": 2808.0,
+      "min": 2808.0,
+      "max": 2808.0,
+      "sd": 0.0
+    },
+    "expert_prefill.max_batch": {
+      "n": 10,
+      "median": 512.0,
+      "min": 512.0,
+      "max": 512.0,
+      "sd": 0.0
+    },
+    "expert_prefill.hits": {
+      "n": 10,
+      "median": 2454.0,
+      "min": 2454.0,
+      "max": 2454.0,
+      "sd": 0.0
+    },
+    "expert_prefill.misses": {
+      "n": 10,
+      "median": 9588.0,
+      "min": 9588.0,
+      "max": 9588.0,
+      "sd": 0.0
+    },
+    "expert_prefill.evictions": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "expert_prefill.h2d": {
+      "n": 10,
+      "median": 9127194624.0,
+      "min": 9127194624.0,
+      "max": 9127194624.0,
+      "sd": 0.0
+    },
+    "expert_prefill.kernels": {
+      "n": 10,
+      "median": 16056.0,
+      "min": 16056.0,
+      "max": 16056.0,
+      "sd": 0.0
+    },
+    "expert_decode.rows": {
+      "n": 10,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": 0.0
+    },
+    "expert_decode.batches": {
+      "n": 10,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": 0.0
+    },
+    "expert_decode.hits": {
+      "n": 10,
+      "median": 31830.0,
+      "min": 31830.0,
+      "max": 31830.0,
+      "sd": 0.0
+    },
+    "expert_decode.misses": {
+      "n": 10,
+      "median": 3882.0,
+      "min": 3882.0,
+      "max": 3882.0,
+      "sd": 0.0
+    },
+    "expert_decode.evictions": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "expert_decode.h2d": {
+      "n": 10,
+      "median": 3851808768.0,
+      "min": 3851808768.0,
+      "max": 3851808768.0,
+      "sd": 0.0
+    },
+    "expert_decode.kernels": {
+      "n": 10,
+      "median": 47616.0,
+      "min": 47616.0,
+      "max": 47616.0,
+      "sd": 0.0
+    }
+  },
+  "v262_off": {
+    "setup_ms": {
+      "n": 1,
+      "median": 205.026,
+      "min": 205.026,
+      "max": 205.026,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 0.7914,
+      "min": 0.7914,
+      "max": 0.7914,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 24.5027,
+      "min": 24.5027,
+      "max": 24.5027,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 57.852,
+      "min": 57.852,
+      "max": 57.852,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 35.40067759109452,
+      "min": 35.40067759109452,
+      "max": 35.40067759109452,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 57.852,
+      "min": 57.852,
+      "max": 57.852,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 7.16254,
+      "min": 7.16254,
+      "max": 7.16254,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 4.328073560496695,
+      "min": 4.328073560496695,
+      "max": 4.328073560496695,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 232.232,
+      "min": 232.232,
+      "max": 232.232,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 253.265,
+      "min": 253.265,
+      "max": 253.265,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 65.79370060001384,
+      "min": 65.79370060001384,
+      "max": 65.79370060001384,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 152.2995951417004,
+      "min": 152.2995951417004,
+      "max": 152.2995951417004,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 55.75303643724696,
+      "min": 55.75303643724696,
+      "max": 55.75303643724696,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 29.543716599190283,
+      "min": 29.543716599190283,
+      "max": 29.543716599190283,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 86.36032388663968,
+      "min": 86.36032388663968,
+      "max": 86.36032388663968,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 89,
+      "min": 89,
+      "max": 89,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 9484288,
+      "min": 9484288,
+      "max": 9484288,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.2082862854003906,
+      "min": 1.2082862854003906,
+      "max": 1.2082862854003906,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 3.4184837341308594,
+      "min": 3.4184837341308594,
+      "max": 3.4184837341308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 15.98513412475586,
+      "min": 15.98513412475586,
+      "max": 15.98513412475586,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 2.4919395446777344,
+      "min": 2.4919395446777344,
+      "max": 2.4919395446777344,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 34284.0,
+      "min": 34284.0,
+      "max": 34284.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 13470.0,
+      "min": 13470.0,
+      "max": 13470.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 71.7929,
+      "min": 71.7929,
+      "max": 71.7929,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 12979003392.0,
+      "min": 12979003392.0,
+      "max": 12979003392.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 493879296,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 26607297792.0,
+      "min": 26607297792.0,
+      "max": 26607297792.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 11487412224.0,
+      "min": 11487412224.0,
+      "max": 11487412224.0,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 92376.0,
+      "min": 92376.0,
+      "max": 92376.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 63672.0,
+      "min": 63672.0,
+      "max": 63672.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 27552,
+      "min": 27552,
+      "max": 27552,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 13046796288.0,
+      "min": 13046796288.0,
+      "max": 13046796288.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 4.2642,
+      "min": 4.2642,
+      "max": 4.2642,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 26.6798,
+      "min": 26.6798,
+      "max": 26.6798,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 15.0464,
+      "min": 15.0464,
+      "max": 15.0464,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 6.21094,
+      "min": 6.21094,
+      "max": 6.21094,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 30.3124,
+      "min": 30.3124,
+      "max": 30.3124,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 9.233801,
+      "min": 9.233801,
+      "max": 9.233801,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 6.487071,
+      "min": 6.487071,
+      "max": 6.487071,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 4.860354,
+      "min": 4.860354,
+      "max": 4.860354,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 12.8472,
+      "min": 12.8472,
+      "max": 12.8472,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "decode_profile.router_ms": {
+      "n": 1,
+      "median": 526.785,
+      "min": 526.785,
+      "max": 526.785,
+      "sd": null
+    },
+    "decode_profile.expert_ms": {
+      "n": 1,
+      "median": 3461.67,
+      "min": 3461.67,
+      "max": 3461.67,
+      "sd": null
+    },
+    "decode_profile.download_ms": {
+      "n": 1,
+      "median": 693.87,
+      "min": 693.87,
+      "max": 693.87,
+      "sd": null
+    },
+    "decode_profile.attention_ms": {
+      "n": 1,
+      "median": 2362.96,
+      "min": 2362.96,
+      "max": 2362.96,
+      "sd": null
+    },
+    "decode_profile.kv_ms": {
+      "n": 1,
+      "median": 959.625,
+      "min": 959.625,
+      "max": 959.625,
+      "sd": null
+    },
+    "expert_prefill.rows": {
+      "n": 1,
+      "median": 786432.0,
+      "min": 786432.0,
+      "max": 786432.0,
+      "sd": null
+    },
+    "expert_prefill.batches": {
+      "n": 1,
+      "median": 4014.0,
+      "min": 4014.0,
+      "max": 4014.0,
+      "sd": null
+    },
+    "expert_prefill.preferred": {
+      "n": 1,
+      "median": 2808.0,
+      "min": 2808.0,
+      "max": 2808.0,
+      "sd": null
+    },
+    "expert_prefill.max_batch": {
+      "n": 1,
+      "median": 512.0,
+      "min": 512.0,
+      "max": 512.0,
+      "sd": null
+    },
+    "expert_prefill.hits": {
+      "n": 1,
+      "median": 2454.0,
+      "min": 2454.0,
+      "max": 2454.0,
+      "sd": null
+    },
+    "expert_prefill.misses": {
+      "n": 1,
+      "median": 9588.0,
+      "min": 9588.0,
+      "max": 9588.0,
+      "sd": null
+    },
+    "expert_prefill.evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "expert_prefill.h2d": {
+      "n": 1,
+      "median": 9127194624.0,
+      "min": 9127194624.0,
+      "max": 9127194624.0,
+      "sd": null
+    },
+    "expert_prefill.kernels": {
+      "n": 1,
+      "median": 16056.0,
+      "min": 16056.0,
+      "max": 16056.0,
+      "sd": null
+    },
+    "expert_decode.rows": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.batches": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.hits": {
+      "n": 1,
+      "median": 31830.0,
+      "min": 31830.0,
+      "max": 31830.0,
+      "sd": null
+    },
+    "expert_decode.misses": {
+      "n": 1,
+      "median": 3882.0,
+      "min": 3882.0,
+      "max": 3882.0,
+      "sd": null
+    },
+    "expert_decode.evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "expert_decode.h2d": {
+      "n": 1,
+      "median": 3851808768.0,
+      "min": 3851808768.0,
+      "max": 3851808768.0,
+      "sd": null
+    },
+    "expert_decode.kernels": {
+      "n": 1,
+      "median": 47616.0,
+      "min": 47616.0,
+      "max": 47616.0,
+      "sd": null
+    }
+  },
+  "v262_opt2048": {
+    "setup_ms": {
+      "n": 1,
+      "median": 211.259,
+      "min": 211.259,
+      "max": 211.259,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 0.8733,
+      "min": 0.8733,
+      "max": 0.8733,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 26.719,
+      "min": 26.719,
+      "max": 26.719,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 59.0047,
+      "min": 59.0047,
+      "max": 59.0047,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 34.70909944462051,
+      "min": 34.70909944462051,
+      "max": 34.70909944462051,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 59.0048,
+      "min": 59.0048,
+      "max": 59.0048,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 8.15074,
+      "min": 8.15074,
+      "max": 8.15074,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 3.8033356480515876,
+      "min": 3.8033356480515876,
+      "max": 3.8033356480515876,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 263.169,
+      "min": 263.169,
+      "max": 263.169,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 297.077,
+      "min": 297.077,
+      "max": 297.077,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 67.89047330000903,
+      "min": 67.89047330000903,
+      "max": 67.89047330000903,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 150.61102362204724,
+      "min": 150.61102362204724,
+      "max": 150.61102362204724,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 58.37795275590551,
+      "min": 58.37795275590551,
+      "max": 58.37795275590551,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 28.527425196850395,
+      "min": 28.527425196850395,
+      "max": 28.527425196850395,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 86.5275590551181,
+      "min": 86.5275590551181,
+      "max": 86.5275590551181,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 90,
+      "min": 90,
+      "max": 90,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 2674688,
+      "min": 2674688,
+      "max": 2674688,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.2204132080078125,
+      "min": 1.2204132080078125,
+      "max": 1.2204132080078125,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 2.7915306091308594,
+      "min": 2.7915306091308594,
+      "max": 2.7915306091308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 15.727912902832031,
+      "min": 15.727912902832031,
+      "max": 15.727912902832031,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 1.9919242858886719,
+      "min": 1.9919242858886719,
+      "max": 1.9919242858886719,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 31645.0,
+      "min": 31645.0,
+      "max": 31645.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 16109.0,
+      "min": 16109.0,
+      "max": 16109.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 66.2667,
+      "min": 66.2667,
+      "max": 66.2667,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 76.0,
+      "min": 76.0,
+      "max": 76.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 15491026944.0,
+      "min": 15491026944.0,
+      "max": 15491026944.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 493879296,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 29119321344.0,
+      "min": 29119321344.0,
+      "max": 29119321344.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 11487412224.0,
+      "min": 11487412224.0,
+      "max": 11487412224.0,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 92376.0,
+      "min": 92376.0,
+      "max": 92376.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 63672.0,
+      "min": 63672.0,
+      "max": 63672.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 27552,
+      "min": 27552,
+      "max": 27552,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 15584956416.0,
+      "min": 15584956416.0,
+      "max": 15584956416.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 5.03981,
+      "min": 5.03981,
+      "max": 5.03981,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 28.0592,
+      "min": 28.0592,
+      "max": 28.0592,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 15.4018,
+      "min": 15.4018,
+      "max": 15.4018,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 6.23775,
+      "min": 6.23775,
+      "max": 6.23775,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 31.0489,
+      "min": 31.0489,
+      "max": 31.0489,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 9.704285,
+      "min": 9.704285,
+      "max": 9.704285,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 6.6417150000000005,
+      "min": 6.6417150000000005,
+      "max": 6.6417150000000005,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 4.865198400000001,
+      "min": 4.865198400000001,
+      "max": 4.865198400000001,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 13.437100000000001,
+      "min": 13.437100000000001,
+      "max": 13.437100000000001,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_submitted": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_resident": {
+      "n": 1,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": null
+    },
+    "kv_late": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_unused": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "decode_profile.router_ms": {
+      "n": 1,
+      "median": 514.401,
+      "min": 514.401,
+      "max": 514.401,
+      "sd": null
+    },
+    "decode_profile.expert_ms": {
+      "n": 1,
+      "median": 4480.77,
+      "min": 4480.77,
+      "max": 4480.77,
+      "sd": null
+    },
+    "decode_profile.download_ms": {
+      "n": 1,
+      "median": 740.088,
+      "min": 740.088,
+      "max": 740.088,
+      "sd": null
+    },
+    "decode_profile.attention_ms": {
+      "n": 1,
+      "median": 2327.76,
+      "min": 2327.76,
+      "max": 2327.76,
+      "sd": null
+    },
+    "decode_profile.kv_ms": {
+      "n": 1,
+      "median": 991.88,
+      "min": 991.88,
+      "max": 991.88,
+      "sd": null
+    },
+    "expert_prefill.rows": {
+      "n": 1,
+      "median": 786432.0,
+      "min": 786432.0,
+      "max": 786432.0,
+      "sd": null
+    },
+    "expert_prefill.batches": {
+      "n": 1,
+      "median": 4014.0,
+      "min": 4014.0,
+      "max": 4014.0,
+      "sd": null
+    },
+    "expert_prefill.preferred": {
+      "n": 1,
+      "median": 2160.0,
+      "min": 2160.0,
+      "max": 2160.0,
+      "sd": null
+    },
+    "expert_prefill.max_batch": {
+      "n": 1,
+      "median": 512.0,
+      "min": 512.0,
+      "max": 512.0,
+      "sd": null
+    },
+    "expert_prefill.hits": {
+      "n": 1,
+      "median": 2454.0,
+      "min": 2454.0,
+      "max": 2454.0,
+      "sd": null
+    },
+    "expert_prefill.misses": {
+      "n": 1,
+      "median": 9588.0,
+      "min": 9588.0,
+      "max": 9588.0,
+      "sd": null
+    },
+    "expert_prefill.evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "expert_prefill.h2d": {
+      "n": 1,
+      "median": 9127194624.0,
+      "min": 9127194624.0,
+      "max": 9127194624.0,
+      "sd": null
+    },
+    "expert_prefill.kernels": {
+      "n": 1,
+      "median": 16056.0,
+      "min": 16056.0,
+      "max": 16056.0,
+      "sd": null
+    },
+    "expert_decode.rows": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.batches": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.hits": {
+      "n": 1,
+      "median": 29191.0,
+      "min": 29191.0,
+      "max": 29191.0,
+      "sd": null
+    },
+    "expert_decode.misses": {
+      "n": 1,
+      "median": 6521.0,
+      "min": 6521.0,
+      "max": 6521.0,
+      "sd": null
+    },
+    "expert_decode.evictions": {
+      "n": 1,
+      "median": 76.0,
+      "min": 76.0,
+      "max": 76.0,
+      "sd": null
+    },
+    "expert_decode.h2d": {
+      "n": 1,
+      "median": 6363832320.0,
+      "min": 6363832320.0,
+      "max": 6363832320.0,
+      "sd": null
+    },
+    "expert_decode.kernels": {
+      "n": 1,
+      "median": 47616.0,
+      "min": 47616.0,
+      "max": 47616.0,
+      "sd": null
+    }
+  },
+  "v262_original": {
+    "setup_ms": {
+      "n": 1,
+      "median": 212.761,
+      "min": 212.761,
+      "max": 212.761,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 26.6366,
+      "min": 26.6366,
+      "max": 26.6366,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 21.5949,
+      "min": 21.5949,
+      "max": 21.5949,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 738.099,
+      "min": 738.099,
+      "max": 738.099,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 2.774695535422755,
+      "min": 2.774695535422755,
+      "max": 2.774695535422755,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 738.099,
+      "min": 738.099,
+      "max": 738.099,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 11.799,
+      "min": 11.799,
+      "max": 11.799,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 2.627341300110179,
+      "min": 2.627341300110179,
+      "max": 2.627341300110179,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 364.368,
+      "min": 364.368,
+      "max": 364.368,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 468.023,
+      "min": 468.023,
+      "max": 468.023,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 750.6973587000102,
+      "min": 750.6973587000102,
+      "max": 750.6973587000102,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 139.77388032963097,
+      "min": 139.77388032963097,
+      "max": 139.77388032963097,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 37.498029380150484,
+      "min": 37.498029380150484,
+      "max": 37.498029380150484,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 23.71229989251164,
+      "min": 23.71229989251164,
+      "max": 23.71229989251164,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 81.60695091365102,
+      "min": 81.60695091365102,
+      "max": 81.60695091365102,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 88,
+      "min": 88,
+      "max": 88,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 1094885888,
+      "min": 1094885888,
+      "max": 1094885888,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.2300491333007812,
+      "min": 1.2300491333007812,
+      "max": 1.2300491333007812,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 3.4165306091308594,
+      "min": 3.4165306091308594,
+      "max": 3.4165306091308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 17.887306213378906,
+      "min": 17.887306213378906,
+      "max": 17.887306213378906,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 2.4917678833007812,
+      "min": 2.4917678833007812,
+      "max": 2.4917678833007812,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 1258583.0,
+      "min": 1258583.0,
+      "max": 1258583.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 1136425.0,
+      "min": 1136425.0,
+      "max": 1136425.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 52.55030000000001,
+      "min": 52.55030000000001,
+      "max": 52.55030000000001,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 575980.0,
+      "min": 575980.0,
+      "max": 575980.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 1059748098048.0,
+      "min": 1059748098048.0,
+      "max": 1059748098048.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 6539968512.0,
+      "min": 6539968512.0,
+      "max": 6539968512.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 6131023872,
+      "min": 6131023872,
+      "max": 6131023872,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 1074515293440.0,
+      "min": 1074515293440.0,
+      "max": 1074515293440.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 14305984512,
+      "min": 14305984512,
+      "max": 14305984512,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 3392928.0,
+      "min": 3392928.0,
+      "max": 3392928.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 3193344.0,
+      "min": 3193344.0,
+      "max": 3193344.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 199584,
+      "min": 199584,
+      "max": 199584,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 1082900791296.0,
+      "min": 1082900791296.0,
+      "max": 1082900791296.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 280.651,
+      "min": 280.651,
+      "max": 280.651,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 505.476,
+      "min": 505.476,
+      "max": 505.476,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 67.3155,
+      "min": 67.3155,
+      "max": 67.3155,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 29.837,
+      "min": 29.837,
+      "max": 29.837,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 210.444,
+      "min": 210.444,
+      "max": 210.444,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 101.29913,
+      "min": 101.29913,
+      "max": 101.29913,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 41.679224999999995,
+      "min": 41.679224999999995,
+      "max": 41.679224999999995,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 37.894399,
+      "min": 37.894399,
+      "max": 37.894399,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 124.313,
+      "min": 124.313,
+      "max": 124.313,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 6433488.0,
+      "min": 6433488.0,
+      "max": 6433488.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 6533280.0,
+      "min": 6533280.0,
+      "max": 6533280.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    }
+  },
+  "v262_parallel": {
+    "setup_ms": {
+      "n": 1,
+      "median": 187.002,
+      "min": 187.002,
+      "max": 187.002,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 0.8151,
+      "min": 0.8151,
+      "max": 0.8151,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 24.6866,
+      "min": 24.6866,
+      "max": 24.6866,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 73.1555,
+      "min": 73.1555,
+      "max": 73.1555,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 27.995160992679974,
+      "min": 27.995160992679974,
+      "max": 27.995160992679974,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 73.1555,
+      "min": 73.1555,
+      "max": 73.1555,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 11.1211,
+      "min": 11.1211,
+      "max": 11.1211,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 2.787494042855473,
+      "min": 2.787494042855473,
+      "max": 2.787494042855473,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 348.667,
+      "min": 348.667,
+      "max": 348.667,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 427.269,
+      "min": 427.269,
+      "max": 427.269,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 85.02688879999914,
+      "min": 85.02688879999914,
+      "max": 85.02688879999914,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 136.94764890282133,
+      "min": 136.94764890282133,
+      "max": 136.94764890282133,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 64.63636363636364,
+      "min": 64.63636363636364,
+      "max": 64.63636363636364,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 34.72418495297806,
+      "min": 34.72418495297806,
+      "max": 34.72418495297806,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 86.3667711598746,
+      "min": 86.3667711598746,
+      "max": 86.3667711598746,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 89,
+      "min": 89,
+      "max": 89,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 1478656,
+      "min": 1478656,
+      "max": 1478656,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.2251014709472656,
+      "min": 1.2251014709472656,
+      "max": 1.2251014709472656,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 3.4868431091308594,
+      "min": 3.4868431091308594,
+      "max": 3.4868431091308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 16.94434356689453,
+      "min": 16.94434356689453,
+      "max": 16.94434356689453,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 2.491973876953125,
+      "min": 2.491973876953125,
+      "max": 2.491973876953125,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 25926.0,
+      "min": 25926.0,
+      "max": 25926.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 21828.0,
+      "min": 21828.0,
+      "max": 21828.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 54.2907,
+      "min": 54.2907,
+      "max": 54.2907,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 14077.0,
+      "min": 14077.0,
+      "max": 14077.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 20808327168.0,
+      "min": 20808327168.0,
+      "max": 20808327168.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 493879296,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 34436621568.0,
+      "min": 34436621568.0,
+      "max": 34436621568.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 11487412224.0,
+      "min": 11487412224.0,
+      "max": 11487412224.0,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 92376.0,
+      "min": 92376.0,
+      "max": 92376.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 63672.0,
+      "min": 63672.0,
+      "max": 63672.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 27552,
+      "min": 27552,
+      "max": 27552,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 21029584896.0,
+      "min": 21029584896.0,
+      "max": 21029584896.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 6.517939999999999,
+      "min": 6.517939999999999,
+      "max": 6.517939999999999,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 28.166400000000003,
+      "min": 28.166400000000003,
+      "max": 28.166400000000003,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 13.8107,
+      "min": 13.8107,
+      "max": 13.8107,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 5.8208400000000005,
+      "min": 5.8208400000000005,
+      "max": 5.8208400000000005,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 48.5458,
+      "min": 48.5458,
+      "max": 48.5458,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 28.223198,
+      "min": 28.223198,
+      "max": 28.223198,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 6.110385,
+      "min": 6.110385,
+      "max": 6.110385,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 4.5573625,
+      "min": 4.5573625,
+      "max": 4.5573625,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 32.209900000000005,
+      "min": 32.209900000000005,
+      "max": 32.209900000000005,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_submitted": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_resident": {
+      "n": 1,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": null
+    },
+    "kv_late": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_unused": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "decode_profile.router_ms": {
+      "n": 1,
+      "median": 482.516,
+      "min": 482.516,
+      "max": 482.516,
+      "sd": null
+    },
+    "decode_profile.expert_ms": {
+      "n": 1,
+      "median": 6253.28,
+      "min": 6253.28,
+      "max": 6253.28,
+      "sd": null
+    },
+    "decode_profile.download_ms": {
+      "n": 1,
+      "median": 702.876,
+      "min": 702.876,
+      "max": 702.876,
+      "sd": null
+    },
+    "decode_profile.attention_ms": {
+      "n": 1,
+      "median": 3574.04,
+      "min": 3574.04,
+      "max": 3574.04,
+      "sd": null
+    },
+    "decode_profile.kv_ms": {
+      "n": 1,
+      "median": 2239.4,
+      "min": 2239.4,
+      "max": 2239.4,
+      "sd": null
+    },
+    "expert_prefill.rows": {
+      "n": 1,
+      "median": 786432.0,
+      "min": 786432.0,
+      "max": 786432.0,
+      "sd": null
+    },
+    "expert_prefill.batches": {
+      "n": 1,
+      "median": 4014.0,
+      "min": 4014.0,
+      "max": 4014.0,
+      "sd": null
+    },
+    "expert_prefill.max_batch": {
+      "n": 1,
+      "median": 512.0,
+      "min": 512.0,
+      "max": 512.0,
+      "sd": null
+    },
+    "expert_prefill.hits": {
+      "n": 1,
+      "median": 1771.0,
+      "min": 1771.0,
+      "max": 1771.0,
+      "sd": null
+    },
+    "expert_prefill.misses": {
+      "n": 1,
+      "median": 10271.0,
+      "min": 10271.0,
+      "max": 10271.0,
+      "sd": null
+    },
+    "expert_prefill.evictions": {
+      "n": 1,
+      "median": 4243.0,
+      "min": 4243.0,
+      "max": 4243.0,
+      "sd": null
+    },
+    "expert_prefill.h2d": {
+      "n": 1,
+      "median": 9744850944.0,
+      "min": 9744850944.0,
+      "max": 9744850944.0,
+      "sd": null
+    },
+    "expert_prefill.kernels": {
+      "n": 1,
+      "median": 16056.0,
+      "min": 16056.0,
+      "max": 16056.0,
+      "sd": null
+    },
+    "expert_decode.rows": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.batches": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.hits": {
+      "n": 1,
+      "median": 24155.0,
+      "min": 24155.0,
+      "max": 24155.0,
+      "sd": null
+    },
+    "expert_decode.misses": {
+      "n": 1,
+      "median": 11557.0,
+      "min": 11557.0,
+      "max": 11557.0,
+      "sd": null
+    },
+    "expert_decode.evictions": {
+      "n": 1,
+      "median": 9834.0,
+      "min": 9834.0,
+      "max": 9834.0,
+      "sd": null
+    },
+    "expert_decode.h2d": {
+      "n": 1,
+      "median": 11063476224.0,
+      "min": 11063476224.0,
+      "max": 11063476224.0,
+      "sd": null
+    },
+    "expert_decode.kernels": {
+      "n": 1,
+      "median": 47616.0,
+      "min": 47616.0,
+      "max": 47616.0,
+      "sd": null
+    }
+  },
+  "v262_pipeline": {
+    "setup_ms": {
+      "n": 1,
+      "median": 215.943,
+      "min": 215.943,
+      "max": 215.943,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 0.8357,
+      "min": 0.8357,
+      "max": 0.8357,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 25.8507,
+      "min": 25.8507,
+      "max": 25.8507,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 55.855,
+      "min": 55.855,
+      "max": 55.855,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 36.666368274997765,
+      "min": 36.666368274997765,
+      "max": 36.666368274997765,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 55.8551,
+      "min": 55.8551,
+      "max": 55.8551,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 6.84783,
+      "min": 6.84783,
+      "max": 6.84783,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 4.526981540137532,
+      "min": 4.526981540137532,
+      "max": 4.526981540137532,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 221.763,
+      "min": 221.763,
+      "max": 221.763,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 243.761,
+      "min": 243.761,
+      "max": 243.761,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 63.45871899998747,
+      "min": 63.45871899998747,
+      "max": 63.45871899998747,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 148.5483193277311,
+      "min": 148.5483193277311,
+      "max": 148.5483193277311,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 57.5672268907563,
+      "min": 57.5672268907563,
+      "max": 57.5672268907563,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 31.57466386554622,
+      "min": 31.57466386554622,
+      "max": 31.57466386554622,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 86.35714285714286,
+      "min": 86.35714285714286,
+      "max": 86.35714285714286,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 89,
+      "min": 89,
+      "max": 89,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 1490944,
+      "min": 1490944,
+      "max": 1490944,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.2137794494628906,
+      "min": 1.2137794494628906,
+      "max": 1.2137794494628906,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 3.4243431091308594,
+      "min": 3.4243431091308594,
+      "max": 3.4243431091308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 16.59140396118164,
+      "min": 16.59140396118164,
+      "max": 16.59140396118164,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 2.4919395446777344,
+      "min": 2.4919395446777344,
+      "max": 2.4919395446777344,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 34284.0,
+      "min": 34284.0,
+      "max": 34284.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 13470.0,
+      "min": 13470.0,
+      "max": 13470.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 71.7929,
+      "min": 71.7929,
+      "max": 71.7929,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 12979003392.0,
+      "min": 12979003392.0,
+      "max": 12979003392.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 493879296,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 26607297792.0,
+      "min": 26607297792.0,
+      "max": 26607297792.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 11487412224.0,
+      "min": 11487412224.0,
+      "max": 11487412224.0,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 92376.0,
+      "min": 92376.0,
+      "max": 92376.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 63672.0,
+      "min": 63672.0,
+      "max": 63672.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 27552,
+      "min": 27552,
+      "max": 27552,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 13046796288.0,
+      "min": 13046796288.0,
+      "max": 13046796288.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 4.08682,
+      "min": 4.08682,
+      "max": 4.08682,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 25.6278,
+      "min": 25.6278,
+      "max": 25.6278,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 14.494399999999999,
+      "min": 14.494399999999999,
+      "max": 14.494399999999999,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 6.03137,
+      "min": 6.03137,
+      "max": 6.03137,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 29.2607,
+      "min": 29.2607,
+      "max": 29.2607,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 8.987598,
+      "min": 8.987598,
+      "max": 8.987598,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 6.301749,
+      "min": 6.301749,
+      "max": 6.301749,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 4.6852149,
+      "min": 4.6852149,
+      "max": 4.6852149,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 12.4803,
+      "min": 12.4803,
+      "max": 12.4803,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_submitted": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_resident": {
+      "n": 1,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": null
+    },
+    "kv_late": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_unused": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "decode_profile.router_ms": {
+      "n": 1,
+      "median": 506.881,
+      "min": 506.881,
+      "max": 506.881,
+      "sd": null
+    },
+    "decode_profile.expert_ms": {
+      "n": 1,
+      "median": 3278.32,
+      "min": 3278.32,
+      "max": 3278.32,
+      "sd": null
+    },
+    "decode_profile.download_ms": {
+      "n": 1,
+      "median": 671.423,
+      "min": 671.423,
+      "max": 671.423,
+      "sd": null
+    },
+    "decode_profile.attention_ms": {
+      "n": 1,
+      "median": 2247.78,
+      "min": 2247.78,
+      "max": 2247.78,
+      "sd": null
+    },
+    "decode_profile.kv_ms": {
+      "n": 1,
+      "median": 959.21,
+      "min": 959.21,
+      "max": 959.21,
+      "sd": null
+    },
+    "expert_prefill.rows": {
+      "n": 1,
+      "median": 786432.0,
+      "min": 786432.0,
+      "max": 786432.0,
+      "sd": null
+    },
+    "expert_prefill.batches": {
+      "n": 1,
+      "median": 4014.0,
+      "min": 4014.0,
+      "max": 4014.0,
+      "sd": null
+    },
+    "expert_prefill.preferred": {
+      "n": 1,
+      "median": 2808.0,
+      "min": 2808.0,
+      "max": 2808.0,
+      "sd": null
+    },
+    "expert_prefill.max_batch": {
+      "n": 1,
+      "median": 512.0,
+      "min": 512.0,
+      "max": 512.0,
+      "sd": null
+    },
+    "expert_prefill.hits": {
+      "n": 1,
+      "median": 2454.0,
+      "min": 2454.0,
+      "max": 2454.0,
+      "sd": null
+    },
+    "expert_prefill.misses": {
+      "n": 1,
+      "median": 9588.0,
+      "min": 9588.0,
+      "max": 9588.0,
+      "sd": null
+    },
+    "expert_prefill.evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "expert_prefill.h2d": {
+      "n": 1,
+      "median": 9127194624.0,
+      "min": 9127194624.0,
+      "max": 9127194624.0,
+      "sd": null
+    },
+    "expert_prefill.kernels": {
+      "n": 1,
+      "median": 16056.0,
+      "min": 16056.0,
+      "max": 16056.0,
+      "sd": null
+    },
+    "expert_decode.rows": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.batches": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.hits": {
+      "n": 1,
+      "median": 31830.0,
+      "min": 31830.0,
+      "max": 31830.0,
+      "sd": null
+    },
+    "expert_decode.misses": {
+      "n": 1,
+      "median": 3882.0,
+      "min": 3882.0,
+      "max": 3882.0,
+      "sd": null
+    },
+    "expert_decode.evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "expert_decode.h2d": {
+      "n": 1,
+      "median": 3851808768.0,
+      "min": 3851808768.0,
+      "max": 3851808768.0,
+      "sd": null
+    },
+    "expert_decode.kernels": {
+      "n": 1,
+      "median": 47616.0,
+      "min": 47616.0,
+      "max": 47616.0,
+      "sd": null
+    }
+  },
+  "v262_projected": {
+    "setup_ms": {
+      "n": 1,
+      "median": 161.834,
+      "min": 161.834,
+      "max": 161.834,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 0.7996,
+      "min": 0.7996,
+      "max": 0.7996,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 22.0016,
+      "min": 22.0016,
+      "max": 22.0016,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 88.3626,
+      "min": 88.3626,
+      "max": 88.3626,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 23.17722656417987,
+      "min": 23.17722656417987,
+      "max": 23.17722656417987,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 88.3627,
+      "min": 88.3627,
+      "max": 88.3627,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 10.9102,
+      "min": 10.9102,
+      "max": 10.9102,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 2.8413777932576854,
+      "min": 2.8413777932576854,
+      "max": 2.8413777932576854,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 340.752,
+      "min": 340.752,
+      "max": 340.752,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 429.833,
+      "min": 429.833,
+      "max": 429.833,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 100.02120280000963,
+      "min": 100.02120280000963,
+      "max": 100.02120280000963,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 106.59306666666667,
+      "min": 106.59306666666667,
+      "max": 106.59306666666667,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 50.592,
+      "min": 50.592,
+      "max": 50.592,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 39.311856,
+      "min": 39.311856,
+      "max": 39.311856,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 85.50666666666666,
+      "min": 85.50666666666666,
+      "max": 85.50666666666666,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 89,
+      "min": 89,
+      "max": 89,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 4516352,
+      "min": 4516352,
+      "max": 4516352,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.2245750427246094,
+      "min": 1.2245750427246094,
+      "max": 1.2245750427246094,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 3.4868431091308594,
+      "min": 3.4868431091308594,
+      "max": 3.4868431091308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 17.107223510742188,
+      "min": 17.107223510742188,
+      "max": 17.107223510742188,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 2.491973876953125,
+      "min": 2.491973876953125,
+      "max": 2.491973876953125,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 25926.0,
+      "min": 25926.0,
+      "max": 25926.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 21828.0,
+      "min": 21828.0,
+      "max": 21828.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 54.2907,
+      "min": 54.2907,
+      "max": 54.2907,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 14077.0,
+      "min": 14077.0,
+      "max": 14077.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 20808327168.0,
+      "min": 20808327168.0,
+      "max": 20808327168.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 493879296,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 34436621568.0,
+      "min": 34436621568.0,
+      "max": 34436621568.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 11487412224.0,
+      "min": 11487412224.0,
+      "max": 11487412224.0,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 92376.0,
+      "min": 92376.0,
+      "max": 92376.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 63672.0,
+      "min": 63672.0,
+      "max": 63672.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 27552,
+      "min": 27552,
+      "max": 27552,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 21029584896.0,
+      "min": 21029584896.0,
+      "max": 21029584896.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 6.299270000000001,
+      "min": 6.299270000000001,
+      "max": 6.299270000000001,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 25.862099999999998,
+      "min": 25.862099999999998,
+      "max": 25.862099999999998,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 12.3195,
+      "min": 12.3195,
+      "max": 12.3195,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 26.485799999999998,
+      "min": 26.485799999999998,
+      "max": 26.485799999999998,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 45.2481,
+      "min": 45.2481,
+      "max": 45.2481,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 26.405687,
+      "min": 26.405687,
+      "max": 26.405687,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 5.624124,
+      "min": 5.624124,
+      "max": 5.624124,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 4.2363713,
+      "min": 4.2363713,
+      "max": 4.2363713,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 30.063599999999997,
+      "min": 30.063599999999997,
+      "max": 30.063599999999997,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_submitted": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_resident": {
+      "n": 1,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": null
+    },
+    "kv_late": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_unused": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "decode_profile.router_ms": {
+      "n": 1,
+      "median": 473.147,
+      "min": 473.147,
+      "max": 473.147,
+      "sd": null
+    },
+    "decode_profile.expert_ms": {
+      "n": 1,
+      "median": 6155.29,
+      "min": 6155.29,
+      "max": 6155.29,
+      "sd": null
+    },
+    "decode_profile.download_ms": {
+      "n": 1,
+      "median": 703.959,
+      "min": 703.959,
+      "max": 703.959,
+      "sd": null
+    },
+    "decode_profile.attention_ms": {
+      "n": 1,
+      "median": 3506.43,
+      "min": 3506.43,
+      "max": 3506.43,
+      "sd": null
+    },
+    "decode_profile.kv_ms": {
+      "n": 1,
+      "median": 2206.1,
+      "min": 2206.1,
+      "max": 2206.1,
+      "sd": null
+    },
+    "expert_prefill.rows": {
+      "n": 1,
+      "median": 786432.0,
+      "min": 786432.0,
+      "max": 786432.0,
+      "sd": null
+    },
+    "expert_prefill.batches": {
+      "n": 1,
+      "median": 4014.0,
+      "min": 4014.0,
+      "max": 4014.0,
+      "sd": null
+    },
+    "expert_prefill.max_batch": {
+      "n": 1,
+      "median": 512.0,
+      "min": 512.0,
+      "max": 512.0,
+      "sd": null
+    },
+    "expert_prefill.hits": {
+      "n": 1,
+      "median": 1771.0,
+      "min": 1771.0,
+      "max": 1771.0,
+      "sd": null
+    },
+    "expert_prefill.misses": {
+      "n": 1,
+      "median": 10271.0,
+      "min": 10271.0,
+      "max": 10271.0,
+      "sd": null
+    },
+    "expert_prefill.evictions": {
+      "n": 1,
+      "median": 4243.0,
+      "min": 4243.0,
+      "max": 4243.0,
+      "sd": null
+    },
+    "expert_prefill.h2d": {
+      "n": 1,
+      "median": 9744850944.0,
+      "min": 9744850944.0,
+      "max": 9744850944.0,
+      "sd": null
+    },
+    "expert_prefill.kernels": {
+      "n": 1,
+      "median": 16056.0,
+      "min": 16056.0,
+      "max": 16056.0,
+      "sd": null
+    },
+    "expert_decode.rows": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.batches": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.hits": {
+      "n": 1,
+      "median": 24155.0,
+      "min": 24155.0,
+      "max": 24155.0,
+      "sd": null
+    },
+    "expert_decode.misses": {
+      "n": 1,
+      "median": 11557.0,
+      "min": 11557.0,
+      "max": 11557.0,
+      "sd": null
+    },
+    "expert_decode.evictions": {
+      "n": 1,
+      "median": 9834.0,
+      "min": 9834.0,
+      "max": 9834.0,
+      "sd": null
+    },
+    "expert_decode.h2d": {
+      "n": 1,
+      "median": 11063476224.0,
+      "min": 11063476224.0,
+      "max": 11063476224.0,
+      "sd": null
+    },
+    "expert_decode.kernels": {
+      "n": 1,
+      "median": 47616.0,
+      "min": 47616.0,
+      "max": 47616.0,
+      "sd": null
+    }
+  },
+  "v262_repeat_20261226_044709": {
+    "setup_ms": {
+      "n": 10,
+      "median": 168.6465,
+      "min": 160.168,
+      "max": 206.265,
+      "sd": 13.723614629130648
+    },
+    "map_ms": {
+      "n": 10,
+      "median": 0.7915000000000001,
+      "min": 0.7101,
+      "max": 0.8981,
+      "sd": 0.058532089014868116
+    },
+    "metadata_ms": {
+      "n": 10,
+      "median": 22.725749999999998,
+      "min": 21.491,
+      "max": 25.9231,
+      "sd": 1.4386057279339766
+    },
+    "prefill_s": {
+      "n": 10,
+      "median": 658.038,
+      "min": 652.821,
+      "max": 821.873,
+      "sd": 52.90254133162645
+    },
+    "prefill_tps": {
+      "n": 10,
+      "median": 3.1122871851511085,
+      "min": 2.4918691817348906,
+      "max": 3.137153982485245,
+      "sd": 0.20421634424693158
+    },
+    "ttft_s": {
+      "n": 10,
+      "median": 658.038,
+      "min": 652.821,
+      "max": 821.873,
+      "sd": 52.902485611001524
+    },
+    "decode_s": {
+      "n": 10,
+      "median": 10.37805,
+      "min": 10.1844,
+      "max": 10.9572,
+      "sd": 0.2540247164264839
+    },
+    "decode_tps": {
+      "n": 10,
+      "median": 2.9871888860521967,
+      "min": 2.82918993903552,
+      "max": 3.043871018420329,
+      "sd": 0.07068550693691807
+    },
+    "interval_ms": {
+      "n": 10,
+      "median": 339.069,
+      "min": 327.418,
+      "max": 354.759,
+      "sd": 9.251566956767682
+    },
+    "p95_ms": {
+      "n": 10,
+      "median": 368.89300000000003,
+      "min": 357.072,
+      "max": 385.001,
+      "sd": 7.89506702525908
+    },
+    "wall_s": {
+      "n": 10,
+      "median": 669.0676897000085,
+      "min": 663.634444299998,
+      "max": 832.8363242999767,
+      "sd": 52.94839666563309
+    },
+    "cpu_percent": {
+      "n": 10,
+      "median": 134.87707622351687,
+      "min": 133.0659048332709,
+      "max": 135.69404426559356,
+      "sd": 0.8362408420446563
+    },
+    "gpu_percent": {
+      "n": 10,
+      "median": 36.83466658948831,
+      "min": 34.51672620980838,
+      "max": 36.975423045930704,
+      "sd": 0.8661555460577393
+    },
+    "gpu_w": {
+      "n": 10,
+      "median": 16.607505836253445,
+      "min": 15.480928548229945,
+      "max": 16.81295786061588,
+      "sd": 0.3967143879518948
+    },
+    "temp_c": {
+      "n": 10,
+      "median": 80.64444959741722,
+      "min": 80.15492042871062,
+      "max": 81.7182465342825,
+      "sd": 0.46919449596568946
+    },
+    "max_temp_c": {
+      "n": 10,
+      "median": 85.5,
+      "min": 84,
+      "max": 86,
+      "sd": 0.8232726023485646
+    },
+    "all_disks_read_bytes": {
+      "n": 10,
+      "median": 18771200.0,
+      "min": 5173760,
+      "max": 3939367424,
+      "sd": 1231808572.3055902
+    },
+    "rss_gib": {
+      "n": 10,
+      "median": 1.2342758178710938,
+      "min": 1.2320632934570312,
+      "max": 1.2372894287109375,
+      "sd": 0.0013184088361158789
+    },
+    "device_gib": {
+      "n": 10,
+      "median": 2.8682174682617188,
+      "min": 2.8682174682617188,
+      "max": 3.0098724365234375,
+      "sd": 0.0447952341585894
+    },
+    "system_gib": {
+      "n": 10,
+      "median": 16.883529663085938,
+      "min": 16.757354736328125,
+      "max": 17.22662353515625,
+      "sd": 0.12931039972663844
+    },
+    "cache_gib": {
+      "n": 10,
+      "median": 1.9914779663085938,
+      "min": 1.9914779663085938,
+      "max": 1.9914779663085938,
+      "sd": 0.0
+    },
+    "hits": {
+      "n": 10,
+      "median": 999895.0,
+      "min": 999895.0,
+      "max": 999895.0,
+      "sd": 0.0
+    },
+    "misses": {
+      "n": 10,
+      "median": 1395113.0,
+      "min": 1395113.0,
+      "max": 1395113.0,
+      "sd": 0.0
+    },
+    "hit_percent": {
+      "n": 10,
+      "median": 41.7491,
+      "min": 41.7491,
+      "max": 41.7491,
+      "sd": 0.0
+    },
+    "evictions": {
+      "n": 10,
+      "median": 559459.0,
+      "min": 559459.0,
+      "max": 559459.0,
+      "sd": 0.0
+    },
+    "weight_h2d": {
+      "n": 10,
+      "median": 1310588891136.0,
+      "min": 1310588891136.0,
+      "max": 1310588891136.0,
+      "sd": 0.0
+    },
+    "kv_h2d": {
+      "n": 10,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": 0.0
+    },
+    "kv_d2h": {
+      "n": 10,
+      "median": 493879296.0,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": 0.0
+    },
+    "h2d": {
+      "n": 10,
+      "median": 1319674557696.0,
+      "min": 1319674557696.0,
+      "max": 1319674557696.0,
+      "sd": 0.0
+    },
+    "d2h": {
+      "n": 10,
+      "median": 8668839936.0,
+      "min": 8668839936,
+      "max": 8668839936,
+      "sd": 0.0
+    },
+    "kernels": {
+      "n": 10,
+      "median": 3220896.0,
+      "min": 3220896.0,
+      "max": 3220896.0,
+      "sd": 0.0
+    },
+    "expert_kernels": {
+      "n": 10,
+      "median": 3193344.0,
+      "min": 3193344.0,
+      "max": 3193344.0,
+      "sd": 0.0
+    },
+    "attention_kernels": {
+      "n": 10,
+      "median": 27552.0,
+      "min": 27552,
+      "max": 27552,
+      "sd": 0.0
+    },
+    "logical_weight_bytes": {
+      "n": 10,
+      "median": 1340893790208.0,
+      "min": 1340893790208.0,
+      "max": 1340893790208.0,
+      "sd": 0.0
+    },
+    "weight_wait_s": {
+      "n": 10,
+      "median": 295.4925,
+      "min": 291.322,
+      "max": 353.595,
+      "sd": 21.167045886629214
+    },
+    "expert_s": {
+      "n": 10,
+      "median": 535.9870000000001,
+      "min": 530.226,
+      "max": 662.487,
+      "sd": 42.203941130999695
+    },
+    "download_s": {
+      "n": 10,
+      "median": 84.0744,
+      "min": 83.21860000000001,
+      "max": 96.9038,
+      "sd": 4.129913940521172
+    },
+    "router_s": {
+      "n": 10,
+      "median": 27.14665,
+      "min": 26.716900000000003,
+      "max": 31.889200000000002,
+      "sd": 1.5918992690075178
+    },
+    "attention_s": {
+      "n": 10,
+      "median": 101.99600000000001,
+      "min": 101.302,
+      "max": 133.271,
+      "sd": 9.919418699926139
+    },
+    "attn_kernel_s": {
+      "n": 10,
+      "median": 32.875358,
+      "min": 32.577184,
+      "max": 34.271195,
+      "sd": 0.5291478192088038
+    },
+    "attn_qkv_s": {
+      "n": 10,
+      "median": 34.714565500000006,
+      "min": 32.934523,
+      "max": 51.10033,
+      "sd": 5.278843210979546
+    },
+    "attn_out_s": {
+      "n": 10,
+      "median": 23.836671499999998,
+      "min": 23.695471,
+      "max": 34.981585,
+      "sd": 3.515445148054418
+    },
+    "kv_attention_s": {
+      "n": 10,
+      "median": 37.8315,
+      "min": 37.5757,
+      "max": 40.3976,
+      "sd": 0.8773409753973136
+    },
+    "kv_hits": {
+      "n": 10,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": 0.0
+    },
+    "kv_lookups": {
+      "n": 10,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": 0.0
+    },
+    "kv_vram": {
+      "n": 10,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": 0.0
+    },
+    "kv_ram": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_ssd": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_reads": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_evictions": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_submitted": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_resident": {
+      "n": 10,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": 0.0
+    },
+    "kv_late": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_unused": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    }
+  },
+  "v262_repeat_20261226_065605": {
+    "setup_ms": {
+      "n": 1,
+      "median": 165.591,
+      "min": 165.591,
+      "max": 165.591,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 0.7524,
+      "min": 0.7524,
+      "max": 0.7524,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 24.3739,
+      "min": 24.3739,
+      "max": 24.3739,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 655.377,
+      "min": 655.377,
+      "max": 655.377,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 3.124918939785803,
+      "min": 3.124918939785803,
+      "max": 3.124918939785803,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 655.377,
+      "min": 655.377,
+      "max": 655.377,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 10.3121,
+      "min": 10.3121,
+      "max": 10.3121,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 3.0061772092978156,
+      "min": 3.0061772092978156,
+      "max": 3.0061772092978156,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 334.302,
+      "min": 334.302,
+      "max": 334.302,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 364.929,
+      "min": 364.929,
+      "max": 364.929,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 666.3273872999998,
+      "min": 666.3273872999998,
+      "max": 666.3273872999998,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 134.14903069466882,
+      "min": 134.14903069466882,
+      "max": 134.14903069466882,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 36.36470113085622,
+      "min": 36.36470113085622,
+      "max": 36.36470113085622,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 16.324502019386106,
+      "min": 16.324502019386106,
+      "max": 16.324502019386106,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 80.14660743134087,
+      "min": 80.14660743134087,
+      "max": 80.14660743134087,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 83,
+      "min": 83,
+      "max": 83,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 9659392,
+      "min": 9659392,
+      "max": 9659392,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.2338790893554688,
+      "min": 1.2338790893554688,
+      "max": 1.2338790893554688,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 2.7973899841308594,
+      "min": 2.7973899841308594,
+      "max": 2.7973899841308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 17.002124786376953,
+      "min": 17.002124786376953,
+      "max": 17.002124786376953,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 1.9914779663085938,
+      "min": 1.9914779663085938,
+      "max": 1.9914779663085938,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 1001505.0,
+      "min": 1001505.0,
+      "max": 1001505.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 1864671.0,
+      "min": 1864671.0,
+      "max": 1864671.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 34.9422,
+      "min": 34.9422,
+      "max": 34.9422,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 559635.0,
+      "min": 559635.0,
+      "max": 559635.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 1310684295168.0,
+      "min": 1310684295168.0,
+      "max": 1310684295168.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 493879296,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 1319769961728.0,
+      "min": 1319769961728.0,
+      "max": 1319769961728.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 8668839936,
+      "min": 8668839936,
+      "max": 8668839936,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 2095392.0,
+      "min": 2095392.0,
+      "max": 2095392.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 2067840.0,
+      "min": 2067840.0,
+      "max": 2067840.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 27552,
+      "min": 27552,
+      "max": 27552,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 1495225331712.0,
+      "min": 1495225331712.0,
+      "max": 1495225331712.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 293.987,
+      "min": 293.987,
+      "max": 293.987,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 532.685,
+      "min": 532.685,
+      "max": 532.685,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 87.39760000000001,
+      "min": 87.39760000000001,
+      "max": 87.39760000000001,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 27.046,
+      "min": 27.046,
+      "max": 27.046,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 102.385,
+      "min": 102.385,
+      "max": 102.385,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 33.640077,
+      "min": 33.640077,
+      "max": 33.640077,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 34.599533,
+      "min": 34.599533,
+      "max": 34.599533,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 23.670638999999998,
+      "min": 23.670638999999998,
+      "max": 23.670638999999998,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 38.546699999999994,
+      "min": 38.546699999999994,
+      "max": 38.546699999999994,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_submitted": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_resident": {
+      "n": 1,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": null
+    },
+    "kv_late": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_unused": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    }
+  },
+  "v262_repeat_20261226_071840": {
+    "setup_ms": {
+      "n": 1,
+      "median": 157.62,
+      "min": 157.62,
+      "max": 157.62,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 0.7779,
+      "min": 0.7779,
+      "max": 0.7779,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 22.4611,
+      "min": 22.4611,
+      "max": 22.4611,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 678.029,
+      "min": 678.029,
+      "max": 678.029,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 3.0205197712782197,
+      "min": 3.0205197712782197,
+      "max": 3.0205197712782197,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 678.029,
+      "min": 678.029,
+      "max": 678.029,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 10.1708,
+      "min": 10.1708,
+      "max": 10.1708,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 3.0479411649034494,
+      "min": 3.0479411649034494,
+      "max": 3.0479411649034494,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 329.49,
+      "min": 329.49,
+      "max": 329.49,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 359.592,
+      "min": 359.592,
+      "max": 359.592,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 688.8149230999989,
+      "min": 688.8149230999989,
+      "max": 688.8149230999989,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 149.4326825458805,
+      "min": 149.4326825458805,
+      "max": 149.4326825458805,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 36.27762592737212,
+      "min": 36.27762592737212,
+      "max": 36.27762592737212,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 16.289046856696604,
+      "min": 16.289046856696604,
+      "max": 16.289046856696604,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 80.35298711440844,
+      "min": 80.35298711440844,
+      "max": 80.35298711440844,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 86,
+      "min": 86,
+      "max": 86,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 6179840,
+      "min": 6179840,
+      "max": 6179840,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.2339859008789062,
+      "min": 1.2339859008789062,
+      "max": 1.2339859008789062,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 2.7973899841308594,
+      "min": 2.7973899841308594,
+      "max": 2.7973899841308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 17.035717010498047,
+      "min": 17.035717010498047,
+      "max": 17.035717010498047,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 1.9914779663085938,
+      "min": 1.9914779663085938,
+      "max": 1.9914779663085938,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 999895.0,
+      "min": 999895.0,
+      "max": 999895.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 1395113.0,
+      "min": 1395113.0,
+      "max": 1395113.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 41.7491,
+      "min": 41.7491,
+      "max": 41.7491,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 559459.0,
+      "min": 559459.0,
+      "max": 559459.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 1310588891136.0,
+      "min": 1310588891136.0,
+      "max": 1310588891136.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 493879296,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 1319674557696.0,
+      "min": 1319674557696.0,
+      "max": 1319674557696.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 8668839936,
+      "min": 8668839936,
+      "max": 8668839936,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 3220896.0,
+      "min": 3220896.0,
+      "max": 3220896.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 3193344.0,
+      "min": 3193344.0,
+      "max": 3193344.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 27552,
+      "min": 27552,
+      "max": 27552,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 1340893790208.0,
+      "min": 1340893790208.0,
+      "max": 1340893790208.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 290.959,
+      "min": 290.959,
+      "max": 290.959,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 533.03,
+      "min": 533.03,
+      "max": 533.03,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 85.78869999999999,
+      "min": 85.78869999999999,
+      "max": 85.78869999999999,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 27.0045,
+      "min": 27.0045,
+      "max": 27.0045,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 124.535,
+      "min": 124.535,
+      "max": 124.535,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 33.120084999999996,
+      "min": 33.120084999999996,
+      "max": 33.120084999999996,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 35.63882,
+      "min": 35.63882,
+      "max": 35.63882,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 45.167902000000005,
+      "min": 45.167902000000005,
+      "max": 45.167902000000005,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 38.129400000000004,
+      "min": 38.129400000000004,
+      "max": 38.129400000000004,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_submitted": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_resident": {
+      "n": 1,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": null
+    },
+    "kv_late": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_unused": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    }
+  },
+  "v262_repeat_20261226_074210": {
+    "setup_ms": {
+      "n": 1,
+      "median": 145.099,
+      "min": 145.099,
+      "max": 145.099,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 0.7458,
+      "min": 0.7458,
+      "max": 0.7458,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 21.6686,
+      "min": 21.6686,
+      "max": 21.6686,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 727.279,
+      "min": 727.279,
+      "max": 727.279,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 2.8159757122094824,
+      "min": 2.8159757122094824,
+      "max": 2.8159757122094824,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 727.279,
+      "min": 727.279,
+      "max": 727.279,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 17.1202,
+      "min": 17.1202,
+      "max": 17.1202,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 1.81072651020432,
+      "min": 1.81072651020432,
+      "max": 1.81072651020432,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 547.426,
+      "min": 547.426,
+      "max": 547.426,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 602.895,
+      "min": 602.895,
+      "max": 602.895,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 744.879978699988,
+      "min": 744.879978699988,
+      "max": 744.879978699988,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 130.14886240520045,
+      "min": 130.14886240520045,
+      "max": 130.14886240520045,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 37.19212712170459,
+      "min": 37.19212712170459,
+      "max": 37.19212712170459,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 15.593437342000723,
+      "min": 15.593437342000723,
+      "max": 15.593437342000723,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 79.7049476345251,
+      "min": 79.7049476345251,
+      "max": 79.7049476345251,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 81,
+      "min": 81,
+      "max": 81,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 4463104,
+      "min": 4463104,
+      "max": 4463104,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.2306938171386719,
+      "min": 1.2306938171386719,
+      "max": 1.2306938171386719,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 1.1079368591308594,
+      "min": 1.1079368591308594,
+      "max": 1.1079368591308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 17.03640365600586,
+      "min": 17.03640365600586,
+      "max": 17.03640365600586,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 0.4917755126953125,
+      "min": 0.4917755126953125,
+      "max": 0.4917755126953125,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 704821.0,
+      "min": 704821.0,
+      "max": 704821.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 1690187.0,
+      "min": 1690187.0,
+      "max": 1690187.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 29.4288,
+      "min": 29.4288,
+      "max": 29.4288,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 591412.0,
+      "min": 591412.0,
+      "max": 591412.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 1570167742464.0,
+      "min": 1570167742464.0,
+      "max": 1570167742464.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 493879296,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 1579253409024.0,
+      "min": 1579253409024.0,
+      "max": 1579253409024.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 8668839936,
+      "min": 8668839936,
+      "max": 8668839936,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 3220896.0,
+      "min": 3220896.0,
+      "max": 3220896.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 3193344.0,
+      "min": 3193344.0,
+      "max": 3193344.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 27552,
+      "min": 27552,
+      "max": 27552,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 1608003072000.0,
+      "min": 1608003072000.0,
+      "max": 1608003072000.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 345.931,
+      "min": 345.931,
+      "max": 345.931,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 611.814,
+      "min": 611.814,
+      "max": 611.814,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 86.2818,
+      "min": 86.2818,
+      "max": 86.2818,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 26.6408,
+      "min": 26.6408,
+      "max": 26.6408,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 102.446,
+      "min": 102.446,
+      "max": 102.446,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 34.070963000000006,
+      "min": 34.070963000000006,
+      "max": 34.070963000000006,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 34.630613,
+      "min": 34.630613,
+      "max": 34.630613,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 23.414919,
+      "min": 23.414919,
+      "max": 23.414919,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 38.9556,
+      "min": 38.9556,
+      "max": 38.9556,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_submitted": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_resident": {
+      "n": 1,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": null
+    },
+    "kv_late": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_unused": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    }
+  },
+  "v262_repeat_20261226_075443": {
+    "setup_ms": {
+      "n": 1,
+      "median": 169.478,
+      "min": 169.478,
+      "max": 169.478,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 0.8809,
+      "min": 0.8809,
+      "max": 0.8809,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 22.7801,
+      "min": 22.7801,
+      "max": 22.7801,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 691.663,
+      "min": 691.663,
+      "max": 691.663,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 2.9609795521807585,
+      "min": 2.9609795521807585,
+      "max": 2.9609795521807585,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 691.663,
+      "min": 691.663,
+      "max": 691.663,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 13.5753,
+      "min": 13.5753,
+      "max": 13.5753,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 2.283559111032537,
+      "min": 2.283559111032537,
+      "max": 2.283559111032537,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 435.826,
+      "min": 435.826,
+      "max": 435.826,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 484.497,
+      "min": 484.497,
+      "max": 484.497,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 705.8197463999968,
+      "min": 705.8197463999968,
+      "max": 705.8197463999968,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 133.2242944317315,
+      "min": 133.2242944317315,
+      "max": 133.2242944317315,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 36.940122044241036,
+      "min": 36.940122044241036,
+      "max": 36.940122044241036,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 15.969886727688786,
+      "min": 15.969886727688786,
+      "max": 15.969886727688786,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 79.9599542334096,
+      "min": 79.9599542334096,
+      "max": 79.9599542334096,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 82,
+      "min": 82,
+      "max": 82,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 29548032,
+      "min": 29548032,
+      "max": 29548032,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.2289352416992188,
+      "min": 1.2289352416992188,
+      "max": 1.2289352416992188,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 1.6098899841308594,
+      "min": 1.6098899841308594,
+      "max": 1.6098899841308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 16.993610382080078,
+      "min": 16.993610382080078,
+      "max": 16.993610382080078,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 0.9918937683105469,
+      "min": 0.9918937683105469,
+      "max": 0.9918937683105469,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 877652.0,
+      "min": 877652.0,
+      "max": 877652.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 1517356.0,
+      "min": 1517356.0,
+      "max": 1517356.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 36.6451,
+      "min": 36.6451,
+      "max": 36.6451,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 640065.0,
+      "min": 640065.0,
+      "max": 640065.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 1427821719552.0,
+      "min": 1427821719552.0,
+      "max": 1427821719552.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 493879296,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 1436907386112.0,
+      "min": 1436907386112.0,
+      "max": 1436907386112.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 8668839936,
+      "min": 8668839936,
+      "max": 8668839936,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 3220896.0,
+      "min": 3220896.0,
+      "max": 3220896.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 3193344.0,
+      "min": 3193344.0,
+      "max": 3193344.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 27552,
+      "min": 27552,
+      "max": 27552,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 1459217313792.0,
+      "min": 1459217313792.0,
+      "max": 1459217313792.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 321.007,
+      "min": 321.007,
+      "max": 321.007,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 572.922,
+      "min": 572.922,
+      "max": 572.922,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 84.5488,
+      "min": 84.5488,
+      "max": 84.5488,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 26.816599999999998,
+      "min": 26.816599999999998,
+      "max": 26.816599999999998,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 101.952,
+      "min": 101.952,
+      "max": 101.952,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 33.500904999999996,
+      "min": 33.500904999999996,
+      "max": 33.500904999999996,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 34.510895,
+      "min": 34.510895,
+      "max": 34.510895,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 23.612285,
+      "min": 23.612285,
+      "max": 23.612285,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 38.3789,
+      "min": 38.3789,
+      "max": 38.3789,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_submitted": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_resident": {
+      "n": 1,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": null
+    },
+    "kv_late": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_unused": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    }
+  },
+  "v262_repeat_20261226_080634": {
+    "setup_ms": {
+      "n": 1,
+      "median": 167.581,
+      "min": 167.581,
+      "max": 167.581,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 0.7329,
+      "min": 0.7329,
+      "max": 0.7329,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 22.8262,
+      "min": 22.8262,
+      "max": 22.8262,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 682.007,
+      "min": 682.007,
+      "max": 682.007,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 3.002901729747642,
+      "min": 3.002901729747642,
+      "max": 3.002901729747642,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 682.007,
+      "min": 682.007,
+      "max": 682.007,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 12.3234,
+      "min": 12.3234,
+      "max": 12.3234,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 2.515539542658682,
+      "min": 2.515539542658682,
+      "max": 2.515539542658682,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 401.953,
+      "min": 401.953,
+      "max": 401.953,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 431.38,
+      "min": 431.38,
+      "max": 431.38,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 694.8957830000145,
+      "min": 694.8957830000145,
+      "max": 694.8957830000145,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 133.32362509682414,
+      "min": 133.32362509682414,
+      "max": 133.32362509682414,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 36.84817970565453,
+      "min": 36.84817970565453,
+      "max": 36.84817970565453,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 16.196060805577073,
+      "min": 16.196060805577073,
+      "max": 16.196060805577073,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 80.12393493415956,
+      "min": 80.12393493415956,
+      "max": 80.12393493415956,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 83,
+      "min": 83,
+      "max": 83,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 45573120,
+      "min": 45573120,
+      "max": 45573120,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.2314605712890625,
+      "min": 1.2314605712890625,
+      "max": 1.2314605712890625,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 2.1704368591308594,
+      "min": 2.1704368591308594,
+      "max": 2.1704368591308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 17.127338409423828,
+      "min": 17.127338409423828,
+      "max": 17.127338409423828,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 1.4918746948242188,
+      "min": 1.4918746948242188,
+      "max": 1.4918746948242188,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 937368.0,
+      "min": 937368.0,
+      "max": 937368.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 1457640.0,
+      "min": 1457640.0,
+      "max": 1457640.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 39.138400000000004,
+      "min": 39.138400000000004,
+      "max": 39.138400000000004,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 676547.0,
+      "min": 676547.0,
+      "max": 676547.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 1383668232192.0,
+      "min": 1383668232192.0,
+      "max": 1383668232192.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 493879296,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 1392753898752.0,
+      "min": 1392753898752.0,
+      "max": 1392753898752.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 8668839936,
+      "min": 8668839936,
+      "max": 8668839936,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 3220896.0,
+      "min": 3220896.0,
+      "max": 3220896.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 3193344.0,
+      "min": 3193344.0,
+      "max": 3193344.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 27552,
+      "min": 27552,
+      "max": 27552,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 1414343208960.0,
+      "min": 1414343208960.0,
+      "max": 1414343208960.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 313.96,
+      "min": 313.96,
+      "max": 313.96,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 561.538,
+      "min": 561.538,
+      "max": 561.538,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 84.7288,
+      "min": 84.7288,
+      "max": 84.7288,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 26.908,
+      "min": 26.908,
+      "max": 26.908,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 102.317,
+      "min": 102.317,
+      "max": 102.317,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 33.507936,
+      "min": 33.507936,
+      "max": 33.507936,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 34.622983,
+      "min": 34.622983,
+      "max": 34.622983,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 23.715093,
+      "min": 23.715093,
+      "max": 23.715093,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 38.4339,
+      "min": 38.4339,
+      "max": 38.4339,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_submitted": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_resident": {
+      "n": 1,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": null
+    },
+    "kv_late": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_unused": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    }
+  },
+  "v262_repeat_20261226_081817": {
+    "setup_ms": {
+      "n": 1,
+      "median": 177.36,
+      "min": 177.36,
+      "max": 177.36,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 0.7721,
+      "min": 0.7721,
+      "max": 0.7721,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 21.7688,
+      "min": 21.7688,
+      "max": 21.7688,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 580.471,
+      "min": 580.471,
+      "max": 580.471,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 3.5281693659114755,
+      "min": 3.5281693659114755,
+      "max": 3.5281693659114755,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 580.471,
+      "min": 580.471,
+      "max": 580.471,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 9.21699,
+      "min": 9.21699,
+      "max": 9.21699,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 3.363353979986959,
+      "min": 3.363353979986959,
+      "max": 3.363353979986959,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 289.058,
+      "min": 289.058,
+      "max": 289.058,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 354.07,
+      "min": 354.07,
+      "max": 354.07,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 590.3733668000204,
+      "min": 590.3733668000204,
+      "max": 590.3733668000204,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 139.21439635535307,
+      "min": 139.21439635535307,
+      "max": 139.21439635535307,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 37.15489749430524,
+      "min": 37.15489749430524,
+      "max": 37.15489749430524,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 17.15070478359909,
+      "min": 17.15070478359909,
+      "max": 17.15070478359909,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 80.54259681093394,
+      "min": 80.54259681093394,
+      "max": 80.54259681093394,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 86,
+      "min": 86,
+      "max": 86,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 16495104,
+      "min": 16495104,
+      "max": 16495104,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.2352256774902344,
+      "min": 1.2352256774902344,
+      "max": 1.2352256774902344,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 3.4262962341308594,
+      "min": 3.4262962341308594,
+      "max": 3.4262962341308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 17.165531158447266,
+      "min": 17.165531158447266,
+      "max": 17.165531158447266,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 2.4917678833007812,
+      "min": 2.4917678833007812,
+      "max": 2.4917678833007812,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 1258583.0,
+      "min": 1258583.0,
+      "max": 1258583.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 1136425.0,
+      "min": 1136425.0,
+      "max": 1136425.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 52.55030000000001,
+      "min": 52.55030000000001,
+      "max": 52.55030000000001,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 575980.0,
+      "min": 575980.0,
+      "max": 575980.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 1059748098048.0,
+      "min": 1059748098048.0,
+      "max": 1059748098048.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 493879296,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 1068833764608.0,
+      "min": 1068833764608.0,
+      "max": 1068833764608.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 8668839936,
+      "min": 8668839936,
+      "max": 8668839936,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 3220896.0,
+      "min": 3220896.0,
+      "max": 3220896.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 3193344.0,
+      "min": 3193344.0,
+      "max": 3193344.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 27552,
+      "min": 27552,
+      "max": 27552,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 1082900791296.0,
+      "min": 1082900791296.0,
+      "max": 1082900791296.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 243.245,
+      "min": 243.245,
+      "max": 243.245,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 457.344,
+      "min": 457.344,
+      "max": 457.344,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 77.9701,
+      "min": 77.9701,
+      "max": 77.9701,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 27.3448,
+      "min": 27.3448,
+      "max": 27.3448,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 101.421,
+      "min": 101.421,
+      "max": 101.421,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 32.261314,
+      "min": 32.261314,
+      "max": 32.261314,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 34.75833,
+      "min": 34.75833,
+      "max": 34.75833,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 23.974735,
+      "min": 23.974735,
+      "max": 23.974735,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 37.1536,
+      "min": 37.1536,
+      "max": 37.1536,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_submitted": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_resident": {
+      "n": 1,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": null
+    },
+    "kv_late": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_unused": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    }
+  },
+  "v262_repeat_20261226_082840": {
+    "setup_ms": {
+      "n": 10,
+      "median": 176.75900000000001,
+      "min": 159.606,
+      "max": 191.477,
+      "sd": 9.25056091332364
+    },
+    "map_ms": {
+      "n": 10,
+      "median": 0.8089999999999999,
+      "min": 0.7483,
+      "max": 1.1174,
+      "sd": 0.12282647922984684
+    },
+    "metadata_ms": {
+      "n": 10,
+      "median": 25.9464,
+      "min": 22.1552,
+      "max": 33.6869,
+      "sd": 3.098370439153818
+    },
+    "prefill_s": {
+      "n": 10,
+      "median": 583.3585,
+      "min": 577.091,
+      "max": 586.454,
+      "sd": 2.888182983199708
+    },
+    "prefill_tps": {
+      "n": 10,
+      "median": 3.510705980880508,
+      "min": 3.4921750043481676,
+      "max": 3.5488337194653874,
+      "sd": 0.017502772219705625
+    },
+    "ttft_s": {
+      "n": 10,
+      "median": 583.3585,
+      "min": 577.092,
+      "max": 586.454,
+      "sd": 2.887976346471301
+    },
+    "decode_s": {
+      "n": 10,
+      "median": 9.139,
+      "min": 8.96103,
+      "max": 9.2705,
+      "sd": 0.10034189521054761
+    },
+    "decode_tps": {
+      "n": 10,
+      "median": 3.392056924599289,
+      "min": 3.343940456286069,
+      "max": 3.4594237492788222,
+      "sd": 0.03750171922245395
+    },
+    "interval_ms": {
+      "n": 10,
+      "median": 282.462,
+      "min": 276.024,
+      "max": 293.449,
+      "sd": 4.546756232011274
+    },
+    "p95_ms": {
+      "n": 10,
+      "median": 344.4835,
+      "min": 340.336,
+      "max": 355.476,
+      "sd": 4.949161034402131
+    },
+    "wall_s": {
+      "n": 10,
+      "median": 593.1600457499881,
+      "min": 586.7481584999769,
+      "max": 596.2863769000105,
+      "sd": 2.9686966317263392
+    },
+    "cpu_percent": {
+      "n": 10,
+      "median": 139.09973369331516,
+      "min": 138.2601174345077,
+      "max": 139.6288267644363,
+      "sd": 0.4228361361195232
+    },
+    "gpu_percent": {
+      "n": 10,
+      "median": 36.93555666680809,
+      "min": 36.86675700090334,
+      "max": 37.047122791119165,
+      "sd": 0.052251808244140344
+    },
+    "gpu_w": {
+      "n": 10,
+      "median": 17.539837281811455,
+      "min": 17.427725215029426,
+      "max": 17.807143380668805,
+      "sd": 0.12461416639898074
+    },
+    "temp_c": {
+      "n": 10,
+      "median": 81.2038328080205,
+      "min": 80.94431869624265,
+      "max": 81.43609711406322,
+      "sd": 0.17128024666866568
+    },
+    "max_temp_c": {
+      "n": 10,
+      "median": 86.0,
+      "min": 86,
+      "max": 87,
+      "sd": 0.48304589153964794
+    },
+    "all_disks_read_bytes": {
+      "n": 10,
+      "median": 7721216.0,
+      "min": 1701888,
+      "max": 74161152,
+      "sd": 22129132.559959996
+    },
+    "rss_gib": {
+      "n": 10,
+      "median": 1.2358016967773438,
+      "min": 1.2340812683105469,
+      "max": 1.2371940612792969,
+      "sd": 0.0009116887932303461
+    },
+    "device_gib": {
+      "n": 10,
+      "median": 3.4262962341308594,
+      "min": 3.4262962341308594,
+      "max": 3.4335861206054688,
+      "sd": 0.002305264514382085
+    },
+    "system_gib": {
+      "n": 10,
+      "median": 17.188432693481445,
+      "min": 17.131698608398438,
+      "max": 17.220016479492188,
+      "sd": 0.026386270894869595
+    },
+    "cache_gib": {
+      "n": 10,
+      "median": 2.4917678833007812,
+      "min": 2.4917678833007812,
+      "max": 2.4917678833007812,
+      "sd": 0.0
+    },
+    "hits": {
+      "n": 10,
+      "median": 1258583.0,
+      "min": 1258583.0,
+      "max": 1258583.0,
+      "sd": 0.0
+    },
+    "misses": {
+      "n": 10,
+      "median": 1136425.0,
+      "min": 1136425.0,
+      "max": 1136425.0,
+      "sd": 0.0
+    },
+    "hit_percent": {
+      "n": 10,
+      "median": 52.55030000000001,
+      "min": 52.55030000000001,
+      "max": 52.55030000000001,
+      "sd": 0.0
+    },
+    "evictions": {
+      "n": 10,
+      "median": 575980.0,
+      "min": 575980.0,
+      "max": 575980.0,
+      "sd": 0.0
+    },
+    "weight_h2d": {
+      "n": 10,
+      "median": 1059748098048.0,
+      "min": 1059748098048.0,
+      "max": 1059748098048.0,
+      "sd": 0.0
+    },
+    "kv_h2d": {
+      "n": 10,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": 0.0
+    },
+    "kv_d2h": {
+      "n": 10,
+      "median": 493879296.0,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": 0.0
+    },
+    "h2d": {
+      "n": 10,
+      "median": 1068833764608.0,
+      "min": 1068833764608.0,
+      "max": 1068833764608.0,
+      "sd": 0.0
+    },
+    "d2h": {
+      "n": 10,
+      "median": 8668839936.0,
+      "min": 8668839936,
+      "max": 8668839936,
+      "sd": 0.0
+    },
+    "kernels": {
+      "n": 10,
+      "median": 3220896.0,
+      "min": 3220896.0,
+      "max": 3220896.0,
+      "sd": 0.0
+    },
+    "expert_kernels": {
+      "n": 10,
+      "median": 3193344.0,
+      "min": 3193344.0,
+      "max": 3193344.0,
+      "sd": 0.0
+    },
+    "attention_kernels": {
+      "n": 10,
+      "median": 27552.0,
+      "min": 27552,
+      "max": 27552,
+      "sd": 0.0
+    },
+    "logical_weight_bytes": {
+      "n": 10,
+      "median": 1082900791296.0,
+      "min": 1082900791296.0,
+      "max": 1082900791296.0,
+      "sd": 0.0
+    },
+    "weight_wait_s": {
+      "n": 10,
+      "median": 244.8725,
+      "min": 241.306,
+      "max": 246.786,
+      "sd": 1.617984466344881
+    },
+    "expert_s": {
+      "n": 10,
+      "median": 459.62350000000004,
+      "min": 453.08,
+      "max": 462.276,
+      "sd": 2.9150690653148446
+    },
+    "download_s": {
+      "n": 10,
+      "median": 77.89425,
+      "min": 77.0626,
+      "max": 78.3407,
+      "sd": 0.42169035256268944
+    },
+    "router_s": {
+      "n": 10,
+      "median": 27.609,
+      "min": 27.1455,
+      "max": 27.7989,
+      "sd": 0.22005717842819345
+    },
+    "attention_s": {
+      "n": 10,
+      "median": 101.7,
+      "min": 101.456,
+      "max": 102.304,
+      "sd": 0.30429519658822585
+    },
+    "attn_kernel_s": {
+      "n": 10,
+      "median": 32.353654,
+      "min": 31.971040000000002,
+      "max": 32.515288,
+      "sd": 0.18264070594524473
+    },
+    "attn_qkv_s": {
+      "n": 10,
+      "median": 34.791167,
+      "min": 34.708268,
+      "max": 35.805968,
+      "sd": 0.4356974029889837
+    },
+    "attn_out_s": {
+      "n": 10,
+      "median": 24.019375,
+      "min": 23.934894,
+      "max": 24.178687,
+      "sd": 0.07199791374979009
+    },
+    "kv_attention_s": {
+      "n": 10,
+      "median": 37.297149999999995,
+      "min": 36.9295,
+      "max": 37.4371,
+      "sd": 0.16821251935176024
+    },
+    "kv_hits": {
+      "n": 10,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": 0.0
+    },
+    "kv_lookups": {
+      "n": 10,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": 0.0
+    },
+    "kv_vram": {
+      "n": 10,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": 0.0
+    },
+    "kv_ram": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_ssd": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_reads": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_evictions": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_submitted": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_resident": {
+      "n": 10,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": 0.0
+    },
+    "kv_late": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    },
+    "kv_unused": {
+      "n": 10,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": 0.0
+    }
+  },
+  "v262_resident": {
+    "setup_ms": {
+      "n": 1,
+      "median": 196.741,
+      "min": 196.741,
+      "max": 196.741,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 0.7968,
+      "min": 0.7968,
+      "max": 0.7968,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 23.6355,
+      "min": 23.6355,
+      "max": 23.6355,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 74.822,
+      "min": 74.822,
+      "max": 74.822,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 27.3716286653658,
+      "min": 27.3716286653658,
+      "max": 27.3716286653658,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 74.8221,
+      "min": 74.8221,
+      "max": 74.8221,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 7.89822,
+      "min": 7.89822,
+      "max": 7.89822,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 3.9249349853511295,
+      "min": 3.9249349853511295,
+      "max": 3.9249349853511295,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 254.089,
+      "min": 254.089,
+      "max": 254.089,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 280.095,
+      "min": 280.095,
+      "max": 280.095,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 83.46405320000486,
+      "min": 83.46405320000486,
+      "max": 83.46405320000486,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 138.53865814696485,
+      "min": 138.53865814696485,
+      "max": 138.53865814696485,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 64.629392971246,
+      "min": 64.629392971246,
+      "max": 64.629392971246,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 34.174581469648565,
+      "min": 34.174581469648565,
+      "max": 34.174581469648565,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 86.45686900958466,
+      "min": 86.45686900958466,
+      "max": 86.45686900958466,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 89,
+      "min": 89,
+      "max": 89,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 4672000,
+      "min": 4672000,
+      "max": 4672000,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.216278076171875,
+      "min": 1.216278076171875,
+      "max": 1.216278076171875,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 3.4243431091308594,
+      "min": 3.4243431091308594,
+      "max": 3.4243431091308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 16.612380981445312,
+      "min": 16.612380981445312,
+      "max": 16.612380981445312,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 2.4919395446777344,
+      "min": 2.4919395446777344,
+      "max": 2.4919395446777344,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 34284.0,
+      "min": 34284.0,
+      "max": 34284.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 13470.0,
+      "min": 13470.0,
+      "max": 13470.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 71.7929,
+      "min": 71.7929,
+      "max": 71.7929,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 12979003392.0,
+      "min": 12979003392.0,
+      "max": 12979003392.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 493879296,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 26607297792.0,
+      "min": 26607297792.0,
+      "max": 26607297792.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 11487412224.0,
+      "min": 11487412224.0,
+      "max": 11487412224.0,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 92376.0,
+      "min": 92376.0,
+      "max": 92376.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 63672.0,
+      "min": 63672.0,
+      "max": 63672.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 27552,
+      "min": 27552,
+      "max": 27552,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 13046796288.0,
+      "min": 13046796288.0,
+      "max": 13046796288.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 4.13265,
+      "min": 4.13265,
+      "max": 4.13265,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 25.240599999999997,
+      "min": 25.240599999999997,
+      "max": 25.240599999999997,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 13.9052,
+      "min": 13.9052,
+      "max": 13.9052,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 6.11771,
+      "min": 6.11771,
+      "max": 6.11771,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 49.6042,
+      "min": 49.6042,
+      "max": 49.6042,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 28.950178,
+      "min": 28.950178,
+      "max": 28.950178,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 6.210963,
+      "min": 6.210963,
+      "max": 6.210963,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 4.6395897,
+      "min": 4.6395897,
+      "max": 4.6395897,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 32.902699999999996,
+      "min": 32.902699999999996,
+      "max": 32.902699999999996,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_submitted": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_resident": {
+      "n": 1,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": null
+    },
+    "kv_late": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_unused": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "decode_profile.router_ms": {
+      "n": 1,
+      "median": 506.238,
+      "min": 506.238,
+      "max": 506.238,
+      "sd": null
+    },
+    "decode_profile.expert_ms": {
+      "n": 1,
+      "median": 3086.66,
+      "min": 3086.66,
+      "max": 3086.66,
+      "sd": null
+    },
+    "decode_profile.download_ms": {
+      "n": 1,
+      "median": 436.818,
+      "min": 436.818,
+      "max": 436.818,
+      "sd": null
+    },
+    "decode_profile.attention_ms": {
+      "n": 1,
+      "median": 3512.28,
+      "min": 3512.28,
+      "max": 3512.28,
+      "sd": null
+    },
+    "decode_profile.kv_ms": {
+      "n": 1,
+      "median": 2145.86,
+      "min": 2145.86,
+      "max": 2145.86,
+      "sd": null
+    },
+    "expert_prefill.rows": {
+      "n": 1,
+      "median": 786432.0,
+      "min": 786432.0,
+      "max": 786432.0,
+      "sd": null
+    },
+    "expert_prefill.batches": {
+      "n": 1,
+      "median": 4014.0,
+      "min": 4014.0,
+      "max": 4014.0,
+      "sd": null
+    },
+    "expert_prefill.preferred": {
+      "n": 1,
+      "median": 2808.0,
+      "min": 2808.0,
+      "max": 2808.0,
+      "sd": null
+    },
+    "expert_prefill.max_batch": {
+      "n": 1,
+      "median": 512.0,
+      "min": 512.0,
+      "max": 512.0,
+      "sd": null
+    },
+    "expert_prefill.hits": {
+      "n": 1,
+      "median": 2454.0,
+      "min": 2454.0,
+      "max": 2454.0,
+      "sd": null
+    },
+    "expert_prefill.misses": {
+      "n": 1,
+      "median": 9588.0,
+      "min": 9588.0,
+      "max": 9588.0,
+      "sd": null
+    },
+    "expert_prefill.evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "expert_prefill.h2d": {
+      "n": 1,
+      "median": 9127194624.0,
+      "min": 9127194624.0,
+      "max": 9127194624.0,
+      "sd": null
+    },
+    "expert_prefill.kernels": {
+      "n": 1,
+      "median": 16056.0,
+      "min": 16056.0,
+      "max": 16056.0,
+      "sd": null
+    },
+    "expert_decode.rows": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.batches": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.hits": {
+      "n": 1,
+      "median": 31830.0,
+      "min": 31830.0,
+      "max": 31830.0,
+      "sd": null
+    },
+    "expert_decode.misses": {
+      "n": 1,
+      "median": 3882.0,
+      "min": 3882.0,
+      "max": 3882.0,
+      "sd": null
+    },
+    "expert_decode.evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "expert_decode.h2d": {
+      "n": 1,
+      "median": 3851808768.0,
+      "min": 3851808768.0,
+      "max": 3851808768.0,
+      "sd": null
+    },
+    "expert_decode.kernels": {
+      "n": 1,
+      "median": 47616.0,
+      "min": 47616.0,
+      "max": 47616.0,
+      "sd": null
+    }
+  },
+  "v262_shared": {
+    "setup_ms": {
+      "n": 1,
+      "median": 212.736,
+      "min": 212.736,
+      "max": 212.736,
+      "sd": null
+    },
+    "map_ms": {
+      "n": 1,
+      "median": 1.0562,
+      "min": 1.0562,
+      "max": 1.0562,
+      "sd": null
+    },
+    "metadata_ms": {
+      "n": 1,
+      "median": 30.1821,
+      "min": 30.1821,
+      "max": 30.1821,
+      "sd": null
+    },
+    "prefill_s": {
+      "n": 1,
+      "median": 55.1582,
+      "min": 55.1582,
+      "max": 55.1582,
+      "sd": null
+    },
+    "prefill_tps": {
+      "n": 1,
+      "median": 37.12956550431305,
+      "min": 37.12956550431305,
+      "max": 37.12956550431305,
+      "sd": null
+    },
+    "ttft_s": {
+      "n": 1,
+      "median": 55.1583,
+      "min": 55.1583,
+      "max": 55.1583,
+      "sd": null
+    },
+    "decode_s": {
+      "n": 1,
+      "median": 6.83038,
+      "min": 6.83038,
+      "max": 6.83038,
+      "sd": null
+    },
+    "decode_tps": {
+      "n": 1,
+      "median": 4.5385469036861785,
+      "min": 4.5385469036861785,
+      "max": 4.5385469036861785,
+      "sd": null
+    },
+    "interval_ms": {
+      "n": 1,
+      "median": 217.443,
+      "min": 217.443,
+      "max": 217.443,
+      "sd": null
+    },
+    "p95_ms": {
+      "n": 1,
+      "median": 281.232,
+      "min": 281.232,
+      "max": 281.232,
+      "sd": null
+    },
+    "wall_s": {
+      "n": 1,
+      "median": 62.76218079999671,
+      "min": 62.76218079999671,
+      "max": 62.76218079999671,
+      "sd": null
+    },
+    "cpu_percent": {
+      "n": 1,
+      "median": 150.38510638297873,
+      "min": 150.38510638297873,
+      "max": 150.38510638297873,
+      "sd": null
+    },
+    "gpu_percent": {
+      "n": 1,
+      "median": 54.71063829787234,
+      "min": 54.71063829787234,
+      "max": 54.71063829787234,
+      "sd": null
+    },
+    "gpu_w": {
+      "n": 1,
+      "median": 34.3286,
+      "min": 34.3286,
+      "max": 34.3286,
+      "sd": null
+    },
+    "temp_c": {
+      "n": 1,
+      "median": 86.25531914893617,
+      "min": 86.25531914893617,
+      "max": 86.25531914893617,
+      "sd": null
+    },
+    "max_temp_c": {
+      "n": 1,
+      "median": 89,
+      "min": 89,
+      "max": 89,
+      "sd": null
+    },
+    "all_disks_read_bytes": {
+      "n": 1,
+      "median": 6915584,
+      "min": 6915584,
+      "max": 6915584,
+      "sd": null
+    },
+    "rss_gib": {
+      "n": 1,
+      "median": 1.2130889892578125,
+      "min": 1.2130889892578125,
+      "max": 1.2130889892578125,
+      "sd": null
+    },
+    "device_gib": {
+      "n": 1,
+      "median": 3.4243431091308594,
+      "min": 3.4243431091308594,
+      "max": 3.4243431091308594,
+      "sd": null
+    },
+    "system_gib": {
+      "n": 1,
+      "median": 16.631515502929688,
+      "min": 16.631515502929688,
+      "max": 16.631515502929688,
+      "sd": null
+    },
+    "cache_gib": {
+      "n": 1,
+      "median": 2.4919395446777344,
+      "min": 2.4919395446777344,
+      "max": 2.4919395446777344,
+      "sd": null
+    },
+    "hits": {
+      "n": 1,
+      "median": 34284.0,
+      "min": 34284.0,
+      "max": 34284.0,
+      "sd": null
+    },
+    "misses": {
+      "n": 1,
+      "median": 13470.0,
+      "min": 13470.0,
+      "max": 13470.0,
+      "sd": null
+    },
+    "hit_percent": {
+      "n": 1,
+      "median": 71.7929,
+      "min": 71.7929,
+      "max": 71.7929,
+      "sd": null
+    },
+    "evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "weight_h2d": {
+      "n": 1,
+      "median": 12979003392.0,
+      "min": 12979003392.0,
+      "max": 12979003392.0,
+      "sd": null
+    },
+    "kv_h2d": {
+      "n": 1,
+      "median": 902823936.0,
+      "min": 902823936.0,
+      "max": 902823936.0,
+      "sd": null
+    },
+    "kv_d2h": {
+      "n": 1,
+      "median": 493879296,
+      "min": 493879296,
+      "max": 493879296,
+      "sd": null
+    },
+    "h2d": {
+      "n": 1,
+      "median": 26607297792.0,
+      "min": 26607297792.0,
+      "max": 26607297792.0,
+      "sd": null
+    },
+    "d2h": {
+      "n": 1,
+      "median": 11487412224.0,
+      "min": 11487412224.0,
+      "max": 11487412224.0,
+      "sd": null
+    },
+    "kernels": {
+      "n": 1,
+      "median": 92376.0,
+      "min": 92376.0,
+      "max": 92376.0,
+      "sd": null
+    },
+    "expert_kernels": {
+      "n": 1,
+      "median": 63672.0,
+      "min": 63672.0,
+      "max": 63672.0,
+      "sd": null
+    },
+    "attention_kernels": {
+      "n": 1,
+      "median": 27552,
+      "min": 27552,
+      "max": 27552,
+      "sd": null
+    },
+    "logical_weight_bytes": {
+      "n": 1,
+      "median": 13046796288.0,
+      "min": 13046796288.0,
+      "max": 13046796288.0,
+      "sd": null
+    },
+    "weight_wait_s": {
+      "n": 1,
+      "median": 4.19883,
+      "min": 4.19883,
+      "max": 4.19883,
+      "sd": null
+    },
+    "expert_s": {
+      "n": 1,
+      "median": 25.2532,
+      "min": 25.2532,
+      "max": 25.2532,
+      "sd": null
+    },
+    "download_s": {
+      "n": 1,
+      "median": 13.7789,
+      "min": 13.7789,
+      "max": 13.7789,
+      "sd": null
+    },
+    "router_s": {
+      "n": 1,
+      "median": 6.0294300000000005,
+      "min": 6.0294300000000005,
+      "max": 6.0294300000000005,
+      "sd": null
+    },
+    "attention_s": {
+      "n": 1,
+      "median": 28.921,
+      "min": 28.921,
+      "max": 28.921,
+      "sd": null
+    },
+    "attn_kernel_s": {
+      "n": 1,
+      "median": 8.547246,
+      "min": 8.547246,
+      "max": 8.547246,
+      "sd": null
+    },
+    "attn_qkv_s": {
+      "n": 1,
+      "median": 6.210653000000001,
+      "min": 6.210653000000001,
+      "max": 6.210653000000001,
+      "sd": null
+    },
+    "attn_out_s": {
+      "n": 1,
+      "median": 4.5586259,
+      "min": 4.5586259,
+      "max": 4.5586259,
+      "sd": null
+    },
+    "kv_attention_s": {
+      "n": 1,
+      "median": 12.1693,
+      "min": 12.1693,
+      "max": 12.1693,
+      "sd": null
+    },
+    "kv_hits": {
+      "n": 1,
+      "median": 971472.0,
+      "min": 971472.0,
+      "max": 971472.0,
+      "sd": null
+    },
+    "kv_lookups": {
+      "n": 1,
+      "median": 985248.0,
+      "min": 985248.0,
+      "max": 985248.0,
+      "sd": null
+    },
+    "kv_vram": {
+      "n": 1,
+      "median": 408944640.0,
+      "min": 408944640.0,
+      "max": 408944640.0,
+      "sd": null
+    },
+    "kv_ram": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_ssd": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_reads": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_submitted": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_resident": {
+      "n": 1,
+      "median": 45632.0,
+      "min": 45632.0,
+      "max": 45632.0,
+      "sd": null
+    },
+    "kv_late": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "kv_unused": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "decode_profile.router_ms": {
+      "n": 1,
+      "median": 503.03,
+      "min": 503.03,
+      "max": 503.03,
+      "sd": null
+    },
+    "decode_profile.expert_ms": {
+      "n": 1,
+      "median": 3281.2,
+      "min": 3281.2,
+      "max": 3281.2,
+      "sd": null
+    },
+    "decode_profile.download_ms": {
+      "n": 1,
+      "median": 667.339,
+      "min": 667.339,
+      "max": 667.339,
+      "sd": null
+    },
+    "decode_profile.attention_ms": {
+      "n": 1,
+      "median": 2254.32,
+      "min": 2254.32,
+      "max": 2254.32,
+      "sd": null
+    },
+    "decode_profile.kv_ms": {
+      "n": 1,
+      "median": 956.59,
+      "min": 956.59,
+      "max": 956.59,
+      "sd": null
+    },
+    "expert_prefill.rows": {
+      "n": 1,
+      "median": 786432.0,
+      "min": 786432.0,
+      "max": 786432.0,
+      "sd": null
+    },
+    "expert_prefill.batches": {
+      "n": 1,
+      "median": 4014.0,
+      "min": 4014.0,
+      "max": 4014.0,
+      "sd": null
+    },
+    "expert_prefill.preferred": {
+      "n": 1,
+      "median": 2808.0,
+      "min": 2808.0,
+      "max": 2808.0,
+      "sd": null
+    },
+    "expert_prefill.max_batch": {
+      "n": 1,
+      "median": 512.0,
+      "min": 512.0,
+      "max": 512.0,
+      "sd": null
+    },
+    "expert_prefill.hits": {
+      "n": 1,
+      "median": 2454.0,
+      "min": 2454.0,
+      "max": 2454.0,
+      "sd": null
+    },
+    "expert_prefill.misses": {
+      "n": 1,
+      "median": 9588.0,
+      "min": 9588.0,
+      "max": 9588.0,
+      "sd": null
+    },
+    "expert_prefill.evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "expert_prefill.h2d": {
+      "n": 1,
+      "median": 9127194624.0,
+      "min": 9127194624.0,
+      "max": 9127194624.0,
+      "sd": null
+    },
+    "expert_prefill.kernels": {
+      "n": 1,
+      "median": 16056.0,
+      "min": 16056.0,
+      "max": 16056.0,
+      "sd": null
+    },
+    "expert_decode.rows": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.batches": {
+      "n": 1,
+      "median": 11904.0,
+      "min": 11904.0,
+      "max": 11904.0,
+      "sd": null
+    },
+    "expert_decode.hits": {
+      "n": 1,
+      "median": 31830.0,
+      "min": 31830.0,
+      "max": 31830.0,
+      "sd": null
+    },
+    "expert_decode.misses": {
+      "n": 1,
+      "median": 3882.0,
+      "min": 3882.0,
+      "max": 3882.0,
+      "sd": null
+    },
+    "expert_decode.evictions": {
+      "n": 1,
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "sd": null
+    },
+    "expert_decode.h2d": {
+      "n": 1,
+      "median": 3851808768.0,
+      "min": 3851808768.0,
+      "max": 3851808768.0,
+      "sd": null
+    },
+    "expert_decode.kernels": {
+      "n": 1,
+      "median": 47616.0,
+      "min": 47616.0,
+      "max": 47616.0,
+      "sd": null
+    }
+  }
+}

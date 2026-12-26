@@ -1,0 +1,48 @@
+      Start  1: test_kv_block_manager
+ 1/22 Test  #1: test_kv_block_manager ............   Passed    0.02 sec
+      Start  2: test_ssd_backend
+ 2/22 Test  #2: test_ssd_backend .................   Passed    0.02 sec
+      Start  3: test_memory_tier_manager
+ 3/22 Test  #3: test_memory_tier_manager .........   Passed    0.02 sec
+      Start  4: test_eviction_manager
+ 4/22 Test  #4: test_eviction_manager ............   Passed    0.02 sec
+      Start  5: test_async_io
+ 5/22 Test  #5: test_async_io ....................   Passed    0.02 sec
+      Start  6: test_selection
+ 6/22 Test  #6: test_selection ...................   Passed    0.01 sec
+      Start  7: test_prefetch_engine
+ 7/22 Test  #7: test_prefetch_engine .............   Passed    0.10 sec
+      Start  8: test_kv_cache_storage
+ 8/22 Test  #8: test_kv_cache_storage ............   Passed    0.01 sec
+      Start  9: test_predictive_kv
+ 9/22 Test  #9: test_predictive_kv ...............   Passed    0.07 sec
+      Start 10: test_flash_kv_cache_storage
+10/22 Test #10: test_flash_kv_cache_storage ......   Passed    0.04 sec
+      Start 11: test_architecture_framework
+11/22 Test #11: test_architecture_framework ......   Passed    0.02 sec
+      Start 12: test_moe_router
+12/22 Test #12: test_moe_router ..................   Passed    0.01 sec
+      Start 13: test_moe_dispatcher
+13/22 Test #13: test_moe_dispatcher ..............   Passed    0.01 sec
+      Start 14: test_moe_expert_cpu
+14/22 Test #14: test_moe_expert_cpu ..............   Passed    0.01 sec
+      Start 15: test_moe_vram_cache
+15/22 Test #15: test_moe_vram_cache ..............   Passed    0.01 sec
+      Start 16: test_agent_tools
+16/22 Test #16: test_agent_tools .................   Passed    0.01 sec
+      Start 17: test_weight_stream
+17/22 Test #17: test_weight_stream ...............   Passed    0.01 sec
+      Start 18: test_flash_weight
+18/22 Test #18: test_flash_weight ................   Passed    0.01 sec
+      Start 19: reject_removed_runtime
+19/22 Test #19: reject_removed_runtime ...........   Passed    0.02 sec
+      Start 20: native_hybrid
+20/22 Test #20: native_hybrid ....................   Passed    1.84 sec
+      Start 21: native_reference
+21/22 Test #21: native_reference .................   Passed    0.51 sec
+      Start 22: native_packed
+22/22 Test #22: native_packed ....................   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 22
+
+Total Test time (real) =   2.83 sec

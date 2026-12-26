@@ -1,6 +1,7 @@
 #include "../storage/bhrama_flash_kv/async_io.hpp"
 
 #include <cassert>
+#include <atomic>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -48,13 +49,28 @@ int main() {
 
         uint64_t r1 = io.submit_read(1, expected.size(), IOPriority::HIGH);
         assert(r1 != 0);
-        auto rres = io.wait(r1);
+        auto rres = io.wait(r1,true);
         assert(rres.status == IORequestStatus::COMPLETED && rres.data == expected);
+        std::vector<uint8_t> direct_buffer(expected.size());
+        std::atomic<bool> notified=false;
+        uint64_t direct_id=io.submit_read_into(1,direct_buffer.data(),direct_buffer.size(),IOPriority::HIGH,
+            [&](bool ok,size_t size,double start,double end){
+                assert(ok && size==expected.size() && start<=end);
+                notified.store(true,std::memory_order_release);
+            });
+        assert(direct_id);
+        auto direct_result=io.wait(direct_id,true);
+        assert(direct_result.status==IORequestStatus::COMPLETED &&
+               direct_result.data.empty() && direct_result.bytes_transferred==expected.size());
+        assert(direct_result.queued_at<=direct_result.worker_start &&
+               direct_result.worker_start<=direct_result.read_start &&
+               direct_result.read_start<=direct_result.read_end && direct_buffer==expected);
+        assert(notified.load(std::memory_order_acquire));
 
         // 4 & 5. Multiple concurrent writes and concurrent reads
         std::vector<uint64_t> wids;
         for (uint64_t id = 10; id < 20; ++id) {
-            std::vector<uint8_t> buf(2048, static_cast<uint8_t>(id));
+            std::vector<uint8_t> buf(1 << 20, static_cast<uint8_t>(id));
             uint64_t wid = io.submit_write(make_meta(id, buf.size()), buf.data(), buf.size(), IOPriority::LOW);
             assert(wid != 0);
             wids.push_back(wid);
@@ -65,15 +81,16 @@ int main() {
 
         std::vector<uint64_t> rids;
         for (uint64_t id = 10; id < 20; ++id) {
-            uint64_t rid = io.submit_read(id, 2048, IOPriority::HIGH);
+            uint64_t rid = io.submit_read(id, 1 << 20, IOPriority::HIGH);
             assert(rid != 0);
             rids.push_back(rid);
         }
         for (size_t i = 0; i < rids.size(); ++i) {
             auto res = io.wait(rids[i]);
-            assert(res.status == IORequestStatus::COMPLETED && res.data.size() == 2048);
+            assert(res.status == IORequestStatus::COMPLETED && res.data.size() == (1 << 20));
             assert(res.data[0] == static_cast<uint8_t>(10 + i));
         }
+        assert(ssd.reads().peak_concurrent >= 2);
 
         // 13. Duplicate writes to the same block_id (serialized safely)
         std::vector<uint8_t> d1(1024, 0xAA), d2(1024, 0xBB);

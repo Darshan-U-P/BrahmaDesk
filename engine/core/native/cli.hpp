@@ -3,20 +3,40 @@
 namespace bhrama::native {
 inline int run(int argc, char **argv) {
     try {
-        S path, prompt, image, projector, ids;
-        bool trace = false, streaming = false, reference=false, explicit_vram=false;
+        S path, prompt, image, projector, ids, archive;
+        bool trace = false, streaming = false, reference=false, explicit_vram=false, group_experts=false;
         StreamOptions opts;
         flash_kv::BhramaFlashKVConfig kvconfig;
-        bool prefetch=true, bench=false;
+        bool prefetch=true, bench=false, batch_prefill_attention=false, batch_prefill_output_projection=false;
+        bool cuda_projections=false, parallel_router=false;
         int mtp = 1;
         int count = 32, threads = 6;
         for (int i = 2; i < argc; ++i) {
             S arg = argv[i];
             if(arg=="--reference-prefill"){ reference=true;continue; }
+            if(arg=="--group-prefill-experts"){ group_experts=true;continue; }
+            if(arg=="--cuda-prefill-projections"){ cuda_projections=true;continue; }
+            if(arg=="--parallel-prefill-router"){ parallel_router=true;continue; }
+            if(arg=="--prompt-expert-residency"){ opts.prompt_residency=true;continue; }
+            if(arg=="--shared-attention-softmax"){ kvconfig.shared_softmax=true;continue; }
             if(arg=="--expert-vram-mb")explicit_vram=true;
             if(arg=="--profile-weights"){ opts.profile=true; continue; }
+            if(arg=="--kv-timeline"){kvconfig.lookahead.trace=true;continue;}
             if (arg == "--bench-flash") {
                 bench=true;
+                continue;
+            }
+            if (arg == "--batch-prefill-attention") {
+                batch_prefill_attention=true;
+                continue;
+            }
+            if (arg == "--fused-moe-gate-up") {
+                opts.fused_moe_gate_up=true;
+                streaming=true;
+                continue;
+            }
+            if (arg == "--batch-prefill-output-projection") {
+                batch_prefill_output_projection=true;
                 continue;
             }
             if (arg == "--stream-ffn" || arg == "--no-expert-prefetch") {
@@ -64,9 +84,10 @@ inline int run(int argc, char **argv) {
                 }
                 continue;
             }
+            if(arg=="--kv-archive"){check(!value.empty(),"empty KV archive path");archive=value;continue;}
             if (arg == "--kv-prefetch") {
-                check(value=="on" || value=="off","expected --kv-prefetch on|off");
-                prefetch=value=="on";
+                check(kvconfig.lookahead.parse(value),"expected --kv-prefetch on|off|lookahead|async|batch|pipeline|adaptive");
+                prefetch=value!="off";
                 continue;
             }
             if (arg == "--flash-kv-dir") {
@@ -74,6 +95,24 @@ inline int run(int argc, char **argv) {
                 kvconfig.enabled = streaming = true;
                 kvconfig.cache_directory = value;
 
+                continue;
+            }
+            if(arg=="--kv-prefetch-max-inflight"){
+                int n=std::stoi(value);
+                check(n>=1 && n<=4096,"bad prefetch queue limit");
+                kvconfig.prefetch_inflight=n;
+                continue;
+            }
+            if(arg=="--kv-pinned-mb" || arg=="--kv-prefetch-vram-mb" || arg=="--kv-reserve-mb" ||
+               arg=="--kv-prefetch-ram-mb" || arg=="--kv-block-size"){
+                int n=std::stoi(value);
+                check(n>0 && n<=16384,"bad pipeline limit");
+                size_t bytes=size_t(n)<<20;
+                if(arg=="--kv-pinned-mb")kvconfig.lookahead.pinned=bytes;
+                else if(arg=="--kv-reserve-mb")kvconfig.lookahead.reserve=bytes;
+                else if(arg=="--kv-prefetch-vram-mb")kvconfig.prefetch_vram=bytes;
+                else if(arg=="--kv-prefetch-ram-mb")kvconfig.prefetch_ram=bytes;
+                else {check(n<=256,"bad block size");kvconfig.block_size_tokens=n;}
                 continue;
             }
             if (arg == "--kv-ram-mb" || arg == "--kv-vram-mb") {
@@ -106,6 +145,11 @@ inline int run(int argc, char **argv) {
                 projector = value;
             else if (arg == "--token-ids")
                 ids = value;
+            else if(arg=="--token-ids-file"){
+                std::ifstream file(value);
+                check(bool(file),"cannot read token ID file");
+                std::getline(file,ids,'\0');
+            }
             else if (arg == "-n")
                 count = std::stoi(value);
             else if (arg == "--mtp")
@@ -138,6 +182,8 @@ inline int run(int argc, char **argv) {
             std::cerr<<"plan available_device="<<free<<" reserved_headroom="<<reserve
                      <<" choice="<<(opts.vram?"calibrate_expert_chains":"cpu_no_device_budget")<<"\n";
         }
+        bool pipeline=kvconfig.lookahead.mode!=kv::PredictionConfig::Mode::Legacy && kvconfig.vram_budget_bytes;
+        if(pipeline)kvconfig.lookahead.reserve+=opts.vram;
         auto budget = std::make_shared<StreamBudget>(opts.limit.host,opts.limit.device);
         opts.budget = kvconfig.budget = budget;
         StreamBudget::Lease caches(*budget,{opts.ram,0,opts.vram});
@@ -147,12 +193,30 @@ inline int run(int argc, char **argv) {
             StreamBudget::Allocation{kvconfig.ram_budget_bytes,kvconfig.vram_budget_bytes?256ull<<20:0,
                                      kvconfig.vram_budget_bytes} : StreamBudget::Allocation{});
         StreamBudget::Lease forecast(*budget,kvconfig.enabled && prefetch ?
-            StreamBudget::Allocation{kvconfig.prefetch_ram,0,kvconfig.prefetch_vram} : StreamBudget::Allocation{});
+            StreamBudget::Allocation{kvconfig.prefetch_ram,pipeline?kvconfig.lookahead.pinned:0,kvconfig.prefetch_vram} : StreamBudget::Allocation{});
+        check(!cuda_projections || (group_experts && batch_prefill_attention && !batch_prefill_output_projection),
+              "--cuda-prefill-projections requires grouped experts and batched CUDA attention");
+        StreamBudget::Lease projections(*budget,{0,0,cuda_projections ? Hybrid::projection_budget : 0});
         auto request=weights::clock_ms();
         PersistentThreadPool pool(threads);
         Decoder model(path, pool, streaming ? &opts : nullptr);
         auto ready=weights::clock_ms();
         model.timing.active=bench;
+        check(!batch_prefill_attention || (kvconfig.enabled && kvconfig.vram_budget_bytes),
+              "--batch-prefill-attention requires CUDA FlashKV (--flash-kv-dir and --kv-vram-mb)");
+        model.batch_prefill_attention=batch_prefill_attention;
+        check(!group_experts || (model.arch=="qwen3moe" && model.hybrid && !reference &&
+              opts.placement==Placement::Fixed && opts.mode==WeightMode::Full && opts.vram &&
+              !opts.fused_moe_gate_up && !model.number("leading_dense_block_count")),
+              "--group-prefill-experts requires native Qwen3 MoE fixed CUDA FlashWeight full without fusion");
+        model.group_prefill_experts=group_experts;
+        check(!kvconfig.shared_softmax || (kvconfig.enabled && kvconfig.vram_budget_bytes),
+              "--shared-attention-softmax requires CUDA FlashKV");
+        check(!parallel_router || group_experts, "--parallel-prefill-router requires grouped experts");
+        check(!opts.prompt_residency || group_experts, "--prompt-expert-residency requires grouped experts");
+        model.parallel_prefill_router=parallel_router;
+        model.cuda_prefill_projections=cuda_projections;
+        model.batch_prefill_output_projection=batch_prefill_output_projection;
         auto &tok = model.tokenizer;
         std::cerr << (opts.vram ? "Experimental native hybrid | " : "Experimental native CPU | ")
                   << model.arch << " | greedy generation\n";
@@ -197,12 +261,14 @@ inline int run(int argc, char **argv) {
                 input.push_back(tok.bos_id);
             append(prompt);
         }
-        check(!input.empty() && input.size() + count <= std::min(8192, model.number("context_length", 2048)),
+        check(!input.empty() && input.size() + count <= model.number("context_length", 2048),
               "empty input or context limit exceeded");
         if (model.has("rope_factors_short.weight"))
             check(input.size() + count <= model.number("rope.scaling.original_context_length", 4096),
                   "LongRoPE beyond original context is unsupported");
         auto encoded=weights::clock_ms();
+        check(!kvconfig.lookahead.enabled || kvconfig.enabled,"lookahead requires --flash-kv-dir");
+        check(archive.empty() || kvconfig.enabled,"--kv-archive requires --flash-kv-dir");
         kvconfig.enable_prefetch=prefetch;
         if (kvconfig.enabled)
             model.use_flash(kvconfig, int(input.size()) + count);
@@ -234,6 +300,10 @@ inline int run(int argc, char **argv) {
             ++pos;
         }
         auto prefilled=Clock::now();
+        const auto &timers=model.timing;
+        const double router=timers.router, experts=timers.experts, download=timers.download,
+                     attention=timers.attention, kv_time=timers.kv;
+        if(bench && model.hybrid) model.hybrid->mark_prefilled(count);
         if (trace) {
             std::cerr << "logits";
             for (float z : logits)
@@ -253,12 +323,19 @@ inline int run(int argc, char **argv) {
             }
             std::cout << tok.decode(id) << std::flush;
             auto embedding = prediction.verified_embedding(id, count - i - 1);
-            if (i + 1 < count)
+            if (i + 1 < count) {
                 logits = model.forward(std::move(embedding), pos++, true);
+                if(bench && model.hybrid) model.hybrid->record_decode_step();
+            }
         }
         std::cout << '\n';
         if(bench) {
             auto &t=model.timing;
+            std::cerr<<"decode_profile router_ms="<<t.router-router
+                     <<" expert_ms="<<t.experts-experts
+                     <<" download_ms="<<t.download-download
+                     <<" attention_ms="<<t.attention-attention
+                     <<" kv_ms="<<t.kv-kv_time<<"\n";
             std::cerr<<"phases map_ms="<<model.file.map_ms<<" metadata_ms="<<model.file.parse_ms
                      <<" setup_ms="<<ready-request<<" tokenize_ms="<<encoded-ready<<" kv_init_ms="<<initialized-encoded
                      <<" prompt_ms="<<std::chrono::duration<double,std::milli>(prefilled-begin).count()
@@ -268,6 +345,25 @@ inline int run(int argc, char **argv) {
                      <<" attention_ms="<<t.attention<<" kv_attention_ms="<<t.kv<<" head_ms="<<t.head
                      <<" lookup_ms="<<t.lookup<<" admission_ms="<<t.admission<<" allocation_ms="<<t.allocation
                      <<" download_wait_ms="<<t.download<<"\n";
+            std::cerr<<"prefill_count requested="<<input.size()<<" processed="<<t.prefill_tokens
+                     <<" batch_cuda="<<model.batch_prefill_attention
+                     <<" batch_output_projection="<<model.batch_prefill_output_projection
+                     <<" grouped_experts="<<model.group_prefill_experts<<"\n";
+            for(size_t i=0;i<t.per_layer.size();++i) {
+                const auto &layer=t.per_layer[i];
+                std::cerr<<"layer_profile layer="<<i<<" attention_ms="<<layer.attention_total
+                         <<" attn_norm_ms="<<layer.attention_norm<<" qkv_ms="<<layer.qkv
+                         <<" qk_norm_ms="<<layer.qk_norm<<" rope_ms="<<layer.rope
+                         <<" kv_write_ms="<<layer.kv_write<<" cuda_api_ms="<<layer.attention_api
+                         <<" cuda_kernel_ms="<<layer.attention_kernel<<" h2d_ms="<<layer.attention_h2d
+                         <<" d2h_ms="<<layer.attention_d2h<<" cuda_host_sync_ms="<<layer.attention_sync
+                         <<" attn_output_ms="<<layer.attention_output<<" ffn_norm_ms="<<layer.ffn_norm
+                         <<" router_ms="<<layer.router<<" dispatch_ms="<<layer.dispatch
+                         <<" expert_ms="<<layer.expert_total<<" expert_projection_ms="<<layer.expert_projection_wall
+                         <<" expert_projection_calls="<<layer.expert_projection_calls
+                         <<" expert_download_ms="<<layer.expert_output_download<<" expert_calls="<<layer.expert_calls
+                         <<" cuda_attention_calls="<<layer.attention_calls<<"\n";
+            }
             if(!model.flash) {
                 std::cerr<<"interval_ms";
                 for(auto x:intervals)std::cerr<<" "<<x;
@@ -275,16 +371,23 @@ inline int run(int argc, char **argv) {
             }
         }
         if (bench && !model.flash) {
-            std::cerr<<"trace eos="<<eos<<" input_ids";
-            for(auto id:input)std::cerr<<" "<<id;
+            std::cerr<<"trace eos="<<eos<<" input="<<input.size()<<" input_ids";
+            size_t shown=std::min<size_t>(input.size(),256);
+            for(size_t i=0;i<shown;++i)std::cerr<<" "<<input[i];
+            if(shown<input.size())std::cerr<<" truncated=1";
             std::cerr<<" greedy_ids";
             for(auto id:greedy)std::cerr<<" "<<id;
             std::cerr<<"\nweight_bench input="<<input.size()<<" generated="<<emitted
-                     <<" prefill_s="<<std::chrono::duration<double>(first-begin).count()
+                     <<" prefill_s="<<std::chrono::duration<double>(prefilled-begin).count()
+                     <<" ttft_s="<<std::chrono::duration<double>(first-begin).count()
                      <<" decode_s="<<std::chrono::duration<double>(last-first).count()<<"\n";
         }
         if (bench && model.flash) {
+            model.flash->pipeline_report(std::cerr,emitted);
             auto pf=model.flash->prefetch_statistics();
+            if(kvconfig.lookahead.enabled)model.flash->lookahead_metrics().report(std::cerr);
+            std::cerr<<"kv_io kv_read_bytes="<<pf.logical.bytes<<" kv_reads="<<pf.logical.count
+                     <<" kv_read_ms="<<pf.logical.ms<<" kv_read_errors="<<pf.logical.failed<<"\n";
             pf.report(std::cerr);
             std::cerr<<"trace eos="<<eos<<" input_ids";
             for(auto id:input)std::cerr<<" "<<id;
@@ -294,7 +397,8 @@ inline int run(int argc, char **argv) {
             for(auto x:intervals)std::cerr<<" "<<x;
             std::cerr<<"\n";
             std::cerr << "bench input=" << input.size() << " generated=" << emitted
-                      << " prefill_s=" << std::chrono::duration<double>(first-begin).count()
+                      << " prefill_s=" << std::chrono::duration<double>(prefilled-begin).count()
+                      << " ttft_s=" << std::chrono::duration<double>(first-begin).count()
                       << " decode_s=" << std::chrono::duration<double>(last-first).count()
                       << " attempts=" << pf.attempted << " reads=" << pf.reads
                       << " ssd_bytes=" << pf.ssd_bytes_loaded << " transfers=" << pf.transfers
@@ -303,10 +407,13 @@ inline int run(int argc, char **argv) {
         }
         if (model.flash) {
             auto stats = model.flash->get_statistics();
+            std::cerr<<"kv_cache primary_hits="<<stats.hits<<" lookups="<<stats.lookups
+                     <<" d2h="<<stats.d2h<<" h2d="<<stats.h2d<<" staging_ms="<<stats.staging_ms<<"\n";
             std::cerr << "flash ram=" << stats.ram_used_bytes << " vram=" << stats.vram_used_bytes
                       << " ssd=" << stats.ssd_used_bytes << " evictions=" << stats.evictions
                       << " restorations=" << stats.restorations << "\n";
         }
+        if(!archive.empty())check(model.flash->archive(archive,pos),"KV snapshot failed, use a fresh directory");
         prediction.report();
         if (model.hybrid)
             model.hybrid->report();

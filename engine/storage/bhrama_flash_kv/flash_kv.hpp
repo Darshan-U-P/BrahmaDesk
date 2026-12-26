@@ -1,4 +1,5 @@
 #pragma once
+#include "../../core/kv/predictive/kv_prefetch_scheduler.hpp"
 
 #include "../../core/kv_cache/kv_block_manager.hpp"
 #include "../../core/kv_cache/kv_cache_storage.hpp"
@@ -19,6 +20,7 @@
 
 namespace bhrama::flash_kv {
 
+class Pipeline;
 class FlashKVCacheStorage final : public IKVCacheStorage {
 public:
     explicit FlashKVCacheStorage(BhramaFlashKVConfig cfg = {});
@@ -34,8 +36,16 @@ public:
     const float* v_ptr_for_read(int layer, int pos) override;
     bool acquire_block(int layer, int token_start) override;
     void release_block(int layer, int token_start) override;
-    void schedule(int layer, int pos, int gpu_layers, bool decode=false);
+    void schedule(int layer, int pos, int gpu_layers, bool decode=false,
+                  std::span<const float> residual={},const kv::IndexBranch* adapter=nullptr);
+    kv::PredictionMetrics lookahead_metrics() const {
+        std::lock_guard lock(mtx_);
+        return scheduler_.metrics;
+    }
     PrefetchStats prefetch_statistics() const;
+    // Publish only complete, explicitly requested snapshots into a fresh directory.
+    bool archive(const std::filesystem::path& directory,int positions);
+    void pipeline_report(std::ostream& out,int generated=0) const;
     void flush() override;
     void reset() override;
     KVCacheStorageStats get_statistics() const override;
@@ -61,6 +71,7 @@ public:
     const BhramaFlashKVConfig& config() const noexcept { return cfg_; }
 
 private:
+    kv::PrefetchScheduler scheduler_;
     void stop_predictions();
     void finish_prediction(uint64_t id, bool wait);
     void consumed(uint64_t id);
@@ -84,6 +95,7 @@ private:
     int32_t block_start_for(int pos) const noexcept;
     uint64_t ensure_block_in_ram(int layer, int32_t token_start, bool create_if_missing);
 #ifdef BHRAMA_USE_CUDA
+    std::unique_ptr<Pipeline> pipeline_;
     std::vector<BlockRanking> ranking_;
     std::vector<int> selected_;
     void select_blocks(int layer,int end);

@@ -1,0 +1,163 @@
+{
+  "manifest": {
+    "created": "20261226_082840",
+    "context": 2048,
+    "output_tokens": 32,
+    "mode": "adaptive",
+    "expert_vram_mb": 2560,
+    "batch_prefill_attention": true,
+    "fused_moe_gate_up": false,
+    "batch_prefill_output_projection": false,
+    "weight_cache_mb": 256,
+    "weight_stream_mb": 8,
+    "warmups": 1,
+    "measured_runs": 10,
+    "per_run_timeout_s": 1800,
+    "model": "D:\\model\\Qwen3-30B-A3B-Q4_K_M.gguf",
+    "prompt_token_ids": [
+      840,
+      20772,
+      1246,
+      264,
+      6366,
+      10533,
+      323,
+      70671
+    ]
+  },
+  "completed_rows": 11,
+  "valid_measured_runs": 10,
+  "token_id_parity_all_valid": true,
+  "metrics": {
+    "decode_tokens_per_second": {
+      "n": 10,
+      "median": 3.392056924599289,
+      "mean": 3.395849924408856,
+      "stdev_sample": 0.03750171922245395,
+      "min": 3.343940456286069,
+      "max": 3.4594237492788222
+    },
+    "token_interval_median_ms": {
+      "n": 10,
+      "median": 282.462,
+      "mean": 283.1083,
+      "stdev_sample": 4.546756232011274,
+      "min": 276.024,
+      "max": 293.449
+    },
+    "token_interval_p95_ms": {
+      "n": 10,
+      "median": 344.4835,
+      "mean": 346.4875,
+      "stdev_sample": 4.949161034402131,
+      "min": 340.336,
+      "max": 355.476
+    },
+    "wall_s": {
+      "n": 10,
+      "median": 593.1600457499881,
+      "mean": 592.2762246699946,
+      "stdev_sample": 2.9686966317263392,
+      "min": 586.7481584999769,
+      "max": 596.2863769000105
+    },
+    "model_setup_ms": {
+      "n": 10,
+      "median": 176.75900000000001,
+      "mean": 174.7321,
+      "stdev_sample": 9.25056091332364,
+      "min": 159.606,
+      "max": 191.477
+    },
+    "peak_rss_bytes": {
+      "n": 10,
+      "median": 1326931968.0,
+      "mean": 1326930739.2,
+      "stdev_sample": 978918.3877635107,
+      "min": 1325084672.0,
+      "max": 1328427008.0
+    },
+    "peak_device_vram_bytes": {
+      "n": 10,
+      "median": 3678957568.0,
+      "mean": 3679740313.6,
+      "stdev_sample": 2475258.9244750943,
+      "min": 3678957568.0,
+      "max": 3686785024.0
+    },
+    "peak_process_cpu_percent": {
+      "n": 10,
+      "median": 273.15,
+      "mean": 272.23,
+      "stdev_sample": 13.049993614302405,
+      "min": 256.2,
+      "max": 293.8
+    },
+    "kernel_launch_counts.cuda_total_counted": {
+      "n": 10,
+      "median": 3220896.0,
+      "mean": 3220896.0,
+      "stdev_sample": 0.0,
+      "min": 3220896.0,
+      "max": 3220896.0
+    },
+    "transfer_bytes.total_h2d": {
+      "n": 10,
+      "median": 1068833764608.0,
+      "mean": 1068833764608.0,
+      "stdev_sample": 0.0,
+      "min": 1068833764608.0,
+      "max": 1068833764608.0
+    },
+    "transfer_bytes.total_d2h": {
+      "n": 10,
+      "median": 8894545920.0,
+      "mean": 8894545920.0,
+      "stdev_sample": 0.0,
+      "min": 8894545920.0,
+      "max": 8894545920.0
+    },
+    "process_cpu_sample_percent": {
+      "samples": 22006,
+      "mean": 139.09921839498318,
+      "median": 135.1,
+      "max": 293.8,
+      "stdev_sample": 29.16336875428964
+    },
+    "device_gpu_utilization_percent": {
+      "samples": 22006,
+      "mean": 36.94978642188494,
+      "median": 37.0,
+      "max": 64.0,
+      "stdev_sample": 3.789469341638068
+    },
+    "device_vram_sample_bytes": {
+      "samples": 22006,
+      "mean": 3670732078.1837683,
+      "median": 3678957568.0,
+      "max": 3686785024.0,
+      "stdev_sample": 143404329.05380347
+    },
+    "system_used_ram_sample_bytes": {
+      "samples": 22006,
+      "mean": 18151638154.38844,
+      "median": 18151077888.0,
+      "max": 18489851904.0,
+      "stdev_sample": 68237963.74435587
+    },
+    "gpu_temperature_sample_c": {
+      "samples": 22006,
+      "mean": 81.18381350540761,
+      "median": 81.0,
+      "max": 87.0,
+      "stdev_sample": 0.8430442874237877
+    },
+    "gpu_power_sample_w": {
+      "samples": 22006,
+      "mean": 17.56823948014178,
+      "median": 17.154,
+      "max": 42.248,
+      "stdev_sample": 2.6432636829173246
+    }
+  }
+}

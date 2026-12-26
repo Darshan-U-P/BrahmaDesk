@@ -25,7 +25,8 @@ bool calculate_router_scores(
     std::span<const float> router_weights,
     std::span<const float> router_bias,
     RouterScores& result,
-    std::string& error) {
+    std::string& error,
+    const RouterRows& parallel_rows) {
     error.clear();
     if (!validate_moe_config(config, error)) return false;
 
@@ -52,7 +53,8 @@ bool calculate_router_scores(
     result.logits.resize(expected_score_count);
     result.scores.resize(expected_score_count);
 
-    for (std::size_t token = 0; token < token_count; ++token) {
+    auto project = [&](std::size_t first, std::size_t end) {
+      for (std::size_t token = first; token < end; ++token) {
         const std::size_t input_row = token * config.hidden_size;
         const std::size_t score_row = token * config.num_experts;
         for (std::size_t expert = 0; expert < config.num_experts; ++expert) {
@@ -61,13 +63,17 @@ bool calculate_router_scores(
             for (std::size_t column = 0; column < config.hidden_size; ++column) {
                 accumulator += hidden_states[input_row + column] * router_weights[weight_row + column];
             }
-            if (!std::isfinite(accumulator)) {
-                return fail(error, "router projection produced a non-finite logit");
-            }
             result.logits[score_row + expert] = accumulator;
         }
-
+      }
+    };
+    if (parallel_rows) parallel_rows(project);
+    else project(0,token_count);
+    for (std::size_t token = 0; token < token_count; ++token) {
+        const std::size_t score_row = token * config.num_experts;
         const auto logits = std::span<const float>(result.logits).subspan(score_row, config.num_experts);
+        for (float value : logits)
+            if (!std::isfinite(value)) return fail(error, "router projection produced a non-finite logit");
         const auto scores = std::span<float>(result.scores).subspan(score_row, config.num_experts);
         if (!apply_router_scoring(config.scoring_method, logits, scores, error)) return false;
     }
@@ -82,7 +88,8 @@ bool route_moe(
     std::span<const float> router_bias,
     RoutingResult& result,
     RoutingScratch& scratch,
-    std::string& error) {
+    std::string& error,
+    const RouterRows& parallel_rows) {
     error.clear();
     if (!validate_moe_config(config, error)) return false;
 
@@ -95,7 +102,7 @@ bool route_moe(
     }
 
     if (!calculate_router_scores(
-            config, hidden_states, token_count, router_weights, router_bias, result.router, error)) {
+            config, hidden_states, token_count, router_weights, router_bias, result.router, error, parallel_rows)) {
         return false;
     }
 

@@ -123,6 +123,48 @@ if __name__ == "__main__":
             assert control==tiled
             np.testing.assert_allclose(actual_scores,expected_scores,atol=2e-5,rtol=1e-5)
 
+        if gpu:
+            # Stable expert-major reductions, irregular multi-token groups and
+            # partial final tiles. One MiB leaves no room for resident weights.
+            for capacity, length in [(1, 17), (4, 32), (4, 513)]:
+                tokens = ",".join(["0", "1", "0", "3"][i % 4] if length < 513 else "0"
+                                  for i in range(length))
+                flags = ["--token-ids", tokens, "--weight-stream-mb", "1", "--weight-cache-mb", "1",
+                         "--expert-vram-mb", str(capacity), "--flash-weight", "full", "--bench-flash"]
+                original, scores, before = run(path, *flags)
+                grouped, actual, after = run(path, *flags, "--group-prefill-experts")
+                np.testing.assert_array_equal(scores, actual)
+                assert original == grouped and after["max_batch"] > 1
+                assert after["cuda_kernels"] < before["cuda_kernels"]
+                assert after["processed"] == length
+                assert after["gpu_peak_cached"] + after["scratch"] <= capacity << 20
+                resident, scores, stats = run(path, *flags, "--group-prefill-experts", "--prompt-expert-residency")
+                assert resident == grouped and stats["gpu_peak_cached"] + stats["scratch"] <= capacity << 20
+                assert bool(stats["preferred"]) == (capacity > 1)
+                np.testing.assert_array_equal(scores, actual)
+                if length >= 64:
+                    result, scores, _ = run(path, *flags, "--group-prefill-experts", "--parallel-prefill-router")
+                    assert result == grouped
+                    np.testing.assert_array_equal(scores, actual)
+            run(path, *flags, "--group-prefill-experts", "--fused-moe-gate-up",
+                fail="requires native Qwen3 MoE")
+            for mode in ("off", "pipeline", "adaptive"):
+                flags = ["--token-ids", "0,1,0,1,"*4 + "1", "--flash-weight", "full",
+                         "--weight-stream-mb", "1", "--weight-cache-mb", "1",
+                         "--expert-vram-mb", "4", "--kv-vram-mb", "4",
+                         "--batch-prefill-attention", "--kv-prefetch", mode, "--bench-flash"]
+                expected, logits, _ = run(path, *flags, "--flash-kv-dir", str(Path(tmp)/("base_"+mode)))
+                actual, scores, counts = run(path, *flags, "--flash-kv-dir", str(Path(tmp)/("group_"+mode)),
+                                             "--group-prefill-experts")
+                assert actual == expected and counts["grouped_experts"] and counts["max_batch"] > 1
+                np.testing.assert_array_equal(scores, logits)
+                projected, scores, _ = run(path, *flags, "--flash-kv-dir", str(Path(tmp)/("proj_"+mode)),
+                                           "--group-prefill-experts", "--cuda-prefill-projections")
+                assert projected == expected
+                np.testing.assert_allclose(scores, logits, atol=2e-5, rtol=1e-5)
+        else:
+            run(path, "--stream-ffn", "--group-prefill-experts", fail="requires native Qwen3 MoE")
+
         # The tied embedding projects a repeated token 2 to EOS after a block boundary.
         fixture(path, False, heads=False)
         ids = ["2"] * 17

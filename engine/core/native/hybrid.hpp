@@ -10,6 +10,7 @@
 #include <atomic>
 #include <future>
 #include <list>
+#include <unordered_set>
 
 namespace bhrama::native {
 using weights::WeightMode;
@@ -24,6 +25,8 @@ struct StreamOptions {
     bool predictive() const { return mode >= WeightMode::Predict; }
     size_t staging = 4 << 20, ram = 128 << 20, vram = 0;
     bool predict = true, profile = false, adaptive_host = true;
+    bool fused_moe_gate_up = false;
+    bool prompt_residency = false;
     std::shared_ptr<StreamBudget> budget;
 };
 
@@ -55,6 +58,12 @@ class Hybrid {
     bool stopping = false;
     std::atomic<bool> demand_ready{false};
     size_t skipped_projections = 0;
+    size_t gpu_rows = 0, gpu_batches = 0, max_gpu_batch = 0, fused_gate_up_calls = 0;
+    struct Counters {
+        size_t hits = 0, misses = 0, evictions = 0, uploaded = 0, launches = 0, rows = 0, batches = 0;
+    } prompt;
+    std::vector<Counters> steps;
+    size_t projection_h2d = 0, projection_d2h = 0, projection_launches = 0;
     void service() {
         std::unique_lock lock(mutex);
         for (;;) {
@@ -88,6 +97,7 @@ class Hybrid {
     };
     std::list<Entry> resident;
     std::unordered_map<size_t,std::list<Entry>::iterator> index;
+    std::unordered_set<size_t> preferred;
     size_t recycled=0;
     Buffer tile, alternate, x, y, z;
     std::unique_ptr<weights::WeightPipeline> pipeline;
@@ -111,6 +121,8 @@ class Hybrid {
     bool admit(const Matrix &m, Buffer &reuse_buffer) {
         if (m.bytes() > available())
             return false;
+        if (opt.prompt_residency && w.timing.collecting_prefill && !preferred.contains(m.offset))
+            return false;
         if (used + m.bytes() <= available())
             return true;
         if (dense)
@@ -124,6 +136,7 @@ class Hybrid {
         size_t examined=0;
         for(auto it=resident.rbegin();it!=resident.rend() && examined<32;++it,++examined) {
             if(it->epoch==epoch || it->bytes!=m.bytes())continue;
+            if(opt.prompt_residency && preferred.contains(it->offset))continue;
             double score=reuse.score(it->offset,it->bytes,available());
             if(score<lowest && margin*score<=incoming) {
                 lowest=score;
@@ -292,7 +305,8 @@ class Hybrid {
         }
         reader.predict(plan);
     }
-    void gpu_project(Matrix m, const Buffer &src, const Buffer &dst) {
+    void gpu_project(Matrix m, const Buffer &src, const Buffer &dst, int layer, int batch = 1) {
+        auto layer_start=w.timing.start();
         auto start=opt.measure && in_expert ? weights::clock_ms() : 0;
         auto prior_misses=misses;
         struct LoadObservation {
@@ -303,11 +317,14 @@ class Hybrid {
         } observation{expert_load,misses,prior_misses,start};
         size_t base = 0;
         auto launch = [&](void *ptr, size_t first, size_t n) {
+            // CUDA's output row stride equals n. Only full matrices can be batched.
+            if (batch > 1 && (base || first || n != m.rows))
+                throw std::runtime_error("split batched projection");
             if (opt.profile)
                 bhrama_cuda::profile(&baseline);
             bool ok = bhrama_cuda::matmul_vec_device(ptr, int(m.type), n, m.cols, m.stride,
                                                      static_cast<float *>(src.get()),
-                                                     static_cast<float *>(dst.get()) + base + first);
+                                                     static_cast<float *>(dst.get()) + base + first, batch);
             if (opt.profile)
                 bhrama_cuda::profile(nullptr);
             check(ok && !baseline.failed, "expert CUDA GEMV");
@@ -354,6 +371,9 @@ class Hybrid {
                     run(ptr, first + i, rows, slot);
                 }
             });
+        w.timing.stop_layer(layer,Weights::Timings::LayerField::expert_projection_wall,layer_start);
+        if(layer_start && layer>=0 && size_t(layer)<w.timing.per_layer.size())
+            ++w.timing.per_layer[size_t(layer)].expert_projection_calls;
     }
 #endif
     V project(const Matrix &m, const V &input) {
@@ -551,7 +571,84 @@ class Hybrid {
 #endif
         old = actual;
     }
-    V execute(int layer, int id, const V &input) {
+    // Limit retained prompt experts to a fair share of the usable cache per
+    // layer. Unselected weights still execute through the bounded tile path.
+    void plan_residency(int layer, std::span<const size_t> offsets) {
+#ifdef BHRAMA_USE_CUDA
+        if (!opt.prompt_residency) return;
+        size_t remaining = available() / w.number("block_count");
+        std::vector<int> ids;
+        for (size_t i=0; i+1<offsets.size(); ++i)
+            if (offsets[i+1] > offsets[i]) ids.push_back(int(i));
+        auto count = [&](int id) { return offsets[id+1]-offsets[id]; };
+        std::stable_sort(ids.begin(), ids.end(), [&](int a,int b) { return count(a)>count(b); });
+        for (int id : ids) {
+            auto matrices = bind(layer,id);
+            size_t bytes = matrices[0].bytes()+matrices[1].bytes()+matrices[2].bytes();
+            if (bytes > remaining) continue;
+            remaining -= bytes;
+            for (const auto &m : matrices) preferred.insert(m.offset);
+        }
+#endif
+    }
+    // Borrow x/y between completed expert groups. A single bounded weight buffer
+    // holds the current attention matrix, never an entire layer.
+    static constexpr size_t projection_budget = 16ull << 20;
+    V prompt_projection(const S &name, const V &inputs, size_t rows, size_t cols, size_t outputs) {
+#ifdef BHRAMA_USE_CUDA
+        const auto &m = w.get(name + ".weight");
+        check(opt.vram && rows && cols && outputs && inputs.size() == rows*cols &&
+              m.n_dims == 2 && m.ne0() == cols && m.ne1() == outputs &&
+              !w.has(name + ".bias") && m.row_bytes() <= projection_budget / outputs &&
+              bhrama_cuda::supports_ggml_type(int(m.type)), "unsupported CUDA prompt projection " + name);
+        const size_t capacity = 1048576 / std::max(cols, outputs);
+        check(capacity && rows <= 67108864 / outputs, "invalid projection size");
+        const size_t bytes = m.row_bytes() * outputs;
+        Buffer matrix(bhrama_cuda::alloc_and_upload(m.data, bytes));
+        check(bool(matrix), "CUDA prompt projection allocation or upload failed");
+        V result(rows * outputs);
+        for (size_t i = 0; i < rows; i += capacity) {
+            size_t count = std::min(capacity, rows - i);
+            check(bhrama_cuda::upload(x.get(), inputs.data() + i*cols, count*cols) &&
+                  bhrama_cuda::matmul_vec_device(matrix.get(), int(m.type), outputs, cols, m.row_bytes(),
+                      static_cast<float *>(x.get()), static_cast<float *>(y.get()), int(count)) &&
+                  bhrama_cuda::download(result.data() + i*outputs, y.get(), count*outputs),
+                  "CUDA prompt projection failed");
+            ++projection_launches;
+        }
+        projection_h2d += bytes + inputs.size()*sizeof(float);
+        projection_d2h += result.size()*sizeof(float);
+        return result;
+#else
+        throw std::runtime_error("CUDA prompt projections require a CUDA build");
+#endif
+    }
+    // Keep the existing x/y/z allocations and the one-row fallback for split matrices.
+    size_t expert_batch_limit(int layer, int id) const {
+        if (!opt.vram || opt.placement != Placement::Fixed || opt.fused_moe_gate_up)
+            return 1;
+        auto matrices = bind(layer, id);
+        size_t limit = 1048576;
+        for (const auto &m : matrices) {
+            if (m.bytes() > reader.tile_bytes()) return 1;
+            limit = std::min(limit, size_t(1048576) / std::max(m.rows, m.cols));
+        }
+        return limit;
+    }
+    void mark_prefilled(int count) {
+#ifdef BHRAMA_USE_CUDA
+        if (!opt.vram) return;
+        prompt = {gpu_hits, misses, evictions, uploads, kernels, gpu_rows, gpu_batches};
+        steps.reserve(count);
+#endif
+    }
+    void record_decode_step() {
+#ifdef BHRAMA_USE_CUDA
+        if (opt.vram)
+            steps.push_back({gpu_hits, misses, evictions, uploads, kernels, gpu_rows, gpu_batches});
+#endif
+    }
+    V execute(int layer, int id, const V &input, int batch = 1) {
         in_expert=id>=0;
         auto expert_start = opt.measure && id>=0 ? weights::clock_ms() : 0;
         struct Observe {
@@ -561,7 +658,8 @@ class Hybrid {
         } observe{expert_latency,expert_start};
         finish();
         auto e = bind(layer, id);
-        check(input.size() == e[0].cols, "bad streamed input width");
+        check(batch > 0 && input.size() == size_t(batch) * e[0].cols &&
+              (batch == 1 || size_t(batch) <= expert_batch_limit(layer, id)), "bad streamed input shape");
         ChainCosts* costs=nullptr;
         unsigned missing=0;
         double decision_start=0;
@@ -579,26 +677,66 @@ class Hybrid {
         }
         if (gpu) {
             ++planner.gpu;
+            if (opt.measure) {
+                gpu_rows += batch;
+                ++gpu_batches;
+                max_gpu_batch = std::max(max_gpu_batch, size_t(batch));
+            }
             check(bhrama_cuda::upload(x.get(), input.data(), input.size()), "expert input upload");
             if (start_layer > 0) {
                 weights::BhramaWeightPredictor::sample(layer_ms, weights::clock_ms() - start_layer);
                 start_layer = 0;
             }
-            gpu_project(e[0], x, y);
-            hint(e[1], layer, 1, id, 1);
-            gpu_project(e[1], x, z);
-            hint(e[2], layer, 2, id, 1);
-            check(bhrama_cuda::silu_mul_device(static_cast<float *>(y.get()), static_cast<float *>(z.get()),
-                                               e[0].rows),
-                  "CUDA SwiGLU failed");
-            ++kernels;
-            gpu_project(e[2], y, x);
+            bool fused = opt.fused_moe_gate_up &&
+                         bhrama_cuda::supports_ggml_type(int(e[0].type)) &&
+                         bhrama_cuda::supports_ggml_type(int(e[1].type));
+            void *gate = nullptr, *up = nullptr;
+            if (fused) {
+                auto projection_start = w.timing.start();
+                gate = prepare(e[0], false);
+                hint(e[1], layer, 1, id, 1);
+                up = prepare(e[1], false);
+                fused = gate && up;
+                if (fused) {
+                    hint(e[2], layer, 2, id, 1);
+                    auto launch = [&] {
+                        check(bhrama_cuda::moe_gate_up_silu_device(
+                                  gate, int(e[0].type), up, int(e[1].type),
+                                  int64_t(e[0].rows), int64_t(e[0].cols), e[0].stride, e[1].stride,
+                                  static_cast<const float *>(x.get()), nullptr, 1,
+                                  static_cast<float *>(y.get())),
+                              "CUDA fused expert gate/up failed");
+                    };
+                    if (pipeline)
+                        pipeline->gemv(launch);
+                    else
+                        launch();
+                    ++kernels;
+                    ++fused_gate_up_calls;
+                    w.timing.stop_layer(layer, Weights::Timings::LayerField::expert_projection_wall,
+                                        projection_start);
+                    if (projection_start && layer >= 0 && size_t(layer) < w.timing.per_layer.size())
+                        w.timing.per_layer[size_t(layer)].expert_projection_calls += 2;
+                }
+            }
+            if (!fused) {
+                gpu_project(e[0], x, y, layer, batch);
+                hint(e[1], layer, 1, id, 1);
+                gpu_project(e[1], x, z, layer, batch);
+                hint(e[2], layer, 2, id, 1);
+                check(bhrama_cuda::silu_mul_device(static_cast<float *>(y.get()), static_cast<float *>(z.get()),
+                                                   e[0].rows * batch),
+                      "CUDA SwiGLU failed");
+                ++kernels;
+            }
+            gpu_project(e[2], y, x, layer, batch);
             if (dense && opt.predictive() && layer + 1 < w.number("block_count") && predictor.horizon(2) > 1)
                 hint(bind(layer + 1, -1)[0], layer + 1, 0, -1, 2);
-            V output(e[2].rows);
+            V output(e[2].rows * batch);
             auto tick=w.timing.start();
             check(bhrama_cuda::download(output.data(), x.get(), output.size()), "expert result download");
             w.timing.stop(w.timing.download,tick);
+            w.timing.stop_layer(layer,Weights::Timings::LayerField::expert_output_download,tick);
             ++epoch;
             if(costs)costs->gpu[missing].add(weights::clock_ms()-decision_start);
             return output;
@@ -618,6 +756,29 @@ class Hybrid {
 #ifdef BHRAMA_USE_CUDA
         if (pipeline)
             pipeline->drain();
+        if (opt.measure) {
+            std::cerr << "projection h2d=" << projection_h2d << " d2h=" << projection_d2h
+                      << " kernels=" << projection_launches << "\n";
+            auto previous = prompt;
+            for (size_t i = 0; i < steps.size(); ++i) {
+                auto current = steps[i];
+                std::cerr << "expert_step index=" << i+1 << " hits=" << current.hits-previous.hits
+                          << " misses=" << current.misses-previous.misses
+                          << " evictions=" << current.evictions-previous.evictions
+                          << " h2d=" << current.uploaded-previous.uploaded
+                          << " kernels=" << current.launches-previous.launches << "\n";
+                previous = current;
+            }
+            std::cerr << "expert_prefill rows=" << prompt.rows << " batches=" << prompt.batches
+                      << " preferred=" << preferred.size()
+                      << " max_batch=" << max_gpu_batch << " hits=" << prompt.hits
+                      << " misses=" << prompt.misses << " evictions=" << prompt.evictions
+                      << " h2d=" << prompt.uploaded << " kernels=" << prompt.launches << "\n"
+                      << "expert_decode rows=" << gpu_rows-prompt.rows << " batches=" << gpu_batches-prompt.batches
+                      << " hits=" << gpu_hits-prompt.hits << " misses=" << misses-prompt.misses
+                      << " evictions=" << evictions-prompt.evictions << " h2d=" << uploads-prompt.uploaded
+                      << " kernels=" << kernels-prompt.launches << "\n";
+        }
         auto t = pipeline ? pipeline->stats : weights::TransferStats{};
         std::cerr << "pipeline pinned=" << pool.bytes() << " pageable=" << opt.staging - pool.bytes()
                   << " bypassed=" << bypassed << " protected_bypass=" << protected_hits
@@ -677,6 +838,7 @@ class Hybrid {
                   << " predicted=" << predicted << " matched=" << matched
                   << " prefetch_bytes=" << speculative_bytes << " gpu_hits=" << gpu_hits
                   << " gpu_upload=" << uploads << " gpu_peak_cached=" << high << " cuda_kernels=" << kernels
+                  << " fused_gate_up=" << fused_gate_up_calls
                   << "\n";
     }
 };

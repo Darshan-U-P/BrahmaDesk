@@ -9,6 +9,39 @@
 
 namespace {
 
+// Compare independent single-vector launches and the exact packed path used
+// by routed prefill. Exercise partial warp blocks and a partial 8-token tile.
+bool packed_expert_parity(int type, int block_bytes) {
+    constexpr int rows = 7, cols = 768, count = 13;
+    const size_t stride = block_bytes * (cols / 256);
+    std::vector<unsigned char> weights(rows * stride);
+    for (size_t i = 0; i < weights.size(); ++i)
+        weights[i] = static_cast<unsigned char>((i * 37 + i / 13) % 251);
+    for (size_t b = 0; b < weights.size(); b += block_bytes) {
+        size_t scale = type == 14 ? b + 208 : b;
+        weights[scale] = 0;
+        weights[scale + 1] = 0x20;
+        if (type != 14) {
+            weights[scale + 2] = 0;
+            weights[scale + 3] = 0x1c;
+        }
+    }
+    std::vector<float> input(cols * count), grouped(rows * count), single(rows * count);
+    for (size_t i = 0; i < input.size(); ++i) input[i] = std::sin(float(i) * .0137f);
+    auto w = bhrama_cuda::alloc_and_upload(weights.data(), weights.size());
+    auto x = static_cast<float *>(bhrama_cuda::alloc_and_upload(input.data(), input.size()*sizeof(float)));
+    auto y = static_cast<float *>(bhrama_cuda::alloc_weight_tile(grouped.size()*sizeof(float)));
+    bool ok = w && x && y && bhrama_cuda::matmul_vec_device(w,type,rows,cols,stride,x,y,count)
+              && bhrama_cuda::download(grouped.data(),y,grouped.size());
+    for (int i = 0; ok && i < count; ++i)
+        ok = bhrama_cuda::matmul_vec_device(w,type,rows,cols,stride,x+i*cols,y+i*rows);
+    ok = ok && bhrama_cuda::download(single.data(),y,single.size()) && grouped == single;
+    bhrama_cuda::free_device(w);
+    bhrama_cuda::free_device(x);
+    bhrama_cuda::free_device(y);
+    return ok;
+}
+
 bool close_enough(float a, float b, float tol = 2e-4f) {
     return std::abs(a - b) <= tol * std::max(1.0f, std::abs(b));
 }
@@ -18,6 +51,11 @@ bool close_enough(float a, float b, float tol = 2e-4f) {
 int main() {
     int device_count = 0;
     if (cudaGetDeviceCount(&device_count) != cudaSuccess || device_count <= 0) return 77;
+    if (!packed_expert_parity(12,144) || !packed_expert_parity(13,176) ||
+        !packed_expert_parity(14,210)) {
+        std::cerr << "Batched expert results differ from individual GEMVs\n";
+        return 1;
+    }
     if (!bhrama_cuda::alloc_scratch(8, 8)) return 1;
     if (bhrama_cuda::alloc_activations(4,4,2,8,8,1) || bhrama_cuda::activation_bytes()) return 1;
     // Exceed the address space even on drivers supporting VRAM oversubscription.
@@ -113,6 +151,43 @@ int main() {
         }
     }
 
+    const std::vector<float> gate_weights{0.1f, -0.2f, 0.3f, 0.4f,
+                                          -0.5f, 0.25f, 0.75f, -0.1f,
+                                          0.6f, 0.2f, -0.4f, 0.3f};
+    const std::vector<float> up_weights{0.9f, 0.1f, -0.3f, 0.2f,
+                                        0.2f, -0.7f, 0.4f, 0.6f,
+                                        -0.2f, 0.5f, 0.8f, -0.1f};
+    void* d_gate = bhrama_cuda::alloc_and_upload(gate_weights.data(), gate_weights.size() * sizeof(float));
+    void* d_up = bhrama_cuda::alloc_and_upload(up_weights.data(), up_weights.size() * sizeof(float));
+    if (!d_gate || !d_up || !bhrama_cuda::upload(d_x, x.data(), x.size()) ||
+        !bhrama_cuda::moe_gate_up_silu_device(d_gate, 0, d_up, 0, 3, 4, 4 * sizeof(float), 4 * sizeof(float),
+                                               d_x, nullptr, 1, d_xb2)) {
+        bhrama_cuda::free_device(d_up); bhrama_cuda::free_device(d_gate); bhrama_cuda::free_device(d_bias);
+        bhrama_cuda::free_device(d_cos); bhrama_cuda::free_device(d_sin); bhrama_cuda::free_device(d_norm);
+        bhrama_cuda::free_device(d_w); bhrama_cuda::free_scratch(); return 1;
+    }
+    std::vector<float> gate_up(3);
+    if (!bhrama_cuda::download(gate_up.data(), d_xb2, gate_up.size())) {
+        bhrama_cuda::free_device(d_up); bhrama_cuda::free_device(d_gate); bhrama_cuda::free_device(d_bias);
+        bhrama_cuda::free_device(d_cos); bhrama_cuda::free_device(d_sin); bhrama_cuda::free_device(d_norm);
+        bhrama_cuda::free_device(d_w); bhrama_cuda::free_scratch(); return 1;
+    }
+    for (size_t row = 0; row < gate_up.size(); ++row) {
+        float g = 0.0f, u = 0.0f;
+        for (size_t col = 0; col < x.size(); ++col) {
+            g += gate_weights[row * x.size() + col] * x[col];
+            u += up_weights[row * x.size() + col] * x[col];
+        }
+        const float reference = (g / (1.0f + std::exp(-g))) * u;
+        if (!record(gate_up[row], reference)) {
+            bhrama_cuda::free_device(d_up); bhrama_cuda::free_device(d_gate); bhrama_cuda::free_device(d_bias);
+            bhrama_cuda::free_device(d_cos); bhrama_cuda::free_device(d_sin); bhrama_cuda::free_device(d_norm);
+            bhrama_cuda::free_device(d_w); bhrama_cuda::free_scratch(); return 1;
+        }
+    }
+
+    bhrama_cuda::free_device(d_up);
+    bhrama_cuda::free_device(d_gate);
     bhrama_cuda::free_device(d_bias);
     bhrama_cuda::free_device(d_cos);
     bhrama_cuda::free_device(d_sin);

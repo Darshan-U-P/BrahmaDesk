@@ -4,6 +4,7 @@ import statistics as S, subprocess, tempfile, time
 from datetime import datetime
 from pathlib import Path
 import psutil
+import threading
 
 ROOT=Path(__file__).resolve().parents[2]
 HERE=Path(__file__).resolve().parent
@@ -30,6 +31,8 @@ class Util(C.Structure):
 class GPU:
     def __init__(self):
         self.error=None
+        self.process_sample_at=0.0
+        self.process_memory={}
         try:
             self.n=C.CDLL('nvml.dll'); self.h=C.c_void_p()
             for code in (self.n.nvmlInit_v2(),): 
@@ -37,7 +40,7 @@ class GPU:
             code=self.n.nvmlDeviceGetHandleByIndex_v2(0,C.byref(self.h))
             if code: raise RuntimeError(code)
         except Exception as e: self.error=str(e)
-    def sample(self):
+    def sample(self, process_pid=None):
         if self.error: return {}
         m,u,t,w=Mem(),Util(),C.c_uint(),C.c_uint()
         result={}
@@ -47,6 +50,19 @@ class GPU:
                              ('power_w',self.n.nvmlDeviceGetPowerUsage,(self.h,C.byref(w)))]:
             if fn(*args)==0:
                 result[name]={'vram_bytes':m.used,'util':u.gpu,'temp_c':t.value,'power_w':w.value/1000}[name]
+        if process_pid is not None and time.perf_counter()-self.process_sample_at>=5.0:
+            self.process_sample_at=time.perf_counter()
+            self.process_memory={}
+            try:
+                text=subprocess.check_output(['nvidia-smi','--query-compute-apps=pid,used_memory',
+                    '--format=csv,noheader,nounits'],stderr=subprocess.DEVNULL,text=True,timeout=2.0)
+                for line in text.splitlines():
+                    cols=[x.strip() for x in line.split(',')]
+                    if len(cols)==2 and cols[0].isdigit() and cols[1].isdigit():
+                        self.process_memory[int(cols[0])]=int(cols[1])*(1<<20)
+            except Exception:
+                self.process_memory={}
+        result['process_vram_bytes']=self.process_memory.get(process_pid)
         return result
 
 def disk():
@@ -63,10 +79,21 @@ def parse_metrics(err):
             out[prefix]=dict(re.findall(r'(\w+)=([^\s]+)',line))
     return out
 
-def run(args,gpu,timeout,expected_tokens):
+def run(args,gpu,timeout,expected_tokens,hard_deadline=False):
     start=time.perf_counter(); before=disk(); samples=[]; reason=None; heartbeat=start
     with tempfile.TemporaryFile() as so, tempfile.TemporaryFile() as se:
         p=subprocess.Popen(args,stdout=so,stderr=se,cwd=ROOT)
+        # Sampling (including nvidia-smi) can block. Enforce the process limit
+        # independently, leaving a small margin for Windows process shutdown.
+        expired = threading.Event()
+        def terminate_overdue():
+            if p.poll() is None:
+                expired.set()
+                p.kill()
+        if hard_deadline:
+            guard = threading.Timer(max(0, start+timeout-min(1, timeout*.05)-time.perf_counter()), terminate_overdue)
+            guard.daemon = True
+            guard.start()
         proc=psutil.Process(p.pid)
         while p.poll() is None:
             try:
@@ -74,7 +101,8 @@ def run(args,gpu,timeout,expected_tokens):
                 samples.append(dict(t=time.perf_counter()-start,rss=mem.rss,
                     peak_wset=getattr(mem,'peak_wset',mem.rss),private=getattr(mem,'private',None),
                     cpu_s=cpu.user+cpu.system,process_read_bytes=io.read_bytes,
-                    system_used=psutil.virtual_memory().used,**gpu.sample()))
+                    process_threads=proc.num_threads(),process_cpu_percent=proc.cpu_percent(interval=None),
+                    system_used=psutil.virtual_memory().used,**gpu.sample(p.pid)))
             except (psutil.NoSuchProcess,psutil.AccessDenied): pass
             if time.perf_counter()-heartbeat>=30:
                 heartbeat=time.perf_counter();print(f'  running {heartbeat-start:.0f}s',flush=True)
@@ -83,6 +111,11 @@ def run(args,gpu,timeout,expected_tokens):
             try: p.wait(timeout=.25)
             except subprocess.TimeoutExpired: pass
         p.wait(); wall=time.perf_counter()-start; after=disk()
+        if hard_deadline:
+            guard.cancel()
+            guard.join()
+            if expired.is_set():
+                reason='timeout'
         so.seek(0);se.seek(0)
         stdout=so.read().decode('utf8','replace'); stderr=se.read().decode('utf8','replace')
     data=None

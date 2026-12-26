@@ -68,15 +68,19 @@ ArchitectureRegistry::ArchitectureRegistry() {
 
     auto qwen2moe = make_descriptor(ModelArchitecture::Qwen2Moe, "qwen2moe", {"qwen2moe", "qwen2_moe"},
         ArchitectureFamily::MixtureOfExperts, AttentionType::GroupedQuery, FeedForwardType::MixtureOfExperts,
-        NativeSupportStatus::Unsupported,
+        NativeSupportStatus::NativeValidated,
         {Operator::Embedding, Operator::RmsNorm, Operator::Rope, Operator::GroupedQueryAttention,
          Operator::TopKRouting, Operator::ExpertDispatch, Operator::ExpertAggregation, Operator::KvCache,
          Operator::Logits, Operator::Sampling});
     qwen2moe.required_metadata = {"embedding_length", "block_count", "attention.head_count", "expert_count", "expert_used_count"};
-    qwen2moe.optional_metadata = {"expert_feed_forward_length"};
+    qwen2moe.optional_metadata = {"expert_feed_forward_length", "expert_shared_feed_forward_length"};
     qwen2moe.supports_moe = true;
     qwen2moe.supports_decoder = true;
-    qwen2moe.known_limitations = {"No native expert router, expert dispatch, or expert execution"};
+    qwen2moe.uses_neox_rope = true;
+    qwen2moe.chat_template = "chatml";
+    qwen2moe.validation_evidence = {"BhramaEngine.cpp native MoE router, dispatch, and CPU expert execution"};
+    qwen2moe.known_limitations = {"MoE expert routing and execution run on CPU"};
+    qwen2moe.last_validation_version = "BhramaEngine v0.3.1 / MoE wired";
 
     auto qwen3 = make_descriptor(ModelArchitecture::Qwen3, "qwen3", {"qwen3"},
         ArchitectureFamily::DenseDecoder, AttentionType::GroupedQuery, FeedForwardType::DenseSwiGLU,
@@ -96,7 +100,7 @@ ArchitectureRegistry::ArchitectureRegistry() {
 
     auto qwen3moe = make_descriptor(ModelArchitecture::Qwen3Moe, "qwen3moe", {"qwen3moe", "qwen3_moe"},
         ArchitectureFamily::MixtureOfExperts, AttentionType::GroupedQuery, FeedForwardType::MixtureOfExperts,
-        NativeSupportStatus::Unsupported,
+        NativeSupportStatus::NativeValidated,
         {Operator::Embedding, Operator::RmsNorm, Operator::Rope, Operator::GroupedQueryAttention,
          Operator::TopKRouting, Operator::ExpertDispatch, Operator::ExpertAggregation, Operator::KvCache,
          Operator::Logits, Operator::Sampling});
@@ -104,7 +108,11 @@ ArchitectureRegistry::ArchitectureRegistry() {
     qwen3moe.optional_metadata = {"expert_feed_forward_length", "expert_shared_count", "expert_shared_feed_forward_length"};
     qwen3moe.supports_moe = true;
     qwen3moe.supports_decoder = true;
-    qwen3moe.known_limitations = {"CPU routing and grouping are isolated. Missing expert execution", "Tensor layout is not validated by BhramaEngine"};
+    qwen3moe.uses_neox_rope = true;
+    qwen3moe.chat_template = "chatml";
+    qwen3moe.validation_evidence = {"BhramaEngine.cpp native MoE router, dispatch, and CPU expert execution"};
+    qwen3moe.known_limitations = {"MoE expert routing and execution run on CPU"};
+    qwen3moe.last_validation_version = "BhramaEngine v0.3.1 / MoE wired";
 
     auto mixtral = make_descriptor(ModelArchitecture::Mixtral, "mixtral", {"mixtral"},
         ArchitectureFamily::MixtureOfExperts, AttentionType::GroupedQuery, FeedForwardType::MixtureOfExperts,

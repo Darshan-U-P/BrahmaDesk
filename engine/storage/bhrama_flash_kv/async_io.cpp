@@ -68,6 +68,16 @@ uint64_t AsyncIOScheduler::submit_read(uint64_t block_id, size_t capacity, IOPri
     return enqueue(std::move(req));
 }
 
+uint64_t AsyncIOScheduler::submit_read_into(uint64_t block_id,void* destination,size_t capacity,IOPriority priority,
+        std::function<void(bool,size_t,double,double)> completion){
+    if(!block_id || !destination || !capacity)return 0;
+    auto req=std::make_shared<RequestState>();
+    req->type=IORequestType::READ_BLOCK;req->priority=priority;req->block_id=block_id;
+    req->read_capacity=capacity;req->read_destination=destination;
+    req->read_completion=std::move(completion);
+    return enqueue(std::move(req));
+}
+
 uint64_t AsyncIOScheduler::submit_write(
     const KVBlockMetadata& meta,
     const void* data,
@@ -127,12 +137,17 @@ IOResult AsyncIOScheduler::wait(uint64_t request_id, bool consume) {
     IOResult res;
     res.request_id = req->request_id;
     res.status = req->status;
+    res.queued_at=req->queued_at;
+    res.worker_start=req->worker_start;
+    res.read_start=req->read_start;
+    res.read_end=req->read_end;
     res.dispatch_order = req->dispatch_order;
     if (consume) {
         std::lock_guard<std::mutex> lock(mtx_);
         requests_.erase(request_id);
     }
-    res.data = req->payload;
+    if(consume)res.data=std::move(req->payload);
+    else res.data=req->payload;
     res.bytes_transferred = req->bytes_transferred;
     res.error = req->error;
     return res;
@@ -230,6 +245,7 @@ void AsyncIOScheduler::worker_loop() {
             }
 
             req->status = IORequestStatus::RUNNING;
+            req->worker_start=now_ms();
             req->dispatch_order = ++dispatched_;
             const auto delay = now_ms() - req->queued_at;
             stats_.queue_ms += delay;
@@ -249,11 +265,14 @@ void AsyncIOScheduler::worker_loop() {
 
         if (req->type == IORequestType::READ_BLOCK) {
             try {
-                req->payload.resize(req->read_capacity);
                 size_t out_bytes = 0;
-                ok = ssd_.read_block(req->block_id, req->payload.data(), req->read_capacity, &out_bytes);
+                req->read_start=now_ms();
+                void* target=req->read_destination;
+                if(!target){req->payload.resize(req->read_capacity);target=req->payload.data();}
+                ok = ssd_.read_block(req->block_id, target, req->read_capacity, &out_bytes);
+                req->read_end=now_ms();
                 if (ok) {
-                    req->payload.resize(out_bytes);
+                    if(!req->read_destination)req->payload.resize(out_bytes);
                     req->bytes_transferred = out_bytes;
                 } else {
                     req->payload.clear();
@@ -276,6 +295,10 @@ void AsyncIOScheduler::worker_loop() {
             ok = true;
         }
 
+        if(req->type==IORequestType::READ_BLOCK && req->read_completion){
+            try{req->read_completion(ok,req->bytes_transferred,req->read_start,req->read_end);}
+            catch(...){ok=false;err="SSD read completion callback failed";}
+        }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
         {

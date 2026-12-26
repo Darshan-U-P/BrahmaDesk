@@ -5,9 +5,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <atomic>
 #include <filesystem>
 #include <mutex>
 #include <optional>
+#include <shared_mutex>
 #include <unordered_map>
 
 namespace bhrama::flash_kv {
@@ -25,6 +27,7 @@ struct SSDBlockInfo {
 
 struct LogicalReads {
     uint64_t count = 0, bytes = 0, failed = 0;
+    uint64_t peak_concurrent = 0;
     double ms = 0;
 };
 class SSDStorageBackend {
@@ -38,8 +41,10 @@ public:
     bool initialize(const std::filesystem::path& storage_directory);
     bool write_block(const KVBlockMetadata& meta, const void* data, size_t size, KVDataType dtype = KVDataType::F32);
     LogicalReads reads() const {
-        std::lock_guard lock(mtx_);
-        return reads_;
+        std::lock_guard lock(metrics_mtx_);
+        auto copy=reads_;
+        copy.peak_concurrent=peak_reads_.load(std::memory_order_relaxed);
+        return copy;
     }
     bool read_block(uint64_t block_id, void* destination, size_t capacity, size_t* out_bytes = nullptr);
     bool delete_block(uint64_t block_id);
@@ -55,7 +60,9 @@ public:
 private:
   friend struct PredictionFixture;
   LogicalReads reads_{};
-  mutable std::mutex mtx_;
+  std::atomic<uint64_t> active_reads_{0},peak_reads_{0};
+  mutable std::shared_mutex mtx_;
+  mutable std::mutex metrics_mtx_;
   bool initialized_ = false;
   std::filesystem::path root_dir_;
   std::filesystem::path blocks_dir_;

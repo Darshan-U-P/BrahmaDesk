@@ -1,0 +1,1 @@
+pipeline context=8193 pipeline uploads=1390 copies=50 used=1390 late=0 unused=0 failed=0 cancelled=0 resident=0 pinned=6291456 device=6291456 ssd_ram_ms=63.5711 ram_vram_ms=0.498566 lead_ms=123.624 upload_lead_ms=60.1096 late_gap_ms=0 kv_h2d=281149440 bytes_token=0
