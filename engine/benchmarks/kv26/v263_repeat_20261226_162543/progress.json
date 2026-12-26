@@ -1,0 +1,90 @@
+[
+  {
+    "iteration": "warmup_01",
+    "warmup": true,
+    "valid": true,
+    "issue": null,
+    "wall_s": 70.21048820001306,
+    "token_id_parity": true
+  },
+  {
+    "iteration": "run_01",
+    "warmup": false,
+    "valid": true,
+    "issue": null,
+    "wall_s": 69.53606209999998,
+    "token_id_parity": true
+  },
+  {
+    "iteration": "run_02",
+    "warmup": false,
+    "valid": true,
+    "issue": null,
+    "wall_s": 71.27300089999335,
+    "token_id_parity": true
+  },
+  {
+    "iteration": "run_03",
+    "warmup": false,
+    "valid": true,
+    "issue": null,
+    "wall_s": 69.97934960000566,
+    "token_id_parity": true
+  },
+  {
+    "iteration": "run_04",
+    "warmup": false,
+    "valid": true,
+    "issue": null,
+    "wall_s": 69.87159059999976,
+    "token_id_parity": true
+  },
+  {
+    "iteration": "run_05",
+    "warmup": false,
+    "valid": true,
+    "issue": null,
+    "wall_s": 70.01166270000977,
+    "token_id_parity": true
+  },
+  {
+    "iteration": "run_06",
+    "warmup": false,
+    "valid": true,
+    "issue": null,
+    "wall_s": 70.32831379998242,
+    "token_id_parity": true
+  },
+  {
+    "iteration": "run_07",
+    "warmup": false,
+    "valid": true,
+    "issue": null,
+    "wall_s": 70.1741011000122,
+    "token_id_parity": true
+  },
+  {
+    "iteration": "run_08",
+    "warmup": false,
+    "valid": true,
+    "issue": null,
+    "wall_s": 70.22661780001363,
+    "token_id_parity": true
+  },
+  {
+    "iteration": "run_09",
+    "warmup": false,
+    "valid": true,
+    "issue": null,
+    "wall_s": 69.84289770000032,
+    "token_id_parity": true
+  },
+  {
+    "iteration": "run_10",
+    "warmup": false,
+    "valid": true,
+    "issue": null,
+    "wall_s": 63.891651700017974,
+    "token_id_parity": true
+  }
+]

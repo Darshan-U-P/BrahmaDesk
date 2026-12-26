@@ -1,23 +1,25 @@
-test_kv_block_manager 13 0.00143208
-test_ssd_backend 13 0.00208102
-test_memory_tier_manager 13 0.00127998
-test_eviction_manager 13 0.00137098
-test_async_io 13 0.00186165
-test_prefetch_engine 13 0.00877341
-test_kv_cache_storage 13 0.0012352
-test_flash_kv_cache_storage 13 0.00312915
-test_selection 8 0.00183193
-test_architecture_framework 9 0.00211254
-test_predictive_kv 6 0.011818
-test_moe_router 6 0.00223257
-test_moe_dispatcher 6 0.00235667
-test_moe_expert_cpu 6 0.00209625
-test_moe_vram_cache 6 0.00197967
-test_agent_tools 6 0.00193112
-test_weight_stream 6 0.00295017
-test_flash_weight 6 0.00433057
-reject_removed_runtime 6 0.00384362
-native_packed 6 0.00339492
-native_hybrid 3 0.765674
-native_reference 3 0.275001
+test_kv_block_manager 15 0.000843873
+test_ssd_backend 15 0.00139291
+test_memory_tier_manager 15 0.000925213
+test_eviction_manager 15 0.00106561
+test_async_io 15 0.00124823
+test_prefetch_engine 15 0.00747195
+test_kv_cache_storage 15 0.00082818
+test_flash_kv_cache_storage 15 0.00350123
+test_selection 10 0.00130667
+test_architecture_framework 11 0.00173715
+test_predictive_kv 8 0.0124821
+test_moe_router 8 0.001373
+test_moe_dispatcher 8 0.00162031
+test_moe_expert_cpu 8 0.0015463
+test_moe_vram_cache 8 0.0016668
+test_agent_tools 8 0.00154227
+test_weight_stream 8 0.0019239
+test_flash_weight 8 0.00222226
+reject_removed_runtime 8 0.00236275
+native_packed 8 0.00176119
+native_hybrid 4 0
+native_reference 4 0
 ---
+native_hybrid
+native_reference
