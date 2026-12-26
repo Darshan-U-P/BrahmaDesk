@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="520" viewBox="0 0 1120 520" role="img" aria-labelledby="title desc">
+<title id="title">BhramaEngine V2.6.2 latency comparison</title>
+<desc id="desc">Ten-run median TTFT, wall-clock runtime and 95th percentile token interval comparing V2.6.1 at 2 GiB with V2.6.2 at 2.5 GiB.</desc>
+<rect width="1120" height="520" fill="#0b1220"/>
+<text x="62" y="58" fill="#f8fafc" font-family="Arial,sans-serif" font-size="30" font-weight="700">V2.6.2 · lower latency</text>
+<text x="62" y="91" fill="#94a3b8" font-family="Arial,sans-serif" font-size="17">V2.6.1 2 GiB baseline compared with optimized V2.6.2 2.5 GiB</text>
+<g font-family="Arial,sans-serif" fill="#e2e8f0" font-size="18">
+<text x="62" y="165">Time to first token</text><text x="62" y="285">Total wall time</text><text x="62" y="405">P95 token interval</text>
+</g>
+<g>
+<rect x="310" y="135" width="530" height="42" rx="6" fill="#475569"/><rect x="310" y="135" width="48" height="42" rx="6" fill="#38bdf8"/>
+<rect x="310" y="255" width="530" height="42" rx="6" fill="#475569"/><rect x="310" y="255" width="53" height="42" rx="6" fill="#38bdf8"/>
+<rect x="310" y="375" width="530" height="42" rx="6" fill="#475569"/><rect x="310" y="375" width="431" height="42" rx="6" fill="#38bdf8"/>
+</g>
+<g fill="#f8fafc" font-family="Arial,sans-serif" font-size="17" font-weight="700">
+<text x="870" y="162">658.038 → 59.333 s · 91.0% lower</text>
+<text x="870" y="282">669.068 → 67.439 s · 89.9% lower</text>
+<text x="760" y="402">368.893 → 299.613 ms · 18.8% lower</text>
+</g>
+<text x="62" y="478" fill="#94a3b8" font-family="Arial,sans-serif" font-size="14">At a fixed 2.5 GiB expert budget: TTFT −89.8%, decode +25.1%, p95 interval −13.0%.</text>
+<text x="62" y="500" fill="#64748b" font-family="Arial,sans-serif" font-size="12">Ten-run medians. Repeated synthetic prompt; not a general conversational benchmark.</text>
+</svg>
