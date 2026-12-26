@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="650" viewBox="0 0 1120 650" role="img" aria-labelledby="title desc">
+<title id="title">BhramaEngine V2.6.2 2K inference throughput</title>
+<desc id="desc">Ten-run median prefill and decode throughput for Qwen3-30B-A3B Q4 K M, comparing the V2.6.1 path at 2 and 2.5 GiB expert cache with optimized V2.6.2 at 2.5 GiB.</desc>
+<rect width="1120" height="650" fill="#0b1220"/>
+<text x="64" y="58" fill="#f8fafc" font-family="Arial,sans-serif" font-size="30" font-weight="700">BhramaEngine V2.6.2 · 2K throughput</text>
+<text x="64" y="91" fill="#94a3b8" font-family="Arial,sans-serif" font-size="17">Qwen3-30B-A3B Q4_K_M · ten measured runs · median tok/s</text>
+<g font-family="Arial,sans-serif" font-size="19" fill="#e2e8f0" font-weight="700">
+<text x="64" y="155">Prefill throughput</text><text x="64" y="405">Decode throughput</text>
+</g>
+<g stroke="#334155" stroke-width="1">
+<line x1="100" y1="355" x2="1050" y2="355"/><line x1="100" y1="605" x2="1050" y2="605"/>
+</g>
+<g font-family="Arial,sans-serif" font-size="15" fill="#cbd5e1" text-anchor="middle">
+<text x="230" y="382">V2.6.1 · 2 GiB</text><text x="560" y="382">V2.6.1 · 2.5 GiB</text><text x="890" y="382">V2.6.2 · 2.5 GiB</text>
+<text x="230" y="632">V2.6.1 · 2 GiB</text><text x="560" y="632">V2.6.1 · 2.5 GiB</text><text x="890" y="632">V2.6.2 · 2.5 GiB</text>
+</g>
+<rect x="165" y="330" width="130" height="25" rx="5" fill="#64748b"/>
+<rect x="495" y="327" width="130" height="28" rx="5" fill="#64748b"/>
+<rect x="825" y="78" width="130" height="277" rx="5" fill="#38bdf8"/>
+<g fill="#f8fafc" font-family="Arial,sans-serif" font-size="18" font-weight="700" text-anchor="middle">
+<text x="230" y="319">3.112</text><text x="560" y="316">3.511</text><text x="890" y="66">34.517</text>
+</g>
+<rect x="165" y="580" width="130" height="25" rx="5" fill="#64748b"/>
+<rect x="495" y="576" width="130" height="29" rx="5" fill="#64748b"/>
+<rect x="825" y="568" width="130" height="37" rx="5" fill="#38bdf8"/>
+<g fill="#f8fafc" font-family="Arial,sans-serif" font-size="18" font-weight="700" text-anchor="middle">
+<text x="230" y="568">2.987</text><text x="560" y="564">3.392</text><text x="890" y="556">4.244</text>
+</g>
+<text x="64" y="690" fill="#64748b" font-family="Arial,sans-serif" font-size="12">Synthetic repeated-token workload; not a general conversational benchmark. See V2.6.2_2K_REPORT.md.</text>
+</svg>
