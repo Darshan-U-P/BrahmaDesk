@@ -86,6 +86,28 @@ This separate experiment used the same model with 12 streamed output tokens, pre
 
 These are historical engine experiments. Desktop performance varies with the model, hardware, context length and power settings.
 
+## Native engine 2K inference results · V2.6.2
+
+BrahmaDesk embeds **BhramaEngine** as its local inference runtime. The following research benchmark records a major improvement to full-model 2K prompt processing and a measurable decode improvement on Qwen3-30B-A3B Q4_K_M. This is an engine experiment, **not a claim that the current desktop release exposes Qwen3 MoE model support through its UI**.
+
+| Metric | V2.6.1 baseline · 2 GiB | V2.6.2 optimized · 2.5 GiB | Change |
+|---|---:|---:|---:|
+| Prefill | 3.112 tok/s | **34.517 tok/s** | 11.1× throughput |
+| Time to first token | 658.038 s | **59.333 s** | 91.0% lower |
+| Decode | 2.987 tok/s | **4.244 tok/s** | 42.1% higher |
+| P95 token interval | 368.893 ms | **299.613 ms** | 18.8% lower |
+| Total runtime | 669.068 s | **67.439 s** | 89.9% lower |
+
+![BhramaEngine V2.6.2 2K throughput benchmark](https://raw.githubusercontent.com/Darshan-U-P/BhramaEngine/main/docs/kv26/images/v262-throughput.svg)
+
+![BhramaEngine V2.6.2 2K latency benchmark](https://raw.githubusercontent.com/Darshan-U-P/BhramaEngine/main/docs/kv26/images/v262-latency.svg)
+
+**Evidence and limitations:** Ten measured runs followed one warmup; every run processed 2,048 input IDs and matched all 32 reference output IDs. CUDA Release CTest passed 26/26 and CPU Release CTest passed 22/22. The prompt repeats an eight-ID sequence 256 times, favoring expert reuse, and bypasses tokenization and chat-template serialization. It does not establish general-chat performance or 4K/8K behavior. The headline comparison changes expert cache budget from 2 GiB to 2.5 GiB; at a fixed 2.5 GiB budget the report records 89.8% lower TTFT, 25.1% higher decode throughput and 13.0% lower p95 interval. Native switches remain experimental/opt-in. Peak sampled whole-device VRAM was 3.424 GiB and GPU temperature reached 90 °C.
+
+[Full V2.6.2 report and methodology](https://github.com/Darshan-U-P/BhramaEngine/blob/main/docs/kv26/V2.6.2_2K_REPORT.md) · [Raw runs and analysis](https://github.com/Darshan-U-P/BrahmaDesk/tree/main/engine/benchmarks/kv26)
+
+The immediate development focus remains 2K decode optimization; longer contexts are deferred.
+
 ## Model compatibility
 
 The native runtime validates **dense Qwen2 and Qwen2.5** models in single-file GGUF v2/v3 format. Every tensor must pass the engine’s checks. The desktop also offers native CPU previews for specific Llama 2/3, Mistral, Phi-3.5/4 Mini, Gemma 2/3, Mamba and SmolVLM files. [See the checkpoint tests](engine/docs/architecture_registry/NATIVE_CPU_PREVIEW.md). Qwen3 and full MoE models remain blocked in the desktop. The 72B catalog entry is unverified for SSD streaming.
