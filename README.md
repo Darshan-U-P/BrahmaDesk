@@ -98,9 +98,9 @@ BrahmaDesk embeds **BhramaEngine** as its local inference runtime. The following
 | P95 token interval | 368.893 ms | **299.613 ms** | 18.8% lower |
 | Total runtime | 669.068 s | **67.439 s** | 89.9% lower |
 
-![BhramaEngine V2.6.2 2K throughput benchmark](https://raw.githubusercontent.com/Darshan-U-P/BhramaEngine/main/docs/kv26/images/v262-throughput.svg)
+![BhramaEngine V2.6.2 2K throughput benchmark](docs/readme/v262-throughput.svg)
 
-![BhramaEngine V2.6.2 2K latency benchmark](https://raw.githubusercontent.com/Darshan-U-P/BhramaEngine/main/docs/kv26/images/v262-latency.svg)
+![BhramaEngine V2.6.2 2K latency benchmark](docs/readme/v262-latency.svg)
 
 **Evidence and limitations:** Ten measured runs followed one warmup; every run processed 2,048 input IDs and matched all 32 reference output IDs. CUDA Release CTest passed 26/26 and CPU Release CTest passed 22/22. The prompt repeats an eight-ID sequence 256 times, favoring expert reuse, and bypasses tokenization and chat-template serialization. It does not establish general-chat performance or 4K/8K behavior. The headline comparison changes expert cache budget from 2 GiB to 2.5 GiB; at a fixed 2.5 GiB budget the report records 89.8% lower TTFT, 25.1% higher decode throughput and 13.0% lower p95 interval. Native switches remain experimental/opt-in. Peak sampled whole-device VRAM was 3.424 GiB and GPU temperature reached 90 °C.
 
