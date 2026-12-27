@@ -1,5 +1,5 @@
 import {useEffect,useState} from "react";
-import {Download} from "lucide-react";
+import {AlertCircle,Download,ImagePlus} from "./Icons";
 
 export const imageMarker = "[Brahma image]";
 
@@ -19,10 +19,10 @@ export default function GeneratedPhoto({endpoint}:{endpoint:string}){
     }).catch(()=>{if(!controller.signal.aborted)setFailed(true)});
     return ()=>{controller.abort();if(objectURL)URL.revokeObjectURL(objectURL)};
   },[endpoint]);
-  if(failed)return <span>Image unavailable for this profile.</span>;
-  if(!url)return <span>Opening photo…</span>;
-  return <div className="illustration">
-    <img src={url} width="512" height="512" alt="Generated locally with Stable Diffusion"/>
-    <a href={url} download="Brahma-photo.png"><Download size={16}/>Save PNG · 512 × 512</a>
-  </div>;
+  if(failed)return <span className="chat-file" data-kind="diffusion" role="status"><AlertCircle size={20}/> Image unavailable for this profile.</span>;
+  return <figure className="illustration photo-mount">
+    {url ? <img src={url} width="512" height="512" alt="Generated locally with Stable Diffusion"/> :
+      <div className="image-pending" role="status"><ImagePlus size={22}/> Opening image…</div>}
+    <figcaption><span>512 × 512 · PNG</span>{url && <a href={url} download="Brahma-photo.png"><Download size={17}/>Save PNG</a>}</figcaption>
+  </figure>;
 }

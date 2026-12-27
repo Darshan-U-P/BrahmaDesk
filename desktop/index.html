@@ -3,20 +3,37 @@
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-  <meta name="theme-color" content="#0c0e19"/>
-  <title>Brahma Desk v1.0.12 Early Access</title>
+  <meta name="theme-color" content="#101114"/>
+  <title>Brahma Desk</title>
   <link rel="stylesheet" href="/src/launch.css"/>
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <g id="desk-lotus" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+          <path id="petal-0" pathLength="1" d="M120 13 C114 33 59 85 120 128 C180 85 127 33 120 13Z"/>
+          <path id="petal-1" pathLength="1" d="M97 63 Q81 38 51 31 C66 59 40 109 114 128 M143 63 Q158 39 189 30 C174 62 199 109 126 128"/>
+          <path id="petal-2" pathLength="1" d="M58 84 Q37 66 8 72 C37 86 32 136 110 130 M182 84 Q203 65 232 72 C205 86 208 136 130 130"/>
+          <path id="petal-3" pathLength="1" d="M58 124 Q34 128 25 148 C56 137 82 165 112 132 Q119 130 128 132 C158 166 184 136 215 148 Q206 128 182 124 M99 144 Q113 151 120 163 Q127 151 141 144"/>
+          <path id="petal-4" pathLength="1" stroke-width="1.4" d="M117 120 Q92 92 105 61 M108 114 L100 96 M93 118 Q68 102 65 79 M85 116 L73 103 M66 121 L48 111 M123 120 Q148 92 135 61 M132 114 L140 96 M147 118 Q172 102 175 79 M155 116 L167 103 M174 121 L192 111"/>
+      </g>
+    </defs>
+  </svg>
   <div id="launch" aria-labelledby="launch-name">
-    <div class="launch-center">
-      <div class="lotus-orbit" aria-hidden="true"><i></i><i></i><picture><source media="(prefers-reduced-motion: reduce)" srcset="/src/assets/lotus-3d.png"/><img src="/src/assets/lotus-3d.webp" alt=""/></picture></div>
-      <h1 id="launch-name">Brahma Desk</h1>
-      <div class="launch-track"><i></i></div>
-      <div role="status" id="launch-status">Opening your workspace…</div>
-      <button id="launch-skip" hidden>Continue while loading</button>
+    <div class="launch-book">
+      <div class="launch-sheet" aria-hidden="true"></div>
+      <div class="launch-center">
+        <svg class="cover-lotus" viewBox="0 0 240 170" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <use href="#petal-0"/>
+          <use href="#petal-1"/>
+          <use href="#petal-2"/>
+          <use href="#petal-3"/>
+          <use href="#petal-4"/>
+        </svg>
+        <h1 id="launch-name">Brahma Desk</h1>
+        <p>Your personalized intelligent notebook.</p>
+      </div>
     </div>
-    <small>EARLY ACCESS &nbsp; / &nbsp; 1.0.12</small>
   </div>
   <div id="root" inert></div>
   <script type="module" src="/src/main.tsx"></script>

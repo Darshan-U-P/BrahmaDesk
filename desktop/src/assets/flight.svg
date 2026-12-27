@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 416 168" fill="none" stroke-linecap="round" stroke-linejoin="round">
+ <defs>
+  <pattern id="shade" width="5" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+   <path d="M0 0v4m3-3v3" stroke="#4164aa" stroke-width="1.6"/>
+  </pattern>
+  <filter id="lead"><feTurbulence baseFrequency=".47" numOctaves="2" result="grain"/><feDisplacementMap in="SourceGraphic" in2="grain" scale="2"/></filter>
+ </defs>
+ <g filter="url(#lead)" stroke="#325699" stroke-width="2.6">
+  <path d="M10 130C62 172 139 111 95 100C47 91 109 193 222 118" stroke-dasharray="8 9"/>
+  <path d="M170 62L375 12 297 148 249 111 224 132 227 93Z" fill="#e3edfe"/>
+  <path d="M227 93L375 12 242 103 224 132Z" fill="url(#shade)"/>
+  <path d="M242 103L297 148 375 12Z" fill="#adbfec"/>
+  <path d="M242 103L297 148 375 12Z" fill="url(#shade)" opacity=".68"/>
+  <path d="M173 65L369 14 297 144M224 90L360 21M228 127l14-21 51 39" opacity=".6" stroke-width="1.4"/>
+  <path d="M392 7q-2 16-15 18 14 1 16 17 1-16 14-17-14-2-15-18ZM363 60q-1 10-9 11 8 1 9 11 1-10 10-11-9-1-10-11Z" stroke="#eda80e" fill="#ffcf47"/>
+ </g>
+</svg>

@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { Brain, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { FilePlus2, MessageSquare, Sparkles, SlidersHorizontal, Brain, Pencil, Plus, Search, Trash2, Check, ArrowUpCircle } from "./Icons";
 
 type Detail = {message_id:string;category:string;chat_id:string;title:string;content:string;created_at:number;last_used:number|null};
 type Note = {id:string; content:string; category:string; status:string; updated_at:number};
 type Profile = {id:string; display_name:string};
 const blank = {id:"", content:"", category:"preference", status:"active", updated_at:0};
 
-export default function MemoryPage({profile,personalize,openSource}:{openSource:(id:string)=>void;profile:Profile;personalize:()=>void}) {
+export default function MemoryPage({profile,personalize,openSource,revision,loadingProfile}:{revision:number;loadingProfile:boolean;openSource:(id:string)=>void;profile:Profile;personalize:()=>void}) {
   const [prefs,setPrefs] = useState<{semantic:boolean;model:{ready:boolean;folder:string;error:string};files:{id:string;name:string;chunks:number}[];summaries:{id:string;title:string;content:string;turns:number}[];history:boolean;details:Detail[];adaptive:boolean;recall:boolean;patterns:{dimension:string;learned:string|null;candidate:string|null}[]}>();
 
   const [section,setSection]=useState("notes");
@@ -72,7 +72,7 @@ export default function MemoryPage({profile,personalize,openSource}:{openSource:
     const ctrl = new AbortController();
     load(ctrl.signal).catch(e=>{if(!ctrl.signal.aborted)setError(e.message)});
     return ()=>ctrl.abort();
-  },[profile.id]);
+  },[profile.id,revision]);
 
   async function save(note:Note, deleting=false) {
     setBusy(true);setError("");
@@ -93,12 +93,13 @@ export default function MemoryPage({profile,personalize,openSource}:{openSource:
   const shown=items.filter(i=>(i.category+" "+i.content).toLowerCase().includes(search.trim().toLowerCase()));
   return <div className="library installer-page memory-page">
     <div className="library-head">
-      <div><h1>Memory</h1><p>Saved locally for {profile.display_name}. Only this profile can use these memories.</p></div>
+      <div><h1>Memory</h1><p>Saved on this device · Only available to <strong>{profile.display_name}</strong></p></div>
       <button className="installer-primary" disabled={legacy||busy||!!draft||!loaded} onClick={()=>{setSection("notes");setRemove("");setDraft(blank)}}><Plus size={16}/>Add memory</button>
     </div>
     {legacy && <div role="alert" className="memory-tip">An older local service is running. Saved notes are read-only. Close Brahma Desk and run the latest installer. If the service stays open, end brahma-backend.exe in Task Manager after closing the app.</div>}
+    {!loaded && !error && <p role="status">Loading memories…</p>}
     {prefs && <section className="memory-tip">
-      <Brain size={20}/><div style={{flex:1}}>
+      <span className="model-symbol"><Brain size={23}/></span><div className="memory-status">
         <strong>{prefs.recall?"Memory on":"Recall paused"} · {prefs.recall&&prefs.adaptive?"Learning on":"Learning off"} · {prefs.history&&prefs.recall?"Chat recall on":"Chat recall off"}</strong>
         <p>{prefs.recall?'Try “Remember that I prefer examples in Python.” Preferences carry across chats. Other notes are matched by topic.':"Saved notes and patterns are excluded from replies. Chat history and profile instructions still apply."}</p>
         {prefs.semantic&&prefs.recall&&<p>{prefs.model.ready?"Semantic memory on · Local MiniLM":"MiniLM unavailable · Check "+prefs.model.folder}</p>}
@@ -107,12 +108,12 @@ export default function MemoryPage({profile,personalize,openSource}:{openSource:
           <div><b>{p.dimension}</b>{p.learned&&<div>{p.learned} · Learned</div>}{p.candidate&&<div>{p.candidate} · 1 of 2 chats</div>}</div>
           <button disabled={busy} onClick={()=>void forget(p.dimension)}>Forget</button>
         </div>)}
-        <div className="memory-actions"><button disabled={legacy||busy||!!draft} onClick={personalize}>Personalization</button></div>
-      </div>
+        </div>
+      <div className="memory-actions"><button disabled={legacy||busy||!!draft||loadingProfile} onClick={personalize}><SlidersHorizontal size={16}/>Personalization</button></div>
     </section>}
     {error && <p role="alert">{error}</p>}
-    {draft && <form className="memory-edit" onSubmit={e=>{e.preventDefault();if(draft.content.trim())void save(draft)}}>
-      <label>{draft.id?"Edit memory":"New memory"}
+    {draft && <form className="memory-edit" data-category={draft.category} onSubmit={e=>{e.preventDefault();if(draft.content.trim())void save(draft)}}>
+      <label><Pencil size={19}/> {draft.id?"Edit memory":"New memory"}
         <textarea autoFocus required maxLength={4000} rows={4} value={draft.content} placeholder="What should Brahma Desk remember?" onChange={e=>setDraft({...draft,content:e.target.value})}/>
       </label>
       <div className="memory-actions">
@@ -120,13 +121,19 @@ export default function MemoryPage({profile,personalize,openSource}:{openSource:
           {[...new Set(["preference","general","work","personal",draft.category])].map(c=><option key={c} value={c}>{c}</option>)}
         </select>
         <button type="button" disabled={busy} onClick={()=>setDraft(null)}>Cancel</button>
-        <button className="installer-primary" disabled={busy||!draft.content.trim()}>Save memory</button>
+        <button className="installer-primary" disabled={busy||!draft.content.trim()}><Check size={16}/>Save memory</button>
       </div>
     </form>}
     <div className="persona-tabs">
-      <button aria-pressed={section==="notes"} disabled={legacy||busy||!!draft} onClick={()=>{setSection("notes");setSearch("");setRemove("")}}>Saved notes ({items.length})</button>
-      <button aria-pressed={historyTab} disabled={legacy||busy||!!draft} onClick={()=>{setSection("history");setSearch("");setRemove("")}}>From chats ({prefs?.details?.length??0})</button>
-      {["Summaries","Files"].map(t=><button key={t} aria-pressed={section===t} disabled={legacy||busy||!!draft} onClick={()=>{setSection(t);setSearch("");setRemove("")}}>{t}</button>)}
+      {[
+        {id:"notes", name:"Saved notes", count:items.length, Icon:Pencil},
+        {id:"history", name:"From chats", count:prefs?.details.length, Icon:MessageSquare},
+        {id:"Summaries", name:"Summaries", count:prefs?.summaries.length, Icon:Sparkles},
+        {id:"Files", name:"Files", count:prefs?.files.length, Icon:FilePlus2},
+      ].map(({id,name,count,Icon}) => <button key={id} aria-pressed={section===id} disabled={legacy||busy||!!draft}
+        onClick={()=>{setSection(id);setSearch("");setRemove("")}}>
+        <Icon size={17}/>{name}{loaded && count != null && <span>({count})</span>}
+      </button>)}
     </div>
     {prefs&&(section==="Files"||section==="Summaries")&&<div className="detail-help">
       {!prefs.model.ready ? "MiniLM unavailable. Check "+prefs.model.folder+" "+prefs.model.error :
@@ -134,7 +141,7 @@ export default function MemoryPage({profile,personalize,openSource}:{openSource:
     </div>}
     {prefs&&section==="Files"&&<>
       <p className="detail-help">Import trusted documents for this profile. Extracted text stays on this device until removed. Up to 5 MB and 120,000 characters per file.</p>
-      <label className="file-picker">{busy?"Working…":"Import file"}
+      <label className="file-picker"><FilePlus2 size={17}/>{busy?"Working…":"Import file"}
         <input type="file" disabled={busy||!prefs.model.ready} accept=".txt,.md,.json,.csv,.log,.js,.ts,.py,.cpp,.pdf,.docx" onChange={e=>{const file=e.target.files?.[0];if(file)void libraryAction("/memory-files",file);e.target.value=""}}/>
       </label>
       <p className="detail-help">Text PDFs, DOCX, TXT, Markdown, CSV, JSON, logs and source files</p>
@@ -146,7 +153,7 @@ export default function MemoryPage({profile,personalize,openSource}:{openSource:
       <div className="memory-actions"><button disabled={busy} onClick={()=>remove==="clear"?void libraryAction("/semantic-memory"):setRemove("clear")}>{remove==="clear"?"Confirm clearing all summaries":"Clear summaries"}</button></div>
       {!prefs.summaries.length&&<div className="library-empty">No active summaries</div>}
       {prefs.summaries.map(c=><article key={c.id} className="memory-row">
-        <button className="memory-source" onClick={()=>openSource(c.id)}>↗ {c.title} · {c.turns} turns</button>
+        <button className="memory-source" onClick={()=>openSource(c.id)}><ArrowUpCircle size={15}/> {c.title} · {c.turns} turns</button>
         <p>{c.content}</p><div className="memory-actions"><button disabled={busy} onClick={()=>void libraryAction("/semantic-memory?chat_id="+encodeURIComponent(c.id))}>Forget summary</button></div>
       </article>)}
     </>}
@@ -158,7 +165,7 @@ export default function MemoryPage({profile,personalize,openSource}:{openSource:
       {details.map(d=><article key={d.message_id} className="memory-row">
         <div className="memory-meta">{d.category} · {new Date(d.created_at*1000).toLocaleDateString()} · {d.last_used?"Last referenced "+new Date(d.last_used*1000).toLocaleString():"Not referenced yet"}</div>
         <p>{d.content}</p>
-        <button disabled={busy} className="memory-source" onClick={()=>openSource(d.chat_id)}>↗ {d.title}</button>
+        <button disabled={busy} className="memory-source" onClick={()=>openSource(d.chat_id)}><ArrowUpCircle size={15}/> {d.title}</button>
         <div className="memory-actions">
           <button disabled={busy} onClick={()=>void changeDetail(d.message_id,true)}>Save as note</button>
           <button disabled={busy} onClick={()=>void changeDetail(d.message_id)}>Forget</button>
@@ -173,7 +180,7 @@ export default function MemoryPage({profile,personalize,openSource}:{openSource:
         </>:<button disabled={busy} onClick={()=>setRemove("all-links")}>Clear chat details</button>}
       </div>}
     </>}
-    {section==="notes"&&shown.map(i=><article className="memory-row" key={i.id}>
+    {section==="notes" && <div className="memory-notes">{shown.map(i=><article className="memory-row" data-category={i.category} data-paused={i.status!=="active" || undefined} key={i.id}>
       <div className="memory-meta">{i.category} · {new Date(i.updated_at*1000).toLocaleDateString()} {i.status!=="active" && " · Paused"}</div>
       <p>{i.content}</p>
       <div className="memory-actions">
@@ -183,10 +190,10 @@ export default function MemoryPage({profile,personalize,openSource}:{openSource:
         </> : <>
           <button disabled={legacy||busy||!!draft} onClick={()=>void save({...i,status:i.status==="active"?"archived":"active"})}>{i.status==="active"?"Pause":"Resume"}</button>
           <button disabled={legacy||busy||!!draft} onClick={()=>{setRemove("");setDraft(i);document.querySelector(".memory-page")?.scrollIntoView()}}><Pencil size={14}/>Edit</button>
-          <button disabled={legacy||busy||!!draft} onClick={()=>setRemove(i.id)}><Trash2 size={14}/>Delete</button>
+          <button disabled={legacy||busy||!!draft} className="danger" onClick={()=>setRemove(i.id)}><Trash2 size={14}/>Delete</button>
         </>}
       </div>
-    </article>)}
-    {section==="notes" && loaded && !shown.length && <div className="library-empty">{search?"No matching memories":"No saved memories yet"}</div>}
+    </article>)}</div>}
+    {section==="notes" && !draft && loaded && !shown.length && <div className="library-empty">{search?"No matching memories":"No saved notes yet. Use Add memory to save a preference or a useful detail."}</div>}
   </div>
 }
