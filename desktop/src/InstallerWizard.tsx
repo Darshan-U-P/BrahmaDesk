@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, Search, Code2, MessageSquare, ChevronRight, Cpu, Download, HardDrive, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
+import { SlidersHorizontal, ArrowDown, Palette, ImagePlus, AlertCircle, CheckCircle2, Search, Code2, MessageSquare, ChevronRight, Cpu, Download, HardDrive, RefreshCw, ShieldCheck, XCircle } from "./Icons";
 import "./installer.css";
 
 const API = "http://127.0.0.1:8000";
@@ -42,7 +42,7 @@ const recommendationLabel: Record<string, string> = {
   unknown: "Needs review",
 };
 
-export default function InstallerWizard({onEngineChange,chatBusy,onPreview,preview,focusImage}:{focusImage?:boolean;onPreview?:(key:string,name:string)=>void;preview?:string;onEngineChange?:()=>void;chatBusy?:boolean}={}) {
+export default function InstallerWizard({onBack,onEngineChange,chatBusy,onPreview,preview,focusImage,focusVision,isActive=true}: {onBack?:()=>void;focusImage?:boolean;focusVision?:boolean;onPreview?:(key:string,name:string)=>void;preview?:string;onEngineChange?:()=>void;chatBusy?:boolean;isActive?:boolean}={}) {
   const [applied,setApplied]=useState<Settings|null>(null);
   function reflectSettings(cfg:Settings){
     if(cfg.context_size)setContextSize(cfg.context_size);
@@ -53,6 +53,18 @@ export default function InstallerWizard({onEngineChange,chatBusy,onPreview,previ
   }
   const [hardware, setHardware] = useState<Hardware | null>(null);
   const [models, setModels] = useState<Model[]>([]);
+  const detailRef = useRef<HTMLElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  function inspectModel(id: string) {
+    setSelected(id);
+    requestAnimationFrame(() => {
+      const detail = detailRef.current;
+      if (detail && getComputedStyle(detail).position === "static") {
+        detail.focus({preventScroll:true});
+        detail.scrollIntoView({block:"start"});
+      }
+    });
+  }
   const [selected, setSelected] = useState("");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [contextSize, setContextSize] = useState(8192);
@@ -104,7 +116,12 @@ export default function InstallerWizard({onEngineChange,chatBusy,onPreview,previ
   const [skipped, setSkipped] = useState<Array<{filename:string; reason:string}>>([]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All");
-  useEffect(()=>{if(focusImage){setFilter("Image");setQuery("");setSelected("preview-diffusion")}},[focusImage]);
+  useEffect(() => {
+    if (!focusImage && !focusVision) return;
+    setFilter("Image");
+    setQuery("");
+    setSelected(focusImage ? "preview-diffusion" : "preview-vision");
+  }, [focusImage, focusVision]);
   const initialized = useRef(false);
 
   const refresh = useCallback(async (scan = true) => {
@@ -142,14 +159,17 @@ export default function InstallerWizard({onEngineChange,chatBusy,onPreview,previ
       setStep(current => current === "scan" ? "select" : current);
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load installer data.");
+      const msg = e instanceof Error ? e.message : "";
+      setError(/failed to fetch|networkerror|load failed/i.test(msg)
+        ? "Local backend is not reachable on 127.0.0.1:8000. Start the backend service and try again."
+        : (msg || "Could not load installer data."));
     }
   }, []);
 
-  // Closed-loop auto-retry: if the backend isn't ready yet, keep retrying
-  // every 2.5 s until we get hardware data. Stops once hardware is populated.
+  // Closed-loop auto-retry only while the Model Setup view is active.
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
+    if (!isActive || hardware) return;
     let cancelled = false;
     const attempt = async () => {
       try {
@@ -157,7 +177,6 @@ export default function InstallerWizard({onEngineChange,chatBusy,onPreview,previ
       } catch {
         // refresh() sets the error state; schedule another attempt
       }
-      // If hardware is still null and we haven't been cancelled, retry
       if (!cancelled) {
         retryRef.current = setTimeout(() => {
           if (!cancelled) void attempt();
@@ -169,15 +188,7 @@ export default function InstallerWizard({onEngineChange,chatBusy,onPreview,previ
       cancelled = true;
       if (retryRef.current) clearTimeout(retryRef.current);
     };
-  }, [refresh]);
-
-  // Once hardware data arrives, stop the retry loop
-  useEffect(() => {
-    if (hardware && retryRef.current) {
-      clearTimeout(retryRef.current);
-      retryRef.current = null;
-    }
-  }, [hardware]);
+  }, [refresh, isActive, hardware]);
   useEffect(() => {
     if (!jobs.some(j => j.status === "queued" || j.status === "downloading")) return;
     const timer = window.setInterval(() => {
@@ -186,11 +197,18 @@ export default function InstallerWizard({onEngineChange,chatBusy,onPreview,previ
     return () => window.clearInterval(timer);
   }, [jobs]);
 
+  const latestJobs = new Map<string, Job>();
+  for (const job of jobs) {
+    const previous = latestJobs.get(job.model_id);
+    if (!previous || (job.created_at ?? 0) > (previous.created_at ?? 0)) latestJobs.set(job.model_id, job);
+  }
+  const running = models.find(model => preview ? model.preview === preview : model.id === activeModel);
   const visible = models.filter(m =>
-    (filter === "All" || (filter === "Installed" && m.installed) ||
+    (filter === "All" || (filter === "Discover" && !m.installed) ||
+      (filter === "Downloads" && latestJobs.has(m.id)) || (filter === "Installed" && m.installed) ||
       (filter === "Code" && /coder/i.test(m.name)) || (filter === "Image" && ["diffusion","vision","projector"].includes(m.preview||"")) || (filter === "Chat" && !/coder/i.test(m.name)&&!["projector","diffusion"].includes(m.preview||""))) &&
     query.toLowerCase().trim().split(/\s+/).every(term =>
-      [m.name, m.filename, m.quantization, m.purpose].join(" ").toLowerCase().includes(term))
+      [m.name, m.filename, m.quantization, m.purpose, m.estimated_weight_gb, m.parameters_b ? m.parameters_b+"B" : ""].join(" ").toLowerCase().includes(term))
   ).sort((a,b) => Number(b.installed)-Number(a.installed) || (a.parameters_b ?? 0)-(b.parameters_b ?? 0));
   const chosen = visible.find(m => m.id === selected) ?? visible[0];
   const currentId = chosen?.id;
@@ -202,7 +220,7 @@ export default function InstallerWizard({onEngineChange,chatBusy,onPreview,previ
       void refresh(false);
     }
   }, [jobs, models, refresh]);
-  const latestJob = jobs.filter(job => job.model_id === currentId).sort((a, b) => (b.created_at || 0) - (a.created_at || 0))[0];
+  const latestJob = currentId ? latestJobs.get(currentId) : undefined;
   const activeJob = latestJob && (latestJob.status === "queued" || latestJob.status === "downloading") ? latestJob : undefined;
   const failedJob = latestJob?.status === "failed" ? latestJob : undefined;
 
@@ -253,11 +271,22 @@ export default function InstallerWizard({onEngineChange,chatBusy,onPreview,previ
     } finally {setBusy(false);onEngineChange?.()}
   }
 
-  return <div className="installer-page library">
+  return <div className="installer-page library model-library">
     <div className="library-head">
-      <div><h1>Model library</h1><p>Chat with local models, ask about photos or create images with Stable Diffusion.</p></div>
-      <button className="installer-ghost-button" onClick={() => void scanLocalModels()} disabled={busy}><RefreshCw size={14}/> Scan local files</button>
+      <div>
+        <button className="back-chat" onClick={onBack}><ChevronRight size={16}/> Back to chat</button>
+        <h1>Model library</h1>
+      </div>
+      <button className="installer-ghost-button" onClick={() => void scanLocalModels()} disabled={busy}><RefreshCw size={15}/> Scan local files</button>
     </div>
+    <div className="machine-strip">
+    {running && <div className="running-model">
+      <span className="state-dot online"/>
+      <div><small>Running</small><strong title={running.name}>{running.name}</strong></div>
+      <button className="installer-ghost-button" disabled={busy} onClick={() => {
+        setFilter("All"); setQuery(""); inspectModel(running.id);
+      }}><SlidersHorizontal size={16}/> Manage</button>
+    </div>}
     <details className="machine">
       <summary><Cpu size={16}/> Hardware &amp; storage
         {hardware && <span>{hardware.ram_gb ?? "—"} GB RAM · {hardware.model_directory_free_gb ?? "—"} GB free</span>}
@@ -273,27 +302,27 @@ export default function InstallerWizard({onEngineChange,chatBusy,onPreview,previ
         <div className="installer-gpu-list"><strong>Graphics adapters</strong>{hardware.gpus.length ? hardware.gpus.map((gpu, index) => <div key={gpu.name + "-" + index}><span>{gpu.name}</span><small>{gpu.vram_gb_reported == null ? "VRAM unknown" : gpu.vram_gb_reported + " GB reported VRAM"}</small></div>) : <p>No GPU information was returned by the operating system.</p>}</div>
         <p className="installer-muted">{hardware.os} {hardware.os_release} · Models saved to <code>{hardware.model_directory}</code></p>
         <p className="installer-disclaimer"><ShieldCheck size={14}/> GPU memory and compatibility are estimates. Confirm that the selected model generates a response before relying on performance.</p>
-        {window.brahmaDesktop?.storage && <div style={{ marginTop: "0.75rem" }}>
+        {window.brahmaDesktop?.storage && <div className="storage-config-wrap">
           <button type="button" className="installer-ghost-button" onClick={() => setStorageOpen(o => !o)}>
-            <HardDrive size={14}/> {storageOpen ? "Hide custom storage folders" : "Change data / models / SSD cache folders"}
+            <HardDrive size={15}/> {storageOpen ? "Hide custom storage folders" : "Change data / models / SSD cache folders"}
           </button>
-          {storageOpen && <div style={{ marginTop: "0.75rem", padding: "0.85rem", borderRadius: "10px", background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", display: "grid", gap: "0.6rem" }}>
-            <div style={{ display: "grid", gridTemplateColumns: "180px 1fr auto", gap: "0.5rem", alignItems: "center" }}>
+          {storageOpen && <div className="storage-config-panel">
+            <div className="storage-config-row">
               <small>Models (<code>BRAHMA_MODEL_DIR</code>)</small>
-              <input value={modelDirInput} onChange={e => setModelDirInput(e.target.value)} placeholder={storageDefaults?.modelDir || "Default models folder"} style={{ padding: "0.4rem 0.6rem", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.14)", background: "rgba(0,0,0,0.25)", color: "inherit" }}/>
+              <input value={modelDirInput} onChange={e => setModelDirInput(e.target.value)} placeholder={storageDefaults?.modelDir || "Default models folder"}/>
               <button type="button" className="installer-ghost-button" onClick={async () => { const p = await window.brahmaDesktop?.storage?.selectFolder("Select Models Folder"); if (p) setModelDirInput(p); }}>Browse</button>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "180px 1fr auto", gap: "0.5rem", alignItems: "center" }}>
+            <div className="storage-config-row">
               <small>SSD Cache (<code>BRAHMA_SSD_CACHE_DIR</code>)</small>
-              <input value={ssdCacheDirInput} onChange={e => setSsdCacheDirInput(e.target.value)} placeholder={storageDefaults?.ssdCacheDir || "Default SSD cache folder"} style={{ padding: "0.4rem 0.6rem", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.14)", background: "rgba(0,0,0,0.25)", color: "inherit" }}/>
+              <input value={ssdCacheDirInput} onChange={e => setSsdCacheDirInput(e.target.value)} placeholder={storageDefaults?.ssdCacheDir || "Default SSD cache folder"}/>
               <button type="button" className="installer-ghost-button" onClick={async () => { const p = await window.brahmaDesktop?.storage?.selectFolder("Select SSD Cache Folder"); if (p) setSsdCacheDirInput(p); }}>Browse</button>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "180px 1fr auto", gap: "0.5rem", alignItems: "center" }}>
+            <div className="storage-config-row">
               <small>Data Dir (<code>BRAHMA_DATA_DIR</code>)</small>
-              <input value={dataDirInput} onChange={e => setDataDirInput(e.target.value)} placeholder={storageDefaults?.dataDir || "Default brahma-desk data folder"} style={{ padding: "0.4rem 0.6rem", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.14)", background: "rgba(0,0,0,0.25)", color: "inherit" }}/>
+              <input value={dataDirInput} onChange={e => setDataDirInput(e.target.value)} placeholder={storageDefaults?.dataDir || "Default brahma-desk data folder"}/>
               <button type="button" className="installer-ghost-button" onClick={async () => { const p = await window.brahmaDesktop?.storage?.selectFolder("Select Brahma Desk Data Folder"); if (p) setDataDirInput(p); }}>Browse</button>
             </div>
-            <div style={{ display: "flex", gap: "0.5rem", justifyContent: "flex-end", marginTop: "0.25rem" }}>
+            <div className="storage-config-actions">
               <button type="button" className="installer-ghost-button" disabled={busy} onClick={() => { setDataDirInput(""); setModelDirInput(""); setSsdCacheDirInput(""); }}>Reset defaults</button>
               <button type="button" className="installer-primary" disabled={busy} onClick={() => void saveStorageLocations()}>Save &amp; Apply</button>
             </div>
@@ -302,50 +331,56 @@ export default function InstallerWizard({onEngineChange,chatBusy,onPreview,previ
       </>}
       </div>
     </details>
-    {error && <div className="installer-alert error"><AlertCircle size={17}/><span>{error}</span><button onClick={() => setError("")} aria-label="Dismiss error"><XCircle size={15}/></button></div>}
-    {notice && <div className="installer-alert info"><CheckCircle2 size={17}/><span>{notice}</span></div>}
+    </div>
+    {error && <div role="alert" className="installer-alert error"><AlertCircle size={16}/><span>{error}</span><button className="installer-retry" onClick={() => void refresh()} disabled={busy}>Retry</button><button onClick={() => setError("")} aria-label="Dismiss error"><XCircle size={16}/></button></div>}
+    {notice && <div role="status" className="installer-alert info"><CheckCircle2 size={16}/><span>{notice}</span></div>}
     {skipped.length > 0 && <details className="model-file skipped"><summary>{skipped.length} local {skipped.length===1 ? "file" : "files"} skipped</summary>
       {skipped.map((item,i)=><p key={i}>{item.filename} · {item.reason}</p>)}
     </details>}
-    <div className="library-layout">
+    <div className={`library-layout ${chosen ? "" : "no-detail"}`}>
       <section className="library-browser">
-        <label className="model-search"><Search size={16}/><input type="search" aria-label="Search models" placeholder="Search by name, size or use case" value={query} onChange={e=>setQuery(e.target.value)} /></label>
-        <div className="library-tabs">{["All","Installed","Chat","Code","Image"].map(f=>
+        <label className="model-search"><Search size={16}/><input ref={searchRef} type="search" aria-label="Search models" placeholder="Search by name, size or use case" value={query} onChange={e=>setQuery(e.target.value)} /></label>
+        <div className="library-tabs">{["All","Installed","Discover","Downloads","Chat","Code","Image"].map(f=>
           <button key={f} aria-pressed={filter===f} onClick={()=>setFilter(f)}>{f}</button>)}
-          <span>{visible.length} models</span>
+          {hardware && <span>{visible.length} {visible.length === 1 ? "model" : "models"}</span>}
         </div>
-        {!visible.length && <div className="library-empty">{!hardware ? "Loading models…" : <>No matches. <button onClick={()=>{setQuery("");setFilter("All")}}>Clear filters</button></>}</div>}
+        {!visible.length && <div className="library-empty">{!hardware ? (error ? <>No models loaded while the backend is offline. <button onClick={() => void refresh()}>Retry connection</button></> : <span role="status"><RefreshCw className="installer-spin" size={16}/> Loading models…</span>) : <>{filter === "Downloads" && !query ? "No downloads yet." : "No matching models."} <button onClick={()=>{setQuery("");setFilter("All")}}>Clear filters</button></>}</div>}
         {visible.map(model => {
           const code = /coder/i.test(model.name);
+          const Symbol = model.preview === "diffusion" ? Palette : ["vision", "projector"].includes(model.preview ?? "") ? ImagePlus : code ? Code2 : MessageSquare;
+          const job = latestJobs.get(model.id);
+          const state = running?.id === model.id ? "Active" : model.installed ? "Installed" :
+            job?.status === "downloading" ? job.progress + "%" : job?.status === "queued" ? "Queued" :
+            job?.status === "failed" ? "Failed" : filter === "Downloads" ? job?.status : null;
           return <button key={model.id} className="model-row" aria-pressed={model.id===currentId} disabled={busy}
-            onClick={()=>{setSelected(model.id);setStep("select");setNotice("");setError("")}}>
-            <span className={code ? "model-symbol code" : "model-symbol"}>{code ? <Code2 size={18}/> : <MessageSquare size={16}/>}</span>
+            onClick={()=>{inspectModel(model.id);setStep("select");setNotice("");setError("")}}>
+            <span className="model-symbol" data-kind={model.preview || (code ? "code" : "chat")}><Symbol size={27}/></span>
             <span className="model-title"><strong>{model.name}</strong><small>{model.purpose}</small></span>
             <span className="model-size">{model.estimated_weight_gb} GiB<small>{model.quantization}</small></span>
-            {model.installed ? <CheckCircle2 className="on-disk" aria-label="Installed" size={16}/> : <Download size={15} aria-label="Available to download"/>}
+            {state ? <span className={model.installed ? "on-disk" : "job-status"}>{model.installed && <CheckCircle2 size={15}/>}{state}</span> : <Download size={16} aria-label="Available to download"/>}
           </button>
         })}
       </section>
-      {chosen && <aside className="model-detail">
+      {chosen && <aside ref={detailRef} tabIndex={-1} className="model-detail" aria-label="Model details" key={currentId}>
+        <div className="detail-body">
+        <button className="back-list" onClick={() => searchRef.current?.focus()}><ArrowDown size={15}/> Back to models</button>
         <div className="model-badges">
           <span className={"installer-tag "+chosen.recommendation}>{chosen.repo_id === "local-file" ? "Local file" : recommendationLabel[chosen.recommendation]}</span>
-          {chosen.installed && <span className="on-disk">{(preview?preview===chosen.preview:activeModel===currentId) ? "● Active" : "Installed"}</span>}
+          {chosen.installed && <span className="on-disk"><CheckCircle2 size={16}/>{running?.id === currentId ? "Active" : "Installed"}</span>}
         </div>
         <h2>{chosen.name}</h2>
         <p>{chosen.parameters_b ? chosen.parameters_b+"B · " : ""}{chosen.quantization} · {chosen.estimated_weight_gb} GiB</p>
         {chosen.reasons.map(reason=><p key={reason}>{reason}</p>)}
         {chosen.parameters_b === 72 && <p>72B has not been tested. SSD streaming can be slow.</p>}
-        <details className="model-file"><summary>File &amp; license</summary><p>{chosen.installed_path || chosen.filename}</p><p>{chosen.repo_id} · {chosen.license}</p></details>
-    {activeModel===currentId&&applied&&<p role="status">Active configuration · {applied.mode?.toUpperCase()} · {applied.context_size?.toLocaleString()} tokens</p>}
+
+    {activeModel===currentId&&applied&&<p className="applied-config" role="status">Active · {applied.mode?.toUpperCase()} · {applied.context_size?.toLocaleString()} tokens</p>}
     {busy&&step==="configure"&&<p role="status">Checking the model and testing your settings. Large files may take a while.</p>}
     {chatBusy&&<p>Finish or stop the current reply before applying settings.</p>}
-    {!chosen.preview && <><div className="installer-config-controls"><label>Context length<select disabled={busy} value={contextSize} onChange={e => setContextSize(Number(e.target.value))}><option value={2048}>2,048 tokens</option><option value={4096}>4,096 tokens</option><option value={8192}>8,192 tokens</option><option value={16384}>16,384 tokens</option></select></label><label>Inference placement<select disabled={busy} value={mode} onChange={e => setMode(e.target.value)}><option value="auto">Automatic</option><option value="cpu">CPU</option><option value="gpu">GPU preferred</option><option value="hybrid">CPU + GPU</option><option value="cpu+ram+gpu">CPU + RAM + GPU</option><option value="cpu+ram">CPU + RAM</option><option value="cpu+ram+ssd+gpu">SSD streaming · CPU + RAM + GPU</option></select></label></div>
-    {mode === "cpu+ram+ssd+gpu" && <section className="installer-section">
-      <strong>SSD weight streaming</strong>
+    {!chosen.preview && <details className="model-options" open={chosen.installed}>
+      <summary><SlidersHorizontal size={17}/> Configuration <ChevronRight size={16}/></summary>
+      <div className="installer-config-controls"><label>Context length<select disabled={busy} value={contextSize} onChange={e => setContextSize(Number(e.target.value))}><option value={2048}>2,048 tokens</option><option value={4096}>4,096 tokens</option><option value={8192}>8,192 tokens</option><option value={16384}>16,384 tokens</option></select></label><label>Inference placement<select disabled={busy} value={mode} onChange={e => setMode(e.target.value)}><option value="auto">Automatic</option><option value="cpu">CPU</option><option value="gpu">GPU preferred</option><option value="hybrid">CPU + GPU</option><option value="cpu+ram+gpu">CPU + RAM + GPU</option><option value="cpu+ram">CPU + RAM</option><option value="cpu+ram+ssd+gpu">SSD · CPU + RAM + GPU</option></select></label></div>
+    {mode === "cpu+ram+ssd+gpu" && <details className="installer-section"><summary><HardDrive size={16}/> Advanced SSD streaming</summary>
       <p>FlashKV and prefetch are enabled. Large models can take minutes to respond.</p>
-      {activeModel===currentId&&applied&&<p role="status">Active configuration · {applied.mode?.toUpperCase()} · {applied.context_size?.toLocaleString()} tokens</p>}
-    {busy&&step==="configure"&&<p role="status">Checking the model and testing your settings. Large files may take a while.</p>}
-    {chatBusy&&<p>Finish or stop the current reply before applying settings.</p>}
     <div className="installer-config-controls">
         <label>Staging buffers<select disabled={busy} value={staging} onChange={e => setStaging(Number(e.target.value))}>
           {[8, 16, 32, 64, 128, 256].map(n => <option key={n} value={n}>{n} MiB</option>)}
@@ -355,7 +390,10 @@ export default function InstallerWizard({onEngineChange,chatBusy,onPreview,previ
         </select></label>
       </div>
       <label><input type="checkbox" disabled={busy} checked={streamCuda} onChange={e => setStreamCuda(e.target.checked)} /> Use a {staging / 2} MiB CUDA tile for streamed weights (requires an NVIDIA GPU)</label>
-    </section>}</>}
+    </details>}</details>}
+        <details className="model-file"><summary><ShieldCheck size={16}/> File &amp; license</summary><p>{chosen.installed_path || chosen.filename}</p><p>{chosen.repo_id} · {chosen.license}</p></details>
+        </div>
+        <div className="model-actions">
         {activeJob ? <div aria-live="polite">
       {activeJob && <div className="installer-download-card"><div className="installer-download-title"><strong>{activeJob.name}</strong><span>{activeJob.progress}%</span><button className="installer-cancel-download" onClick={async () => { try { await api("/api/installer/downloads/" + activeJob.id + "/cancel", { method: "POST" }); await refresh(); } catch (e) { setError(e instanceof Error ? e.message : "Could not cancel download."); } }}>Cancel</button></div><div className="installer-progress"><div style={{ width: activeJob.progress + "%" }}/></div><p>Downloading from Hugging Face. Partial files are retained for resume support.</p></div>}
         </div> : chosen.installed && chosen.preview ?
@@ -365,8 +403,9 @@ export default function InstallerWizard({onEngineChange,chatBusy,onPreview,previ
           <button className="installer-primary" disabled={busy || chosen.recommendation==="unsupported"} onClick={()=>void beginDownload()}>
           <Download size={16}/>{busy ? "Working…" : "Download · "+chosen.estimated_weight_gb+" GiB"}</button>}
       {failedJob && <div className="installer-alert error"><AlertCircle size={17}/><span>{failedJob.error || "Download failed."}</span><button className="installer-retry" onClick={async () => { try { await api("/api/installer/downloads/" + failedJob.id + "/retry", { method: "POST" }); await refresh(false); } catch (e) { setError(e instanceof Error ? e.message : "Retry failed."); } }}>Retry</button></div>}
+        </div>
       </aside>}
     </div>
-    <footer className="installer-footer">Catalog files come from Hugging Face. Hardware estimates are a guide. Activation checks the actual file.</footer>
+    <footer className="installer-footer">Downloads come from Hugging Face. Activation checks the model on this device.</footer>
   </div>;
 }
