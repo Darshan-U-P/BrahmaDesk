@@ -58,11 +58,15 @@ def main():
     ap.add_argument('--cancel-check',action='store_true',
                     help='Interrupt a new prompt during prefill, then repeat the first turn')
     ap.add_argument('--layers',type=int,default=20)
+    ap.add_argument('--threads',type=int,default=6,
+                    help='CPU worker threads (default 6 to match the archived Qwen3-30B-A3B profile)')
     args=ap.parse_args()
     if not 1 <= args.limit <= 3600:
         ap.error('--limit must be between 1 and 3600 seconds')
     if not 1 <= args.repeats <= 10:
         ap.error('--repeats must be between 1 and 10')
+    if not 1 <= args.threads <= 16:
+        ap.error('--threads must be between 1 and 16')
     case_names=args.cases.split(',')
     unknown=sorted(set(case_names)-dict(PROMPTS).keys())
     if not case_names or unknown:
@@ -82,7 +86,7 @@ def main():
     env=dict(os.environ,BRAHMA_DATA_DIR=str(run),BRAHMA_MODEL_DIR=str(args.model.resolve().parent),
              BRAHMA_PACKAGED_LLAMA_SERVER_EXE=str(args.exe.resolve()),BRAHMA_NATIVE_DESKTOP='1',
              BRAHMA_ENGINE_V1_ENABLED='1',BRAHMA_BACKEND_PORT=str(port),BRAHMA_SHUTDOWN_TOKEN=token,
-             LLAMA_MODEL_PATH=str(args.model.resolve()),LLAMA_THREADS='15',LLAMA_CONTEXT_SIZE='2048',
+             LLAMA_MODEL_PATH=str(args.model.resolve()),LLAMA_THREADS=str(args.threads),LLAMA_CONTEXT_SIZE='2048',
              LLAMA_LOAD_MODE='cpu+ram+ssd+gpu',LLAMA_GPU_LAYERS=str(args.layers))
     if args.profile:
         env.update(BHRAMA_LATENCY_LOG=str(run/'engine.jsonl'),
@@ -144,7 +148,7 @@ def main():
               pid=engine.pid,argv=engine.cmdline(),tokens=args.tokens,model=args.model.name,
               sha256=hashlib.sha256(args.exe.read_bytes()).hexdigest(),mode=args.mode,
               backend="source" if args.backend_python else "packaged",
-              repeats=args.repeats,profile=args.profile),indent=2))
+              repeats=args.repeats,threads=args.threads,profile=args.profile),indent=2))
         if args.cancel_check:
             assert args.profile and args.mode=='full' and args.cases.startswith("hello,repeat")
         case_order=case_names * args.repeats
