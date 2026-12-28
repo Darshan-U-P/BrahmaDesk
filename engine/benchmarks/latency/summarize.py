@@ -79,7 +79,7 @@ def parse_engine_log(path: Path) -> list[dict[str, Any]]:
     return records
 
 
-def load_run(run_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
+def load_run(run_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     results = read_jsonl(run_dir / "results.jsonl")
     engine_events = read_jsonl(run_dir / "engine.jsonl")
     engine_requests = [
@@ -88,20 +88,35 @@ def load_run(run_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]],
     ]
     startup_path = run_dir / "startup.json"
     startup = json.loads(startup_path.read_text(encoding="utf-8")) if startup_path.is_file() else {}
+    native_load = next((event for event in engine_events if "load_ms" in event), {})
+    startup["native_model_map_ms"] = number(native_load.get("load_ms"))
+    startup["native_model_init_ms"] = number(native_load.get("init_ms"))
+    startup["native_ssd_cache_hit"] = native_load.get("cache_hit")
+    backend_events = read_jsonl(run_dir / "backend.jsonl")
+    startup["backend_verify_ms"] = next(
+        (event.get("ms") for event in backend_events if event.get("stage") == "verify"), None
+    )
     native_log = parse_engine_log(run_dir / "engine-server.log")
-    return results, engine_requests, startup, native_log
+    return results, engine_requests, startup, native_log, backend_events
 
 
 def build_rows(
     results: list[dict[str, Any]],
     engine_requests: list[dict[str, Any]],
     native_log: list[dict[str, Any]],
+    backend_events: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for index, result in enumerate(results):
         engine = engine_requests[index] if index < len(engine_requests) else {}
         native = native_log[index] if index < len(native_log) else {}
         ids = engine.get("ids")
+        request_id = result.get("request_id")
+        request_events = {
+            str(event.get("stage")): event
+            for event in backend_events
+            if request_id and event.get("request_id") == request_id
+        }
         arrivals = result.get("arrivals") or []
         arrival_intervals_ms = [
             (float(arrivals[i]) - float(arrivals[i - 1])) * 1000
@@ -131,6 +146,14 @@ def build_rows(
             "api_ttft_s": number(result.get("ttft_s")),
             "wall_s": number(result.get("wall_s")),
             "headers_s": number(result.get("headers_s")),
+            "context_preparation_ms": number(request_events.get("chat_context_ready", {}).get("ms")),
+            "backend_dispatch_ms": number(request_events.get("dispatch", {}).get("ms")),
+            "engine_preflight_ms": number(request_events.get("engine_request_preflight", {}).get("ms")),
+            "engine_request_setup_ms": number(request_events.get("request_setup", {}).get("ms")),
+            "engine_first_upstream_ms": number(request_events.get("first_upstream", {}).get("ms")),
+            "api_first_downstream_ms": number(request_events.get("first_downstream", {}).get("ms")),
+            "backend_stream_complete_ms": number(request_events.get("request_complete", {}).get("ms")),
+            "api_persisted_ms": number(request_events.get("persisted", {}).get("ms")),
             "engine_prefill_s": engine_prefill_ms / 1000.0 if engine_prefill_ms is not None else number(native.get("prefill_s")),
             "engine_ttft_s": engine_first_ms / 1000.0 if engine_first_ms is not None else number(native.get("engine_ttft_s")),
             "engine_decode_s": engine_decode_s,
@@ -155,9 +178,20 @@ def build_rows(
                 float(engine["expert_h2d"]) / (1024 * 1024)
                 if number(engine.get("expert_h2d")) is not None else None
             ),
-            "engine_attention_ms": number(engine.get("attention_ms")),
-            "engine_gpu_experts_ms": number((engine.get("decode") or {}).get("gpu_experts")),
-            "engine_cpu_experts_ms": number((engine.get("decode") or {}).get("cpu_experts")),
+            "prompt_attention_ms": number((engine.get("prompt") or {}).get("attention")),
+            "decode_attention_ms": number((engine.get("decode") or {}).get("attention")),
+            "prompt_gpu_experts_ms": number((engine.get("prompt") or {}).get("gpu_experts")),
+            "decode_gpu_experts_ms": number((engine.get("decode") or {}).get("gpu_experts")),
+            "prompt_cpu_experts_ms": number((engine.get("prompt") or {}).get("cpu_experts")),
+            "decode_cpu_experts_ms": number((engine.get("decode") or {}).get("cpu_experts")),
+            "prompt_weight_read_ms": number((engine.get("prompt") or {}).get("weight_read")),
+            "decode_weight_read_ms": number((engine.get("decode") or {}).get("weight_read")),
+            "prompt_cache_wait_ms": number((engine.get("prompt") or {}).get("cache_wait")),
+            "decode_cache_wait_ms": number((engine.get("decode") or {}).get("cache_wait")),
+            "prompt_routing_ms": number((engine.get("prompt") or {}).get("routing")),
+            "decode_routing_ms": number((engine.get("decode") or {}).get("routing")),
+            "expert_copy_ms": number(engine.get("expert_copy_ms")),
+            "kv_lookups": number(engine.get("kv_lookups")),
             "system_cpu_pct": number(result.get("system_cpu_pct")),
             "engine_cpu_pct": number(result.get("engine_cpu_pct")),
             "engine_rss_peak_mib": (
@@ -181,7 +215,7 @@ def build_rows(
 
 
 def compare_ids(rows: list[dict[str, Any]], baseline_dir: Path) -> tuple[int, int, list[str]]:
-    baseline_results, baseline_engine, _, _ = load_run(baseline_dir)
+    baseline_results, baseline_engine, _, _, _ = load_run(baseline_dir)
     baseline_by_index = {
         int(item.get("index", index)): item.get("ids")
         for index, item in enumerate(baseline_engine)
@@ -219,10 +253,10 @@ def main() -> None:
     if not run_dir.is_dir():
         parser.error(f"Run directory does not exist: {run_dir}")
 
-    results, engine_requests, startup, native_log = load_run(run_dir)
+    results, engine_requests, startup, native_log, backend_events = load_run(run_dir)
     if not results:
         parser.error(f"No results.jsonl records found in {run_dir}")
-    rows = build_rows(results, engine_requests, native_log)
+    rows = build_rows(results, engine_requests, native_log, backend_events)
 
     csv_path = run_dir / "results.csv"
     with csv_path.open("w", newline="", encoding="utf-8") as stream:
@@ -251,6 +285,9 @@ def main() -> None:
         f"| Backend launch to engine spawn | {fmt(startup.get('launch_s'))} |",
         f"| Engine spawn to ready | {fmt(startup.get('init_s'))} |",
         f"| Total app launch to ready | {fmt(startup.get('ready_s'))} |",
+        f"| Backend model SHA-256 verification | {fmt(startup.get('backend_verify_ms'))} ms |",
+        f"| Native GGUF mapping | {fmt(startup.get('native_model_map_ms'))} ms |",
+        f"| Native model initialization | {fmt(startup.get('native_model_init_ms'))} ms |",
         "",
         "## Aggregate request timings",
         "",
