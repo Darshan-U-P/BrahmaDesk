@@ -5,7 +5,7 @@ from urllib.request import Request, urlopen
 import psutil
 
 ROOT = Path(__file__).resolve().parents[2]
-PACK = ROOT.parent / "desktop/release/v1.0.14/win-unpacked/resources"
+PACK = ROOT.parent / "desktop/release/v1.0.18/win-unpacked/resources"
 clock = time.perf_counter
 PROMPTS = [
     ("hello", "Hello! How are you today?"),
@@ -43,6 +43,8 @@ def main():
     ap.add_argument('--model',type=Path,default=Path('D:/model/Qwen3-30B-A3B-Q4_K_M.gguf'))
     ap.add_argument('--cases',default=','.join(k for k,_ in PROMPTS))
     ap.add_argument('--tokens',type=int,default=8)
+    ap.add_argument('--repeats',type=int,default=1,
+                    help='Repeat the selected prompt sequence in the same warm engine process (1..10)')
     ap.add_argument('--limit',type=float,default=118)
     ap.add_argument('--profile',action='store_true')
     ap.add_argument('--backend-python',type=Path,help='Run the source backend using this interpreter')
@@ -53,6 +55,12 @@ def main():
     args=ap.parse_args()
     if not 0 < args.limit <= 119:
         ap.error('Each request must have a timeout between 0 and 119 seconds')
+    if not 1 <= args.repeats <= 10:
+        ap.error('--repeats must be between 1 and 10')
+    case_names=args.cases.split(',')
+    unknown=sorted(set(case_names)-dict(PROMPTS).keys())
+    if not case_names or unknown:
+        ap.error('Unknown or empty --cases selection: '+', '.join(unknown))
     if not args.model.is_file() or not args.exe.is_file():
         ap.error('Both --exe and --model must point to existing files')
     if args.mode != 'off' and args.exe.resolve() == (PACK/'engine/BhramaEngine.exe').resolve():
@@ -71,7 +79,13 @@ def main():
              LLAMA_MODEL_PATH=str(args.model.resolve()),LLAMA_THREADS='15',LLAMA_CONTEXT_SIZE='2048',
              LLAMA_LOAD_MODE='cpu+ram+ssd+gpu',LLAMA_GPU_LAYERS=str(args.layers))
     if args.profile:
-        env.update(BHRAMA_LATENCY_LOG=str(run/'engine.jsonl'),BRAHMA_LATENCY_LOG=str(run/'backend.jsonl'))
+        env.update(BHRAMA_LATENCY_LOG=str(run/'engine.jsonl'),
+                   BRAHMA_LATENCY_LOG=str(run/'backend.jsonl'),
+                   BHRAMA_ENGINE_LOG=str(run/'engine-server.log'),
+                   BHRAMA_METRICS='1',BHRAMA_MOE_STATS='1')
+    # Keep transport reuse identical in the baseline and experimental modes.
+    # BHRAMA_DESKTOP_LATENCY controls engine experiments only.
+    env['BHRAMA_HTTP_REUSE']='1'
     env['BHRAMA_DESKTOP_LATENCY']=args.mode
     t0=clock()
     log=(run/'service.log').open('wb')
@@ -123,10 +137,12 @@ def main():
         (run/'startup.json').write_text(json.dumps(dict(launch_s=spawn-t0,init_s=ready-spawn,ready_s=ready-t0,
               pid=engine.pid,argv=engine.cmdline(),tokens=args.tokens,model=args.model.name,
               sha256=hashlib.sha256(args.exe.read_bytes()).hexdigest(),mode=args.mode,
-              backend="source" if args.backend_python else "packaged"),indent=2))
+              backend="source" if args.backend_python else "packaged",
+              repeats=args.repeats,profile=args.profile),indent=2))
         if args.cancel_check:
             assert args.profile and args.mode=='full' and args.cases.startswith("hello,repeat")
-        for index,key in enumerate(args.cases.split(',')):
+        case_order=case_names * args.repeats
+        for index,key in enumerate(case_order):
             if args.cancel_check and index == 1:
                 # Wait until the engine itself confirms prefill has started.
                 count = len((run/'engine.jsonl').read_text().splitlines())
@@ -176,7 +192,8 @@ def main():
             metrics={name:fn(vals(j)) if vals(j) else None for j,name,fn in [
                 (1,'system_cpu_pct',statistics.mean),(2,'engine_cpu_pct',statistics.mean),(3,'rss_bytes',max),
                 (4,'system_ram_bytes',max),(5,'gpu_pct',statistics.mean),(6,'vram_bytes',max),(7,'gpu_c',max)]}
-            info=dict(case=key,index=index,status=status,wall_s=end-begin,ttft_s=times[0] if times else None,
+            info=dict(case=key,index=index,repeat=index//len(case_names)+1,status=status,
+                      wall_s=end-begin,ttft_s=times[0] if times else None,
                       headers_s=headers,arrivals=times,answer=answer,pid=engine.pid,**metrics)
             print(json.dumps(info),flush=True)
             with (run/'results.jsonl').open('a') as f: print(json.dumps(info),file=f)
