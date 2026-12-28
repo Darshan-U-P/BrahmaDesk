@@ -55,6 +55,12 @@ Still from the engine directory:
 python .\benchmarks\latency\summarize.py .\build\latency\v265-baseline
 ```
 
+Run the local summary-tool tests first with:
+
+```powershell
+python -m unittest discover -s .\benchmarks\latency -p "test_*.py" -v
+```
+
 This writes results.csv and summary.md. Use the same prompt order, token limit and settings for each comparison.
 
 ## Try the experimental CPU expert policies only after baseline
