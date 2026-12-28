@@ -6,11 +6,11 @@ This harness measures the normal BrahmaDesk backend to BhramaEngine HTTP/SSE pat
 
 Run from the repository root in a Developer PowerShell for Visual Studio 2022:
 
-\`\`\`powershell
+```powershell
 cmake -S .\engine -B .\engine\build\v265_cuda -A x64
 cmake --build .\engine\build\v265_cuda --config Release
 ctest --test-dir .\engine\build\v265_cuda -C Release --output-on-failure
-\`\`\`
+```
 
 The engine CMake file enables CUDA when the installed toolkit is detected. Check the CMake configure output and nvcc --version before assuming the executable is CUDA-enabled.
 
@@ -18,9 +18,9 @@ The engine CMake file enables CUDA when the installed toolkit is detected. Check
 
 Use the same Python environment that can import and run the BrahmaDesk backend:
 
-\`\`\`powershell
+```powershell
 python -m pip install psutil
-\`\`\`
+```
 
 The backend's other dependencies must already be installed in that environment. If necessary, install the repository's backend requirements using its existing requirements file.
 
@@ -28,13 +28,13 @@ The backend's other dependencies must already be installed in that environment. 
 
 From the engine directory, first run the baseline with no experimental MoE policy enabled:
 
-\`\`\`powershell
+```powershell
 $python = (Get-Command python).Source
 $model = "D:\model\Qwen3-30B-A3B-Q4_K_M.gguf"
 $exe = ".\build\v265_cuda\Release\BhramaEngine.exe"
 
 python .\benchmarks\latency\desktop.py v265-baseline --exe $exe --model $model --backend-python $python --profile --mode off --cases hello,repeat,code,chat,medium --repeats 2 --tokens 8 --limit 300
-\`\`\`
+```
 
 This sends five prompt cases twice (ten requests) through one engine process. Startup is measured once; the first request is the first-use sample, and subsequent requests measure warm-process behavior. The repeated hello and medium cases help expose prompt-prefix reuse. Each run gets a new, private test data directory under engine/build/latency/.
 
@@ -51,9 +51,9 @@ The benchmark creates:
 
 Still from the engine directory:
 
-\`\`\`powershell
+```powershell
 python .\benchmarks\latency\summarize.py .\build\latency\v265-baseline
-\`\`\`
+```
 
 This writes results.csv and summary.md. Use the same prompt order, token limit and settings for each comparison.
 
@@ -61,11 +61,11 @@ This writes results.csv and summary.md. Use the same prompt order, token limit a
 
 Create a separate run directory for each mode. Do not reuse a run name:
 
-\`\`\`powershell
+```powershell
 python .\benchmarks\latency\desktop.py v265-mapped --exe $exe --model $model --backend-python $python --profile --mode mapped --cases hello,repeat,code,chat,medium --repeats 2 --tokens 8 --limit 300
 
 python .\benchmarks\latency\summarize.py .\build\latency\v265-mapped --baseline .\build\latency\v265-baseline
-\`\`\`
+```
 
 The mapped, grouped and full modes are experimental engine paths selected by BHRAMA_DESKTOP_LATENCY. The harness sets BHRAMA_HTTP_REUSE=1 for every mode so HTTP keep-alive is not a hidden difference between baseline and candidates. Start with mapped; measure correctness and latency before trying grouped or full.
 
