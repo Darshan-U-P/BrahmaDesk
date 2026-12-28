@@ -101,7 +101,7 @@ def build_rows(
     for index, result in enumerate(results):
         engine = engine_requests[index] if index < len(engine_requests) else {}
         native = native_log[index] if index < len(native_log) else {}
-        ids = engine.get("ids", [])
+        ids = engine.get("ids")
         arrivals = result.get("arrivals") or []
         arrival_intervals_ms = [
             (float(arrivals[i]) - float(arrivals[i - 1])) * 1000
@@ -121,7 +121,7 @@ def build_rows(
             if generated_tokens > 1 and engine_decode_s is not None and engine_decode_s > 0
             else None
         )
-        id_hash = hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode("utf-8")).hexdigest() if ids else ""
+        id_hash = hashlib.sha256(json.dumps(ids, separators=(",", ":")).encode("utf-8")).hexdigest() if isinstance(ids, list) and ids else ""
         rows.append({
             "index": result.get("index", index),
             "repeat": result.get("repeat", 1),
@@ -175,7 +175,7 @@ def build_rows(
             ),
             "gpu_temperature_c": number(result.get("gpu_c")),
             "token_ids_sha256": id_hash,
-            "token_ids": json.dumps(ids, separators=(",", ":")) if ids else "",
+            "token_ids": json.dumps(ids, separators=(",", ":")) if isinstance(ids, list) else "",
         })
     return rows
 
