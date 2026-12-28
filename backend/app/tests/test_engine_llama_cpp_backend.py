@@ -164,12 +164,15 @@ def test_generate_uses_full_messages_and_streams_chunks(
             assert method == "POST"
             assert url.endswith("/v1/chat/completions")
             assert json["stream"] is True
+            assert "_brahma_request_id" not in json
             assert json["messages"] == [
                 {"role": "system", "content": "Be concise."},
                 {"role": "user", "content": "Hello"},
             ]
             return FakeResponse()
 
+    latency_log = tmp_path / "backend.jsonl"
+    monkeypatch.setenv("BRAHMA_LATENCY_LOG", str(latency_log))
     monkeypatch.setattr(backend, "_endpoint_ready", endpoint_ready)
     monkeypatch.setattr("app.engine.bhrama_backend.httpx.AsyncClient", FakeClient)
 
@@ -182,6 +185,7 @@ def test_generate_uses_full_messages_and_streams_chunks(
                     {"role": "system", "content": "Be concise."},
                     {"role": "user", "content": "Hello"},
                 ],
+                options={"_brahma_request_id": "trace-123"},
                 stream=True,
             )
         ):
@@ -191,6 +195,9 @@ def test_generate_uses_full_messages_and_streams_chunks(
     chunks = asyncio.run(collect())
     assert "".join(chunk.text for chunk in chunks) == "Hello world"
     assert any(chunk.finished and chunk.finish_reason == "stop" for chunk in chunks)
+    events = [json.loads(line) for line in latency_log.read_text(encoding="utf8").splitlines()]
+    assert any(event["stage"] == "first_upstream" and event["request_id"] == "trace-123" for event in events)
+    assert any(event["stage"] == "request_complete" and event["request_id"] == "trace-123" for event in events)
 
 def test_native_ssd_settings_are_scoped_to_streaming(tmp_path: Path) -> None:
     model = tmp_path / "test.gguf"
