@@ -14,15 +14,15 @@ ctest --test-dir .\engine\build\v265_cuda -C Release --output-on-failure
 
 The engine CMake file enables CUDA when the installed toolkit is detected. Check the CMake configure output and nvcc --version before assuming the executable is CUDA-enabled.
 
-## Install the Python benchmark dependency
+## Install the Python benchmark dependencies
 
-Use the same Python environment that can import and run the BrahmaDesk backend:
+From the repository root, use the same Python environment that will run the backend:
 
 ```powershell
-python -m pip install psutil
+python -m pip install -r .ackendequirements.txt pytest psutil
+python -m pytest .ackendapp	ests	est_engine_llama_cpp_backend.py -q
 ```
 
-The backend's other dependencies must already be installed in that environment. If necessary, install the repository's backend requirements using its existing requirements file.
 
 ## Run ten requests through the desktop backend path
 
