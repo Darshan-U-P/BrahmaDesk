@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("brahmaDesktop", {
+  backendUrl: ipcRenderer.sendSync("app:backend-url"),
   getVersion: () => ipcRenderer.invoke("app:version"),
   selectLlamaServer: () => ipcRenderer.invoke("dialog:select-llama-server"),
   storage: {

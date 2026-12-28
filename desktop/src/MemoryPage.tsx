@@ -51,7 +51,7 @@ export default function MemoryPage({profile,personalize,openSource,revision,load
   const [error,setError] = useState("");
   const [legacy,setLegacy]=useState(false);
   const [loaded,setLoaded] = useState(false);
-  const base = "http://127.0.0.1:8000/api/memories";
+  const base = `${window.brahmaDesktop?.backendUrl || "http://127.0.0.1:8000"}/api/memories`;
   const scope = "?profile_id="+encodeURIComponent(profile.id);
 
   async function load(signal?: AbortSignal) {

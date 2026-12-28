@@ -4,6 +4,7 @@ const { spawn } = require("node:child_process");
 const path = require("node:path");
 const fs = require("node:fs");
 const http = require("node:http");
+const net = require("node:net");
 const crypto = require("node:crypto");
 const { autoUpdater } = require("electron-updater");
 
@@ -15,8 +16,8 @@ let backendProcess = null;
 let quitting = false;
 let stopBackendPromise = null;
 
-const BACKEND_PORT = Number(process.env.BRAHMA_BACKEND_PORT || 8000);
-const BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`;
+let BACKEND_PORT = Number(process.env.BRAHMA_BACKEND_PORT || 8000);
+let BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`;
 const SHUTDOWN_TOKEN = crypto.randomBytes(32).toString("hex");
 const isDev = !app.isPackaged;
 
@@ -396,6 +397,9 @@ function stopBackend() {
 
 
 ipcMain.handle("app:version", () => app.getVersion());
+ipcMain.on("app:backend-url", (event) => {
+  event.returnValue = BACKEND_URL;
+});
 ipcMain.handle("dialog:select-llama-server", async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: "Select llama-server.exe",
@@ -592,11 +596,52 @@ function configureUpdater() {
 // Application startup
 // ---------------------------------------------------------------------------
 
+function tryBindPort(port) {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen({ host: "127.0.0.1", port, exclusive: true }, () => {
+      const address = server.address();
+      const boundPort = typeof address === "object" && address ? address.port : port;
+      server.close(() => resolve(boundPort));
+    });
+  });
+}
+
+function probeExistingBackend(port, timeoutMs = 800) {
+  return new Promise((resolve) => {
+    const req = http.get(`http://127.0.0.1:${port}/api/health`, { timeout: timeoutMs }, (res) => {
+      res.resume();
+      resolve(res.statusCode >= 200 && res.statusCode < 300);
+    });
+    req.on("error", () => resolve(false));
+    req.on("timeout", () => {
+      req.destroy();
+      resolve(false);
+    });
+  });
+}
+
+async function resolveBackendPort(preferredPort) {
+  try {
+    return await tryBindPort(preferredPort);
+  } catch (error) {
+    if (error && error.code === "EADDRINUSE" && await probeExistingBackend(preferredPort)) {
+      return preferredPort;
+    }
+    return await tryBindPort(0);
+  }
+}
+
 app.whenReady().then(async () => {
   if (!hasSingleInstanceLock) return;
 
   Menu.setApplicationMenu(null);
   try {
+    BACKEND_PORT = await resolveBackendPort(BACKEND_PORT);
+    BACKEND_URL = `http://127.0.0.1:${BACKEND_PORT}`;
+    log(`Using backend URL: ${BACKEND_URL}`);
+
     // Setup owns the application directory. Never erase profile data on startup.
     // Show the UI immediately. Backend startup can take time or fail; neither
     // condition should leave an invisible Electron process in Task Manager.

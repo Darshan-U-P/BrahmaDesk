@@ -49,7 +49,7 @@ const EMPTY_PROFILE_SETTINGS: ProfileSettings = {
   user_name: "", purpose: "", role: "", interests: "", goals: "",
   response_style: "Balanced", language: "English", additional_context: "",
 };
-const API = "http://127.0.0.1:8000";
+const API = window.brahmaDesktop?.backendUrl || "http://127.0.0.1:8000";
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "LP";
@@ -69,6 +69,7 @@ type UpdateState = {
 declare global {
   interface Window {
     brahmaDesktop?: {
+      backendUrl?: string;
       getVersion: () => Promise<string>;
       selectLlamaServer?: () => Promise<string | null>;
       storage?: {
@@ -92,7 +93,7 @@ declare global {
   }
 }
 const INITIAL_UPDATE_STATE: UpdateState = {
-  status: "idle", currentVersion: "1.0.16", availableVersion: null, percent: 0,
+  status: "idle", currentVersion: "1.0.17", availableVersion: null, percent: 0,
   releaseNotes: "", message: "Check for updates to see whether a newer version is available.",
 };
 
@@ -1166,7 +1167,7 @@ export default function App() {
     {memoryOpen && <main className="model-workspace">
       <div className="memory-workspace" aria-busy={profileBusy}>
         <button className="back-chat" onClick={() => setSettingsOpen(false)}><ChevronRight size={16}/> Back to chat</button>
-        {activeProfile ? <MemoryPage key={activeProfile.id} revision={memoryRevision} loadingProfile={profileBusy} profile={activeProfile} openSource={id=>{setSettingsOpen(false);void openConversation(id)}} personalize={()=>{void openEditProfile("Memory")}}/> : <div className="library installer-page memory-page"><div className="library-head"><div><h1>Memory</h1><p>Saved notes, chat details, and imported files stay scoped to your active profile.</p></div></div><div className="memory-offline"><Brain size={20}/><div><strong>{profileBusy ? "Loading profile…" : "Local backend is offline"}</strong><p>{profileBusy ? "Connecting to your local profile store." : "Start the backend service on 127.0.0.1:8000 to view and manage saved memories."}</p><button className="installer-ghost-button" disabled={profileBusy} onClick={() => { void refreshHealth(); void refreshProfiles(); }}><RefreshCw size={14}/>Retry connection</button></div></div></div>}
+        {activeProfile ? <MemoryPage key={activeProfile.id} revision={memoryRevision} loadingProfile={profileBusy} profile={activeProfile} openSource={id=>{setSettingsOpen(false);void openConversation(id)}} personalize={()=>{void openEditProfile("Memory")}}/> : <div className="library installer-page memory-page"><div className="library-head"><div><h1>Memory</h1><p>Saved notes, chat details, and imported files stay scoped to your active profile.</p></div></div><div className="memory-offline"><Brain size={20}/><div><strong>{profileBusy ? "Loading profile…" : "Local backend is offline"}</strong><p>{profileBusy ? "Connecting to your local profile store." : "Start the backend service on " + API.replace(/^https?:\/\//, "") + " to view and manage saved memories."}</p><button className="installer-ghost-button" disabled={profileBusy} onClick={() => { void refreshHealth(); void refreshProfiles(); }}><RefreshCw size={14}/>Retry connection</button></div></div></div>}
       </div>
     </main>}
     <main className="main" hidden={modelsOpen || memoryOpen}>

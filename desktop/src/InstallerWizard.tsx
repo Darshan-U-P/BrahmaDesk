@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SlidersHorizontal, ArrowDown, Palette, ImagePlus, AlertCircle, CheckCircle2, Search, Code2, MessageSquare, ChevronRight, Cpu, Download, HardDrive, RefreshCw, ShieldCheck, XCircle } from "./Icons";
 import "./installer.css";
 
-const API = "http://127.0.0.1:8000";
+const API = window.brahmaDesktop?.backendUrl || "http://127.0.0.1:8000";
 type Settings = { requested_mode?:string; model_id?: string; context_size?: number; mode?: string; stream_cuda?: boolean; staging_mb?: number; cache_mb?: number };
 type SavedSettings = Settings & { config?: Settings | null; configured?: boolean };
 type Hardware = {
@@ -161,7 +161,7 @@ export default function InstallerWizard({onBack,onEngineChange,chatBusy,onPrevie
     } catch (e) {
       const msg = e instanceof Error ? e.message : "";
       setError(/failed to fetch|networkerror|load failed/i.test(msg)
-        ? "Local backend is not reachable on 127.0.0.1:8000. Start the backend service and try again."
+        ? `Local backend is not reachable on ${API.replace(/^https?:\/\//, "")}. Start the backend service and try again.`
         : (msg || "Could not load installer data."));
     }
   }, []);
