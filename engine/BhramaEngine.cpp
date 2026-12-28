@@ -75,9 +75,9 @@
 namespace bhrama {
 
 #ifdef BHRAMA_USE_CUDA
-static constexpr const char* ENGINE_VERSION = "BhramaEngine v2.6.4 (native-cpp20+avx2+cuda+cache)";
+static constexpr const char* ENGINE_VERSION = "BhramaEngine v2.6.5-dev (native-cpp20+avx2+cuda+profiling)";
 #else
-static constexpr const char* ENGINE_VERSION = "BhramaEngine v2.6.4 (native-cpp20+avx2+cache)";
+static constexpr const char* ENGINE_VERSION = "BhramaEngine v2.6.5-dev (native-cpp20+avx2+profiling)";
 #endif
 
 // ---------------------------------------------------------------------------
@@ -3395,6 +3395,10 @@ public:
                 << ",\"attention_ms\":" << attention_wall_ms
 #ifdef BHRAMA_USE_CUDA
                 << ",\"expert_copy_ms\":" << m.expert_copy_ms << ",\"kernels\":" << m.kernels
+                << ",\"cuda_h2d_calls\":" << m.h2d << ",\"cuda_d2h_calls\":" << m.d2h
+                << ",\"cuda_uploads\":" << m.uploads << ",\"cuda_downloads\":" << m.downloads
+                << ",\"cuda_upload_ms\":" << m.upload_ms << ",\"cuda_download_ms\":" << m.download_ms
+                << ",\"cuda_kernel_ms\":" << m.kernel_ms << ",\"cuda_wait_ms\":" << m.wait_ms
                 << ",\"kv_lookups\":" << cached_kv_.storage->get_statistics().lookups-before.lookups
 #endif
                 << "}\n";
