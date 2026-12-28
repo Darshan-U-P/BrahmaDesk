@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .contracts import EngineError, EngineSettings, GenerationRequest
-from .llama_cpp_backend import LlamaCppServerBackend
+from .bhrama_backend import BhramaEngineBackend
 from .supervisor import EngineSupervisor
 
 
@@ -19,7 +19,7 @@ async def probe_runtime(
     startup_timeout: float = 180.0,
 ) -> dict[str, Any]:
     """Run one short generation and clean up only the backend-owned process."""
-    backend = LlamaCppServerBackend(executable, startup_timeout=startup_timeout)
+    backend = BhramaEngineBackend(executable, startup_timeout=startup_timeout)
     supervisor = EngineSupervisor(backend)
     result: dict[str, Any] = {"status": "failed", "mode": mode}
     try:

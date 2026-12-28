@@ -158,5 +158,5 @@ def test_engine_v1_installer_smoke_test_rejects_missing_runtime(
         asyncio.run(installer._run_engine_v1_smoke_test("local-test"))
 
     assert error.value.status_code == 409
-    assert "configured llama-server.exe" in error.value.detail
+    assert "BhramaEngine.exe" in error.value.detail
 

@@ -38,7 +38,7 @@ bool rope_device(float* device_values, const float* device_cos, const float* dev
                  int n_heads, int head_dim, bool neox_style, int batch=1);
 bool add_device(float* device_dst, const float* device_a, const float* device_b, size_t count);
 bool add_scaled_device(float* device_dst, const float* device_src, float scale, size_t count);
-bool zero_device(float* device_dst, size_t count);
+bool zero_device(float* device_dst, size_t count, const char** error = nullptr);
 bool silu_mul_device(float* device_a, const float* device_b, size_t count);
 // Pass cached addresses by value so the launch owns its pointer table.
 struct ExpertMatrices {

@@ -129,6 +129,14 @@
 .model-search:focus-within{border-color:var(--tint)}
 .library .model-search input{width:100%;height:39px;outline:none;background:transparent;border:0;font:inherit;color:var(--ink);cursor:text}
 .library-tabs { flex-wrap: wrap; margin: 12px 0; gap: 4px; }
+.model-guide { margin: 0 0 14px; color: var(--muted); font-size: 13px; line-height: 1.55; }
+.model-guide button { border: 0; background: none; padding: 0; color: var(--color-accent); text-decoration: underline; }
+.moe-skills { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 10px; }
+.moe-label, .moe-skills span { display: inline-block; font-size: 12px; border-radius: 6px; padding: 2px 7px; color: var(--color-accent); background: color-mix(in srgb,var(--color-accent) 10%, transparent); }
+.moe-label { margin-right: 6px; }
+.gif-maker input, .gif-maker label { display: block; max-width: 100%; margin-block: 14px; }
+.gif-maker img { display: block; max-width: 100%; max-height: 36vh; margin: 14px auto; border-radius: 8px; }
+.gif-maker a { text-decoration: none; }
 .library-tabs button,.library-empty button {
   padding: 7px 8px;
   background: transparent;

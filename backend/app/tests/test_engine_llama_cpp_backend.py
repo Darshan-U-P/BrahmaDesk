@@ -11,11 +11,11 @@ from app.engine.contracts import (
     EngineSettings,
     GenerationRequest,
 )
-from app.engine.llama_cpp_backend import LlamaCppServerBackend
+from app.engine.bhrama_backend import BhramaEngineBackend
 
 
 def test_inspect_model_rejects_missing_file(tmp_path: Path) -> None:
-    backend = LlamaCppServerBackend(tmp_path / "llama-server.exe")
+    backend = BhramaEngineBackend(tmp_path / "llama-server.exe")
 
     with pytest.raises(EngineError) as error:
         asyncio.run(backend.inspect_model(tmp_path / "missing.gguf"))
@@ -26,7 +26,7 @@ def test_inspect_model_rejects_missing_file(tmp_path: Path) -> None:
 def test_inspect_model_rejects_invalid_gguf_header(tmp_path: Path) -> None:
     model = tmp_path / "invalid.gguf"
     model.write_bytes(b"NOPE" + b"x" * 32)
-    backend = LlamaCppServerBackend(tmp_path / "llama-server.exe")
+    backend = BhramaEngineBackend(tmp_path / "llama-server.exe")
 
     with pytest.raises(EngineError) as error:
         asyncio.run(backend.inspect_model(model))
@@ -37,7 +37,7 @@ def test_inspect_model_rejects_invalid_gguf_header(tmp_path: Path) -> None:
 def test_inspect_model_returns_sha256_for_gguf(tmp_path: Path) -> None:
     model = tmp_path / "valid.gguf"
     model.write_bytes(b"GGUF" + b"x" * 32)
-    backend = LlamaCppServerBackend(tmp_path / "llama-server.exe")
+    backend = BhramaEngineBackend(tmp_path / "llama-server.exe")
 
     artifact = asyncio.run(backend.inspect_model(model))
 
@@ -50,7 +50,7 @@ def test_inspect_model_returns_sha256_for_gguf(tmp_path: Path) -> None:
 def test_plan_requires_existing_runtime(tmp_path: Path) -> None:
     model = tmp_path / "valid.gguf"
     model.write_bytes(b"GGUF" + b"x" * 32)
-    backend = LlamaCppServerBackend(tmp_path / "missing-server.exe")
+    backend = BhramaEngineBackend(tmp_path / "missing-server.exe")
     artifact = asyncio.run(backend.inspect_model(model))
 
     with pytest.raises(EngineError) as error:
@@ -64,7 +64,7 @@ def test_cpu_plan_reports_zero_estimated_vram(tmp_path: Path) -> None:
     model.write_bytes(b"GGUF" + b"x" * 1024)
     executable = tmp_path / "llama-server.exe"
     executable.write_bytes(b"placeholder")
-    backend = LlamaCppServerBackend(executable)
+    backend = BhramaEngineBackend(executable)
     artifact = asyncio.run(backend.inspect_model(model))
 
     plan = asyncio.run(backend.plan(artifact, EngineSettings(context_size=2048, mode="cpu")))
@@ -78,7 +78,7 @@ def test_build_command_forces_cpu_mode_offload_to_zero(tmp_path: Path) -> None:
     executable = tmp_path / "llama-server.exe"
     executable.write_bytes(b"placeholder")
     model = type("Model", (), {"model_id": "model", "path": tmp_path / "model.gguf"})()
-    backend = LlamaCppServerBackend(executable)
+    backend = BhramaEngineBackend(executable)
 
     command = backend._build_command(model, EngineSettings(context_size=2048, mode="cpu", gpu_layers=999))
 
@@ -90,7 +90,7 @@ def test_build_command_uses_configured_gpu_layer_budget(tmp_path: Path) -> None:
     executable = tmp_path / "llama-server.exe"
     executable.write_bytes(b"placeholder")
     model = type("Model", (), {"model_id": "model", "path": tmp_path / "model.gguf"})()
-    backend = LlamaCppServerBackend(executable)
+    backend = BhramaEngineBackend(executable)
 
     command = backend._build_command(
         model,
@@ -104,7 +104,7 @@ def test_build_command_uses_conservative_auto_default(tmp_path: Path) -> None:
     executable = tmp_path / "llama-server.exe"
     executable.write_bytes(b"placeholder")
     model = type("Model", (), {"model_id": "model", "path": tmp_path / "model.gguf"})()
-    backend = LlamaCppServerBackend(executable)
+    backend = BhramaEngineBackend(executable)
 
     command = backend._build_command(model, EngineSettings(context_size=2048, mode="auto"))
 
@@ -112,7 +112,7 @@ def test_build_command_uses_conservative_auto_default(tmp_path: Path) -> None:
 
 
 def test_stop_does_not_touch_process_when_none_is_owned(tmp_path: Path) -> None:
-    backend = LlamaCppServerBackend(tmp_path / "llama-server.exe")
+    backend = BhramaEngineBackend(tmp_path / "llama-server.exe")
 
     asyncio.run(backend.stop())
 
@@ -123,7 +123,7 @@ def test_stop_does_not_touch_process_when_none_is_owned(tmp_path: Path) -> None:
 def test_generate_uses_full_messages_and_streams_chunks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    backend = LlamaCppServerBackend(tmp_path / "llama-server.exe")
+    backend = BhramaEngineBackend(tmp_path / "llama-server.exe")
     backend._base_url = "http://127.0.0.1:12345"
     backend._model = type("Model", (), {"model_id": "test-model"})()
 
@@ -169,7 +169,7 @@ def test_generate_uses_full_messages_and_streams_chunks(
             return FakeResponse()
 
     monkeypatch.setattr(backend, "_endpoint_ready", endpoint_ready)
-    monkeypatch.setattr("app.engine.llama_cpp_backend.httpx.AsyncClient", FakeClient)
+    monkeypatch.setattr("app.engine.bhrama_backend.httpx.AsyncClient", FakeClient)
 
     async def collect():
         chunks = []
@@ -193,7 +193,7 @@ def test_generate_uses_full_messages_and_streams_chunks(
 def test_native_ssd_settings_are_scoped_to_streaming(tmp_path: Path) -> None:
     model = tmp_path / "test.gguf"
     model.write_bytes(b"GGUF" + b"x"*32)
-    backend = LlamaCppServerBackend(tmp_path / "BhramaEngine.exe")
+    backend = BhramaEngineBackend(tmp_path / "BhramaEngine.exe")
     artifact = asyncio.run(backend.inspect_model(model))
     extra = dict(cache_mb=512, staging_mb=64, stream_cuda=True, ssd_cache_dir=str(tmp_path))
     def command(mode):
@@ -209,8 +209,8 @@ def test_native_ssd_settings_are_scoped_to_streaming(tmp_path: Path) -> None:
 
 def test_desktop_client_lifetime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BHRAMA_DESKTOP_LATENCY", "full")
-    backend = LlamaCppServerBackend(tmp_path / "BhramaEngine.exe")
-    other = LlamaCppServerBackend(tmp_path / "llama-server.exe")
+    backend = BhramaEngineBackend(tmp_path / "BhramaEngine.exe")
+    other = BhramaEngineBackend(tmp_path / "llama-server.exe")
 
     async def exercise():
         async with backend._http(1.5) as first:
@@ -231,7 +231,7 @@ def test_desktop_client_lifetime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
 def test_desktop_latency_opt_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("BHRAMA_DESKTOP_LATENCY", raising=False)
-    backend = LlamaCppServerBackend(tmp_path / "BhramaEngine.exe")
+    backend = BhramaEngineBackend(tmp_path / "BhramaEngine.exe")
     assert not backend._reuse_http
     monkeypatch.setenv("BHRAMA_DESKTOP_LATENCY", "full")
-    assert not LlamaCppServerBackend(tmp_path / "BhramaEngine.exe", host="192.0.2.1")._reuse_http
+    assert not BhramaEngineBackend(tmp_path / "BhramaEngine.exe", host="192.0.2.1")._reuse_http

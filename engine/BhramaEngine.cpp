@@ -1236,6 +1236,27 @@ public:
         const int kv_dim = cfg.n_head_kv * cfg.head_dim;
         const int half = cfg.head_dim / 2;
 
+        // BCA1 contains norms, RoPE tables and attention biases only.
+        // Always reconstruct the router and shared gate from this GGUF,
+        // including when a previous placement already populated the cache.
+        for (auto& lw : layers) {
+            if (lw.ffn_gate_inp) {
+                lw.ffn_gate_inp_f32.resize(static_cast<size_t>(cfg.n_expert) * static_cast<size_t>(dim));
+                for (int e = 0; e < cfg.n_expert; ++e) {
+                    dequantize_row(lw.ffn_gate_inp->row_ptr(e), lw.ffn_gate_inp->type,
+                                   lw.ffn_gate_inp_f32.data() + static_cast<size_t>(e) * static_cast<size_t>(dim), dim);
+                }
+            }
+            if (lw.ffn_gate_inp_b) {
+                lw.ffn_gate_inp_b_f32.resize(static_cast<size_t>(cfg.n_expert));
+                dequantize_row(lw.ffn_gate_inp_b->data, lw.ffn_gate_inp_b->type, lw.ffn_gate_inp_b_f32.data(), cfg.n_expert);
+            }
+            if (lw.ffn_gate_inp_shexp) {
+                lw.ffn_gate_inp_shexp_f32.resize(static_cast<size_t>(dim));
+                dequantize_row(lw.ffn_gate_inp_shexp->data, lw.ffn_gate_inp_shexp->type, lw.ffn_gate_inp_shexp_f32.data(), dim);
+            }
+        }
+
         std::string cache_file;
         if (!ssd_cache_dir.empty()) {
             std::error_code ec;
@@ -1329,21 +1350,6 @@ public:
             if (lw.bv) {
                 lw.bv_f32.resize(static_cast<size_t>(kv_dim));
                 dequantize_row(lw.bv->data, lw.bv->type, lw.bv_f32.data(), kv_dim);
-            }
-            if (lw.ffn_gate_inp) {
-                lw.ffn_gate_inp_f32.resize(static_cast<size_t>(cfg.n_expert) * static_cast<size_t>(dim));
-                for (int e = 0; e < cfg.n_expert; ++e) {
-                    dequantize_row(lw.ffn_gate_inp->row_ptr(e), lw.ffn_gate_inp->type,
-                                   lw.ffn_gate_inp_f32.data() + static_cast<size_t>(e) * static_cast<size_t>(dim), dim);
-                }
-            }
-            if (lw.ffn_gate_inp_b) {
-                lw.ffn_gate_inp_b_f32.resize(static_cast<size_t>(cfg.n_expert));
-                dequantize_row(lw.ffn_gate_inp_b->data, lw.ffn_gate_inp_b->type, lw.ffn_gate_inp_b_f32.data(), cfg.n_expert);
-            }
-            if (lw.ffn_gate_inp_shexp) {
-                lw.ffn_gate_inp_shexp_f32.resize(static_cast<size_t>(dim));
-                dequantize_row(lw.ffn_gate_inp_shexp->data, lw.ffn_gate_inp_shexp->type, lw.ffn_gate_inp_shexp_f32.data(), dim);
             }
         }
 
@@ -1764,11 +1770,22 @@ public:
                 }
                 if (!d_rope_cos || !d_rope_sin) target_layers = 0;
                 gpu_workspace_bytes = workspace_bytes + ((d_output_norm && d_rope_cos && d_rope_sin) ? rope_bytes + output_norm_bytes : 0);
+                // Reserve mandatory routing scratch before admitting layers
+                // or the vocabulary projection. The first token needs both.
+                const size_t batch_cap = static_cast<size_t>(std::max(1, capacity));
+                const size_t acc_bytes = batch_cap * static_cast<size_t>(cfg.n_embd) * sizeof(float);
+                const size_t out_vec_bytes = static_cast<size_t>(cfg.n_embd) * sizeof(float);
+                const size_t route_slots_cap = batch_cap * static_cast<size_t>(cfg.n_expert_used);
+                const size_t idx_bytes = route_slots_cap * sizeof(int32_t);
+                const size_t w_bytes = route_slots_cap * sizeof(float);
+                const size_t extra_bytes = acc_bytes + out_vec_bytes + 3 * idx_bytes + w_bytes;
+                const size_t layer_budget = cfg.is_moe ? budget - std::min(extra_bytes, budget) : budget;
                 for (int l = 0; l < target_layers; ++l) {
                     auto& lw = layers[l];
                     const size_t aux_bytes = (lw.attn_norm_f32.size() + lw.ffn_norm_f32.size() +
                         lw.q_norm_f32.size() + lw.k_norm_f32.size() + lw.bq_f32.size() +
-                        lw.bk_f32.size() + lw.bv_f32.size()) * sizeof(float);
+                        lw.bk_f32.size() + lw.bv_f32.size() + lw.ffn_gate_inp_f32.size() +
+                        lw.ffn_gate_inp_b_f32.size()) * sizeof(float);
                     auto upload_vec = [](const std::vector<float>& v) -> void* {
                         return v.empty() ? nullptr : bhrama_cuda::alloc_and_upload(v.data(), v.size() * sizeof(float));
                     };
@@ -1780,7 +1797,7 @@ public:
                         const bool supported = std::all_of(std::begin(layer_tensors), std::end(layer_tensors), [](const GGUFTensorInfo* t) {
                             return t && bhrama_cuda::supports_ggml_type(static_cast<int>(t->type));
                         });
-                        if (!supported || used > budget || lb > budget - used || aux_bytes > budget - used - lb) break;
+                        if (!supported || used > layer_budget || lb > layer_budget - used || aux_bytes > layer_budget - used - lb) break;
                         lw.d_wq     = bhrama_cuda::alloc_and_upload(lw.wq->data, tensor_bytes(lw.wq));
                         lw.d_wk     = bhrama_cuda::alloc_and_upload(lw.wk->data, tensor_bytes(lw.wk));
                         lw.d_wv     = bhrama_cuda::alloc_and_upload(lw.wv->data, tensor_bytes(lw.wv));
@@ -1835,7 +1852,7 @@ public:
                         const bool supported = std::all_of(std::begin(attn_tensors), std::end(attn_tensors), [](const GGUFTensorInfo* t) {
                             return t && bhrama_cuda::supports_ggml_type(static_cast<int>(t->type));
                         });
-                        if (!supported || used > budget || lb > budget - used || aux_bytes > budget - used - lb) break;
+                        if (!supported || used > layer_budget || lb > layer_budget - used || aux_bytes > layer_budget - used - lb) break;
                         lw.d_wq = bhrama_cuda::alloc_and_upload(lw.wq->data, tensor_bytes(lw.wq));
                         lw.d_wk = bhrama_cuda::alloc_and_upload(lw.wk->data, tensor_bytes(lw.wk));
                         lw.d_wv = bhrama_cuda::alloc_and_upload(lw.wv->data, tensor_bytes(lw.wv));
@@ -1855,7 +1872,7 @@ public:
                         lw.d_bk = upload_vec(lw.bk_f32);
                         lw.d_bv = upload_vec(lw.bv_f32);
                         if (!lw.d_wq || !lw.d_wk || !lw.d_wv || !lw.d_wo || !lw.d_attn_norm || !lw.d_ffn_norm ||
-                            (!lw.ffn_gate_inp_f32.empty() && !lw.d_ffn_gate_inp) ||
+                            !lw.d_ffn_gate_inp ||
                             (!lw.ffn_gate_inp_b_f32.empty() && !lw.d_ffn_gate_inp_b) ||
                             (upload_sh && (!lw.d_ffn_gate_shexp || !lw.d_ffn_up_shexp || !lw.d_ffn_down_shexp)) ||
                             (!lw.q_norm_f32.empty() && !lw.d_q_norm) || (!lw.k_norm_f32.empty() && !lw.d_k_norm) ||
@@ -1885,7 +1902,7 @@ public:
                     }
                 }
                 size_t out_b = tensor_bytes(output_weight);
-                if (gpu_layers_offloaded == cfg.n_layer && bhrama_cuda::supports_ggml_type(static_cast<int>(output_weight->type)) && used + out_b <= budget) {
+                if (gpu_layers_offloaded == cfg.n_layer && bhrama_cuda::supports_ggml_type(static_cast<int>(output_weight->type)) && used + out_b <= layer_budget) {
                     d_output_weight = bhrama_cuda::alloc_and_upload(output_weight->data, out_b);
                     if (d_output_weight) {
                         used += out_b;
@@ -1893,13 +1910,6 @@ public:
                     }
                 }
                 if (cfg.is_moe && gpu_layers_offloaded > 0) {
-                    const size_t batch_cap = static_cast<size_t>(std::max(1, capacity));
-                    const size_t acc_bytes = batch_cap * static_cast<size_t>(cfg.n_embd) * sizeof(float);
-                    const size_t out_vec_bytes = static_cast<size_t>(cfg.n_embd) * sizeof(float);
-                    const size_t route_slots_cap = batch_cap * static_cast<size_t>(cfg.n_expert_used);
-                    const size_t idx_bytes = route_slots_cap * sizeof(int32_t);
-                    const size_t w_bytes = route_slots_cap * sizeof(float);
-                    const size_t extra_bytes = acc_bytes + out_vec_bytes + 3 * idx_bytes + w_bytes;
                     if (used + extra_bytes <= budget) {
                         std::vector<float> zeros(batch_cap * static_cast<size_t>(cfg.n_embd), 0.0f);
                         std::vector<int32_t> z_idx(route_slots_cap, 0);
@@ -1945,9 +1955,13 @@ public:
                             bhrama_cuda::free_device(d_moe_tok_idx); d_moe_tok_idx = nullptr;
                             bhrama_cuda::free_device(d_moe_w_idx);   d_moe_w_idx = nullptr;
                             bhrama_cuda::free_pinned(h_moe_indices_pinned); h_moe_indices_pinned = nullptr;
-        bhrama_cuda::free_pinned(h_moe_stage_pinned);   h_moe_stage_pinned = nullptr;
-        h_moe_stage_bytes = 0;
+                            bhrama_cuda::free_pinned(h_moe_stage_pinned); h_moe_stage_pinned = nullptr;
+                            h_moe_stage_bytes = 0;
                         }
+                    }
+                    if (!d_moe_accum) {
+                        err = "Cannot allocate MoE routing buffers. Free GPU memory or select CPU.";
+                        return false;
                     }
                     size_t exp_budget = budget > used ? (budget - used) : 0;
                     if (const char* env_mb = std::getenv("BHRAMA_MOE_EXPERT_VRAM_MB")) {
@@ -2032,6 +2046,7 @@ public:
         if (latency::path())
             std::ofstream(latency::path(),std::ios::app) << "{\"load_ms\":" << mapping_ms
                 << ",\"init_ms\":" << latency::elapsed(mapping_start)-mapping_ms
+                << ",\"cache_hit\":" << (cache_loaded_from_ssd ? 1 : 0)
                 << ",\"gpu_layers\":" << gpu_layers_offloaded << "}\n";
         return true;
     }
@@ -2571,9 +2586,15 @@ public:
                     auto* d_out = static_cast<float*>(d_moe_out);
                     auto* d_idx = static_cast<int32_t*>(d_moe_indices);
                     auto* d_w   = static_cast<float*>(d_moe_weights);
-                    if (!d_acc || !d_out || !d_idx || !d_w || !h_moe_indices_pinned || !lw.d_ffn_gate_inp ||
-                        !bhrama_cuda::zero_device(d_acc, static_cast<size_t>(batch) * static_cast<size_t>(dim))) {
-                        throw std::runtime_error("CUDA MoE buffers unavailable in layer " + std::to_string(l));
+                    if (!d_acc || !d_out || !d_idx || !d_w || !h_moe_indices_pinned || !lw.d_ffn_gate_inp) {
+                        const char* missing = !d_acc ? "accumulator" : !d_out ? "output" : !d_idx ? "indices" :
+                            !d_w ? "weights" : !h_moe_indices_pinned ? "pinned indices" : "router";
+                        throw std::runtime_error("CUDA MoE buffers unavailable in layer " + std::to_string(l) + " (" + missing + ")");
+                    }
+                    const char* clear_error = nullptr;
+                    if (!bhrama_cuda::zero_device(d_acc, size_t(batch)*dim, &clear_error)) {
+                        throw std::runtime_error("CUDA MoE accumulator reset failed in layer " + std::to_string(l) +
+                                                 " at token " + std::to_string(pos) + ": " + (clear_error ? clear_error : "unknown error"));
                     }
 
                     if (!bhrama_cuda::moe_route_topk_device(
@@ -3594,7 +3615,9 @@ static void handle_client(SOCKET client, const TransformerEngine& engine, const 
     }
 
     if (method == "GET" && path == "/v1/models") {
-        std::string resp = "{\"object\":\"list\",\"data\":[{\"id\":\"" + json::escape(alias) + "\",\"object\":\"model\",\"owned_by\":\"bhrama-engine\"}]}";
+        std::string resp = "{\"object\":\"list\",\"data\":[{\"id\":\"" + json::escape(alias) + "\",\"object\":\"model\",\"owned_by\":\"bhrama-engine\"," +
+            "\"gpu_layers\":" + std::to_string(engine.gpu_layers_offloaded) +
+            ",\"total_layers\":" + std::to_string(engine.cfg.n_layer) + "}]}";
         send_http_json(client, 200, "OK", resp);
         ::closesocket(client);
         return;

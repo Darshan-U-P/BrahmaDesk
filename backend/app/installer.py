@@ -79,6 +79,19 @@ if __package__:
 else:
     import native_preview
 
+def _qwen_moe(stem: str, variant: str, size: int, purpose: str, *skills: str,
+              quant: str = "Q4_K_M") -> dict[str, Any]:
+    return {
+        "id": f"qwen3-moe-{variant}-{quant.lower()}", "name": stem.replace("-", " "),
+        "repo_id": f"unsloth/{stem}-GGUF", "filename": f"{stem}-{quant}.gguf",
+        "family": "Qwen3 MoE", "moe": True, "capabilities": ["Text", *skills],
+        "parameters_b": 30, "quantization": quant, "context_default": 2048,
+        "purpose": purpose, "file_bytes": size, "license": "See model license",
+        "minimum_ram_gb": 16, "recommended_ram_gb": 32,
+        "minimum_vram_gb": 4, "recommended_vram_gb": 24,
+    }
+
+
 CATALOG = [
     _qwen(3, 1929903264, "Everyday writing and chat"),
     _qwen(0.5, 397808192, "Short replies on small devices"),
@@ -91,6 +104,14 @@ CATALOG = [
     _qwen(3, 1929903360, "Explain functions and tests", coder=True),
     _qwen(7, 4683074336, "Code generation and debugging", coder=True),
     _qwen(14, 8988111072, "Code review and refactoring", coder=True),
+    _qwen_moe("Qwen3-30B-A3B", "chat", 18556686912, "General chat and reasoning", "Reasoning"),
+    _qwen_moe("Qwen3-30B-A3B", "chat", 14711847488, "Smaller download for chat and reasoning",
+              "Reasoning", quant="Q3_K_M"),
+    _qwen_moe("Qwen3-30B-A3B-Instruct-2507", "instruct", 18556686752, "Direct answers and writing"),
+    _qwen_moe("Qwen3-30B-A3B-Thinking-2507", "thinking", 18556686752,
+              "Multi-step reasoning and math", "Reasoning"),
+    _qwen_moe("Qwen3-Coder-30B-A3B-Instruct", "coder", 18556689568,
+              "Code generation and debugging", "Code"),
     *native_preview.CATALOG.values(),
 ]
 
@@ -348,8 +369,10 @@ async def _hf_file_metadata(entry: dict[str, Any]) -> dict[str, Any]:
     lfs = match.get("lfs") or {}
     size = match.get("size") or lfs.get("size")
     sha = lfs.get("sha256")
-    if not sha and isinstance(lfs.get("oid"), str) and lfs["oid"].startswith("sha256:"):
-        sha = lfs["oid"].split(":", 1)[1]
+    if not sha and isinstance(lfs.get("oid"), str):
+        oid = lfs["oid"].removeprefix("sha256:")
+        if re.fullmatch(r"[0-9a-fA-F]{64}", oid):
+            sha = oid.lower()
     if not size:
         raise HTTPException(status_code=502, detail="Hugging Face did not provide the file size")
     return {
@@ -473,18 +496,23 @@ def _recommendation(model: dict[str, Any], hardware: dict[str, Any]) -> tuple[st
 async def get_hardware() -> dict[str, Any]:
     return _hardware_snapshot()
 
-async def _native_issue(path: Path) -> str | None:
+async def _native_inspection(path: Path) -> tuple[str | None, str]:
     try:
         probe = await asyncio.to_thread(
             subprocess.run, [os.environ["BRAHMA_PACKAGED_LLAMA_SERVER_EXE"], "--inspect-model", str(path)],
             capture_output=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if probe.returncode == 0 and b"Selected route: NATIVE" in probe.stdout.splitlines():
-            return None
+            match = re.search(rb"(?m)^Architecture:\s*[^\r\n(]+\(([a-zA-Z0-9_]+)\)", probe.stdout)
+            return None, match[1].decode("ascii") if match else ""
         if b"Native support: NativePartial" in probe.stdout:
-            return "Native validation is incomplete for this architecture."
-        return "Unsupported architecture or invalid GGUF layout."
+            return "Native validation is incomplete for this architecture.", ""
+        return "Unsupported architecture or invalid GGUF layout.", ""
     except (OSError, KeyError, subprocess.TimeoutExpired):
-        return "Could not inspect this file with BhramaEngine."
+        return "Could not inspect this file with BhramaEngine.", ""
+
+
+async def _native_issue(path: Path) -> str | None:
+    return (await _native_inspection(path))[0]
 
 
 @router.get("/catalog")
@@ -505,6 +533,9 @@ async def get_catalog() -> dict[str, Any]:
                 reasons.append("Install the SmolVLM vision projector too, then attach a photo in Chat.")
         else:
             status, reasons = _recommendation(entry, hardware)
+            if entry.get("moe"):
+                reasons.append("Qwen3 MoE · about 3B active parameters. Start at 2,048 tokens with automatic placement.")
+                reasons.append("Check this GGUF with BhramaEngine after download. Individual variants may differ in chat formatting.")
         path = _model_path(entry["id"])
         models.append({
             **entry,
@@ -522,19 +553,29 @@ async def get_catalog() -> dict[str, Any]:
         path = Path(item["path"])
         if not path.is_file():
             continue
-        if os.getenv("BRAHMA_NATIVE_DESKTOP") == "1" and await _native_issue(path):
-            continue
+        arch = ""
+        if os.getenv("BRAHMA_NATIVE_DESKTOP") == "1":
+            issue, arch = await _native_inspection(path)
+            if issue:
+                continue
+        moe = arch in {"qwen2moe", "qwen2_moe", "qwen3moe", "qwen3_moe", "mixtral"}
+        skills = ["Text"]
+        if moe and "coder" in path.stem.lower():
+            skills.append("Code")
+        elif moe and arch.startswith("qwen3") and "instruct" not in path.stem.lower():
+            skills.append("Reasoning")
         params = re.search(r"(?:^|[-_ ])(\d+(?:\.\d+)?)B(?:[-_. ]|$)", path.stem, re.I)
         quant = re.search(r"(?:^|[-_ ])((?:I?Q\d[A-Z0-9_]*|BF16|F16|F32))$", path.stem, re.I)
         size_gb = round(item["size_bytes"] / (1024 ** 3), 2)
         models.append({
             "id": model_id, "name": Path(item["filename"]).stem,
             "repo_id": "local-file", "filename": item["filename"],
-            "family": "Local GGUF", "parameters_b": float(params[1]) if params else None,
-            "quantization": quant[1].upper() if quant else "unknown", "context_default": 4096,
+            "family": arch or "Local GGUF", "parameters_b": float(params[1]) if params else None,
+            "moe": moe, "capabilities": skills,
+            "quantization": quant[1].upper() if quant else "unknown", "context_default": 2048 if moe else 4096,
             "purpose": "Existing local model", "license": "User supplied",
             "minimum_ram_gb": 0, "recommended_ram_gb": 0,
-            "minimum_vram_gb": 4, "recommended_vram_gb": 6,
+            "minimum_vram_gb": 4, "recommended_vram_gb": max(6, size_gb + 2),
             "recommendation": "unknown",
             "reasons": ["Local model discovered in the Brahma Desk model directory; origin/license are not independently verified."],
             "installed": True, "installed_path": item["path"],
@@ -890,7 +931,7 @@ def build_configuration(request: ConfigureRequest) -> dict[str, Any]:
         size_gb = registered["size_bytes"] / (1024 ** 3)
         entry = {
             "id": request.model_id, "file_bytes": registered["size_bytes"],
-            "minimum_vram_gb": 4, "recommended_vram_gb": 6,
+            "minimum_vram_gb": 4, "recommended_vram_gb": max(6, size_gb + 2),
         }
     hardware = _hardware_snapshot()
     ram = hardware.get("ram_gb") or 0
@@ -960,7 +1001,7 @@ async def _run_engine_v1_smoke_test(model_id: str) -> dict[str, Any]:
     if not executable or not Path(executable).is_file():
         raise HTTPException(
             status_code=409,
-            detail="Engine v1 requires a configured llama-server.exe. Set BRAHMA_LLAMA_SERVER_EXE or configure the installer runtime.",
+            detail="BhramaEngine.exe could not be found. Check your runtime installation.",
         )
 
     try:
@@ -981,7 +1022,7 @@ async def _run_engine_v1_smoke_test(model_id: str) -> dict[str, Any]:
         "status": "activated",
         "model_id": model_id,
         "model_path": registered["path"],
-        "runtime": result.get("backend", "llama.cpp"),
+        "runtime": result.get("backend", "bhrama-engine" if Path(executable).name.lower() == "bhramaengine.exe" else "local"),
         "generation_test": result.get("generation_test", "failed"),
         "sample_output": result.get("sample_output", ""),
         "resource_plan": result.get("resource_plan", {}),

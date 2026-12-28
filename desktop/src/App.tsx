@@ -1,3 +1,4 @@
+import GifMaker from "./GifMaker";
 import { FormEvent, KeyboardEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import flight from "./assets/flight.svg";
 import MemoryPage from "./MemoryPage";
@@ -93,7 +94,7 @@ declare global {
   }
 }
 const INITIAL_UPDATE_STATE: UpdateState = {
-  status: "idle", currentVersion: "1.0.17", availableVersion: null, percent: 0,
+  status: "idle", currentVersion: "1.0.18", availableVersion: null, percent: 0,
   releaseNotes: "", message: "Check for updates to see whether a newer version is available.",
 };
 
@@ -898,6 +899,7 @@ export default function App() {
     return ()=>controller.abort();
   },[drawing,settingsOpen,settingsTab]);
   const [dragging, setDragging] = useState(false);
+  const [gifOpen,setGifOpen]=useState(false);
   const [toolsOpen,setToolsOpen]=useState(false);
   const photoPicker=useRef<HTMLInputElement>(null);
   const toolsRef=useRef<HTMLDivElement>(null);
@@ -1082,6 +1084,7 @@ export default function App() {
       hint: "JPG, PNG or BMP · SmolVLM", picker: photoPicker },
     { kind: "diffusion", Icon: Palette, label: "Create image",
       hint: "Text to image · Stable Diffusion" },
+    { kind: "gif", Icon: ImagePlus, label: "Make a GIF", hint: "Combine image frames locally" },
   ];
   const shortcuts = [
     { label: "Models", Icon: Cpu, action: () => openSettingsTab("models") },
@@ -1217,6 +1220,7 @@ export default function App() {
       }}>
       {dragging && <div className="drop-note"><Paperclip size={26}/> Drop one file or photo · Up to 5 MB</div>}
       <input hidden type="file" ref={filePicker} accept=".txt,.md,.csv,.json,.log,.pdf,.docx,.py,.js,.ts,.cpp" onChange={e=>{const f=e.target.files?.[0];if(f)void attachFile(f);e.target.value=""}}/>
+      {gifOpen && <GifMaker onClose={()=>setGifOpen(false)}/>}
       <input hidden type="file" ref={photoPicker} accept=".jpg,.jpeg,.png,.bmp" onChange={e=>{const file=e.target.files?.[0];if(file)void attachFile(file);e.target.value=""}}/>
       {readingFile ? <div className="chat-file" data-kind="document" role="status"><RefreshCw size={20} className="installer-spin"/> Reading file…</div> :
         (drawing || attachment) && <div className="chat-file" data-kind={mode}>
@@ -1244,6 +1248,7 @@ export default function App() {
             {tools.map(({kind, Icon, label, hint, picker}) => (
               <button type="button" key={kind} role="menuitem" aria-label={label} disabled={!!picker && !activeProfile}
                 onClick={() => {
+                  if (kind === "gif") { setToolsOpen(false); setGifOpen(true); return; }
                   if (!picker) return startImage();
                   setToolsOpen(false);
                   picker.current?.click();

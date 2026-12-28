@@ -402,10 +402,10 @@ ipcMain.on("app:backend-url", (event) => {
 });
 ipcMain.handle("dialog:select-llama-server", async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: "Select llama-server.exe",
+    title: "Select BhramaEngine.exe",
     buttonLabel: "Use this runtime",
     properties: ["openFile"],
-    filters: [{ name: "llama-server.exe", extensions: ["exe"] }],
+    filters: [{ name: "BhramaEngine.exe", extensions: ["exe"] }],
   });
   if (result.canceled || !result.filePaths.length) return null;
   return result.filePaths[0];

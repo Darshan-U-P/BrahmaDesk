@@ -99,7 +99,7 @@ def test_stream_reports_connection_failure():
     events = read_sse(response)
     assert any(
         "error" in event
-        and "Cannot reach llama.cpp server" in event["error"]
+        and "Cannot reach local model server" in event["error"]
         for event in events
     )
     assert "[DONE]" in response.text
@@ -191,7 +191,7 @@ def test_read_error_during_stream_reports_error_and_does_not_persist():
     events = read_sse(response)
     assert any(
         "error" in event
-        and "Cannot reach llama.cpp server" in event["error"]
+        and "Cannot reach local model server" in event["error"]
         for event in events
     )
     assert "[DONE]" in response.text

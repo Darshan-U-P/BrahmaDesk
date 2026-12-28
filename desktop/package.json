@@ -1,6 +1,6 @@
 {
   "name": "brahma-desk",
-  "version": "1.0.17",
+  "version": "1.0.18",
   "bhramaEngineVersion": "2.6.4",
   "private": true,
   "type": "module",
@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "electron-updater": "^6.3.9",
+    "gifenc": "^1.0.3",
     "lucide-react": "^0.468.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
@@ -45,7 +46,7 @@
     "icon": "src/assets/lotus-3d.png",
     "asar": true,
     "directories": {
-      "output": "release/v1.0.17",
+      "output": "release/v1.0.18",
       "buildResources": "build"
     },
     "files": [

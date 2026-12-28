@@ -28,12 +28,12 @@ from pydantic import BaseModel, Field, field_validator
 
 try:
     if __package__:
-        from .engine import EngineError, EngineSettings, EngineSupervisor, GenerationRequest, LlamaCppServerBackend
+        from .engine import EngineError, EngineSettings, EngineSupervisor, GenerationRequest, BhramaEngineBackend
     else:
-        from engine import EngineError, EngineSettings, EngineSupervisor, GenerationRequest, LlamaCppServerBackend
+        from engine import EngineError, EngineSettings, EngineSupervisor, GenerationRequest, BhramaEngineBackend
 except ImportError:
     EngineError = EngineSettings = EngineSupervisor = None  # type: ignore[assignment]
-    GenerationRequest = LlamaCppServerBackend = None  # type: ignore[assignment]
+    GenerationRequest = BhramaEngineBackend = None  # type: ignore[assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -327,7 +327,7 @@ LLAMA_LOAD_MODE = os.getenv("LLAMA_LOAD_MODE", "auto")
 LLAMA_STARTUP_TIMEOUT = float(os.getenv("LLAMA_STARTUP_TIMEOUT", "180"))
 MODEL_ID = os.getenv("LLAMA_MODEL_ID", "local-model")
 
-# Use the persistent, owned llama.cpp server adapter by default. Set BRAHMA_ENGINE_V1_ENABLED=0 to roll back to the legacy server path during testing.
+# Use the persistent, owned local engine adapter by default. Set BRAHMA_ENGINE_V1_ENABLED=0 to roll back to the legacy server path during testing.
 ENGINE_V1_ENABLED = os.getenv("BRAHMA_ENGINE_V1_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
 engine_v1_supervisor = None
 
@@ -392,7 +392,7 @@ class ChatRequest(BaseModel):
     @field_validator("sampler_order")
     @classmethod
     def validate_sampler_order(cls, value: str) -> str:
-        """Reject unknown or duplicate llama.cpp sampler names before forwarding."""
+        """Reject unknown or duplicate model sampler names before forwarding."""
         allowed = {"dry", "top_k", "typ_p", "top_p", "min_p", "xtc", "temperature", "penalties"}
         samplers = [part.strip() for part in value.split(";") if part.strip()]
         if not samplers:
@@ -506,7 +506,7 @@ def get_owned_conversation_or_404(
 
 
 # ---------------------------------------------------------------------------
-# llama.cpp process management
+# Local engine process management
 # ---------------------------------------------------------------------------
 
 async def llama_is_ready() -> bool:
@@ -519,7 +519,7 @@ async def llama_is_ready() -> bool:
 
 
 def stop_owned_llama() -> None:
-    """Stop llama.cpp only if this backend started and owns the process."""
+    """Stop the engine only if this backend started and owns the process."""
     global llama_process, llama_process_owned, llama_start_error
 
     process = llama_process
@@ -530,7 +530,7 @@ def stop_owned_llama() -> None:
     try:
         if process.poll() is None:
             print(
-                "[Brahma Desk] Stopping llama.cpp server "
+                "[Brahma Desk] Stopping local model server "
                 "started by this backend...",
                 flush=True,
             )
@@ -541,18 +541,18 @@ def stop_owned_llama() -> None:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 print(
-                    "[Brahma Desk] llama.cpp did not stop in time; "
+                    "[Brahma Desk] Local engine did not stop in time; "
                     "forcing termination.",
                     flush=True,
                 )
                 process.kill()
                 process.wait(timeout=5)
 
-        print("[Brahma Desk] Owned llama.cpp process stopped.", flush=True)
+        print("[Brahma Desk] Owned model server process stopped.", flush=True)
 
     except (OSError, subprocess.SubprocessError) as exc:
         print(
-            f"[Brahma Desk] Error stopping llama.cpp: {exc}",
+            f"[Brahma Desk] Error stopping the model server: {exc}",
             flush=True,
         )
         raise
@@ -571,7 +571,7 @@ async def start_llama_if_needed() -> None:
     # never terminate it during Brahma Desk shutdown.
     if await llama_is_ready():
         print(
-            f"[Brahma Desk] Reusing existing llama.cpp server "
+            f"[Brahma Desk] Reusing existing local model server "
             f"at {LLAMA_BASE_URL}",
             flush=True,
         )
@@ -582,7 +582,7 @@ async def start_llama_if_needed() -> None:
     model = Path(LLAMA_MODEL_PATH)
 
     if not executable.is_file():
-        llama_start_error = f"llama-server.exe not found: {executable}"
+        llama_start_error = f"Engine executable not found: {executable}"
         print(f"[Brahma Desk] ERROR: {llama_start_error}", flush=True)
         return
 
@@ -632,7 +632,7 @@ async def start_llama_if_needed() -> None:
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 llama_start_error = (
-                    "llama-server.exe exited early with code "
+                    "Engine process exited early with code "
                     f"{process.returncode}"
                 )
                 print(
@@ -653,12 +653,12 @@ async def start_llama_if_needed() -> None:
 
         llama_start_error = (
             f"Timed out after {LLAMA_STARTUP_TIMEOUT:.0f}s "
-            f"waiting for llama.cpp at {LLAMA_BASE_URL}"
+            f"waiting for the engine at {LLAMA_BASE_URL}"
         )
         print(f"[Brahma Desk] ERROR: {llama_start_error}", flush=True)
 
     except OSError as exc:
-        llama_start_error = f"Could not start llama-server.exe: {exc}"
+        llama_start_error = f"Could not start the engine: {exc}"
         print(f"[Brahma Desk] ERROR: {llama_start_error}", flush=True)
 
 
@@ -677,13 +677,13 @@ def _engine_v1_mode() -> str:
 async def start_engine_v1(*, force_owned: bool = False) -> None:
     """Start a server-owned supervisor, unless an external server should be reused."""
     global engine_v1_supervisor, LLAMA_BASE_URL, llama_start_error
-    if EngineSupervisor is None or LlamaCppServerBackend is None or EngineSettings is None:
-        raise RuntimeError("llama.cpp server adapter modules are unavailable in this installation")
+    if EngineSupervisor is None or BhramaEngineBackend is None or EngineSettings is None:
+        raise RuntimeError("local engine adapter modules are unavailable in this installation")
 
     if not NATIVE_DESKTOP and not force_owned and await llama_is_ready():
         # Do not attach EngineSupervisor to a server process it did not launch.
         print(
-            f"[Brahma Desk] Reusing existing llama.cpp HTTP endpoint at {LLAMA_BASE_URL}.",
+            f"[Brahma Desk] Reusing existing local HTTP endpoint at {LLAMA_BASE_URL}.",
             flush=True,
         )
         engine_v1_supervisor = None
@@ -703,7 +703,7 @@ async def start_engine_v1(*, force_owned: bool = False) -> None:
         gpu_layers = None
 
     supervisor = EngineSupervisor(
-        LlamaCppServerBackend(executable, startup_timeout=LLAMA_STARTUP_TIMEOUT,
+        BhramaEngineBackend(executable, startup_timeout=LLAMA_STARTUP_TIMEOUT,
                               request_timeout=1800 if _engine_v1_mode() == "cpu+ram+ssd+gpu" else 120)
     )
     await supervisor.start(
@@ -779,7 +779,7 @@ async def lifespan(_: FastAPI):
         except Exception as exc:
             # Keep FastAPI alive so the user can select a valid runtime/model from
             # the UI; do not silently launch a second legacy server.
-            print(f"[Brahma Desk] llama.cpp startup failed: {exc}", flush=True)
+            print(f"[Brahma Desk] Engine startup failed: {exc}", flush=True)
             engine_v1_supervisor = None
     else:
         await start_llama_if_needed()
@@ -790,7 +790,7 @@ async def lifespan(_: FastAPI):
             try:
                 await engine_v1_supervisor.stop()
             except Exception as exc:
-                print(f"[Brahma Desk] llama.cpp shutdown error: {exc}", flush=True)
+                print(f"[Brahma Desk] Engine shutdown error: {exc}", flush=True)
             finally:
                 engine_v1_supervisor = None
         elif not ENGINE_V1_ENABLED:
@@ -912,13 +912,16 @@ async def health() -> dict[str, Any]:
             llama_process is not None and llama_process.poll() is None
         ),
         "startup_error": llama_start_error,
-        "engine_backend": "llama.cpp",
+        "engine_backend": _runtime_label(Path(LLAMA_SERVER_EXE)),
     }
 
     if ENGINE_V1_ENABLED and engine_v1_supervisor is not None:
         try:
             engine_health = await engine_v1_supervisor.health()
             status["placement"] = LLAMA_LOAD_MODE
+            for key in ("gpu_layers", "total_layers"):
+                if key in engine_health.diagnostics:
+                    status[key] = engine_health.diagnostics[key]
             status["active_model_id"] = MODEL_ID
             status["switching"] = placement_lock.locked()
             status["engine_backend"] = engine_health.backend
@@ -952,7 +955,7 @@ async def health() -> dict[str, Any]:
 
     if ENGINE_V1_ENABLED and status["llama_server"] != "ok" and not status["startup_error"]:
         status["startup_error"] = (
-            "No llama.cpp server is ready. Check the selected runtime and model in setup."
+            "No local model server is ready. Check the selected runtime and model in setup."
         )
 
     return status
@@ -1001,7 +1004,7 @@ CONTEXT_TOKEN_BUDGET = max(1200, int(os.getenv("BRAHMA_CONTEXT_TOKEN_BUDGET", "3
 
 
 def _rough_tokens(text: str) -> int:
-    """Conservative approximation for budgeting; llama.cpp remains the tokenizer authority."""
+    """Conservative approximation for budgeting; the engine remains the tokenizer authority."""
     return max(1, (len(text) + 3) // 4)
 
 
@@ -1375,7 +1378,7 @@ def extract_explicit_memory_request(text: str) -> tuple[str, str] | None:
 
 
 def build_generation_payload(request: ChatRequest, chat_messages: list[dict[str, Any]]) -> dict[str, Any]:
-    """Build the llama.cpp payload from validated UI settings and prepared context."""
+    """Build the inference payload from validated UI settings and prepared context."""
     messages = [dict(message) for message in chat_messages]
     reasoning_guidance = {
         "low": "Use brief internal reasoning, aiming for no more than about 512 reasoning tokens before answering.",
@@ -1439,9 +1442,9 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
     request_start = time.perf_counter()
     if os.getenv("BRAHMA_LATENCY_LOG"):
         if __package__:
-            from .engine.llama_cpp_backend import record_latency
+            from .engine.bhrama_backend import record_latency
         else:
-            from engine.llama_cpp_backend import record_latency
+            from engine.bhrama_backend import record_latency
     else:
         record_latency = None
     if placement_lock.locked():
@@ -1688,7 +1691,7 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
             yield f"data: {json.dumps({'done': True, 'request_id': request_id, 'conversation_id': conversation_id, 'recalled': len(history_sources or []), 'linked': linked_new, 'semantic_sources': sorted(matches['used']) if matches else []})}\n\n"
 
         except httpx.HTTPError as exc:
-            yield f"data: {json.dumps({'error': f'Cannot reach llama.cpp server: {exc}'})}\n\n"
+            yield f"data: {json.dumps({'error': f'Cannot reach local model server: {exc}'})}\n\n"
         except Exception as exc:
             error_message = str(exc) if ENGINE_V1_ENABLED else "Generation failed"
             yield f"data: {json.dumps({'error': error_message})}\n\n"
@@ -2298,7 +2301,7 @@ async def _activate_config(model_id: str, config):
         try:
             await start_engine_v1(force_owned=True)
         except Exception as exc:
-            engine_name = _runtime_label(Path(LLAMA_SERVER_EXE))
+            engine_name = "BhramaEngine" if NATIVE_DESKTOP else "the local server"
             raise HTTPException(
                 status_code=502,
                 detail=f"Could not start the selected model with {engine_name}: {exc}",
@@ -2316,7 +2319,7 @@ async def _activate_config(model_id: str, config):
                 except OSError as exc:
                     raise HTTPException(
                         status_code=503,
-                        detail=f"Could not allocate a separate local llama.cpp port: {exc}",
+                        detail=f"Could not allocate a separate local engine port: {exc}",
                     ) from exc
 
             if llama_process_owned and llama_process is not None:
@@ -2340,21 +2343,24 @@ async def _activate_config(model_id: str, config):
         if not await llama_is_ready():
             raise HTTPException(
                 status_code=502,
-                detail=llama_start_error or "llama.cpp did not become ready with the selected model",
+                detail=llama_start_error or "Local engine did not become ready with the selected model",
             )
 
     try:
         if ENGINE_V1_ENABLED and engine_v1_supervisor is not None and GenerationRequest is not None:
-            chunks = [
-                chunk async for chunk in engine_v1_supervisor.generate(
-                    GenerationRequest(
-                        prompt="Reply with the word READY.",
-                        max_tokens=12,
-                        temperature=0.0,
-                        messages=[{"role": "user", "content": "Reply with the word READY."}],
+            # Bound activation independently of the long SSD chat timeout.
+            async def check_generation():
+                return [
+                    chunk async for chunk in engine_v1_supervisor.generate(
+                        GenerationRequest(
+                            prompt="Reply with the word READY.",
+                            max_tokens=12,
+                            temperature=0.0,
+                            messages=[{"role": "user", "content": "Reply with the word READY."}],
+                        )
                     )
-                )
-            ]
+                ]
+            chunks = await asyncio.wait_for(check_generation(), timeout=115)
             answer = "".join(chunk.text for chunk in chunks)
         else:
             async with httpx.AsyncClient(timeout=90.0) as client:
@@ -2374,10 +2380,13 @@ async def _activate_config(model_id: str, config):
                 answer = choices[0].get("message", {}).get("content", "") if choices else ""
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError("The model returned no text")
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(504, f"Generation check timed out after 115 seconds in {LLAMA_LOAD_MODE} mode. "
+                                 "Try 2,048 tokens or free GPU memory.") from exc
     except (httpx.HTTPError, ValueError, KeyError, TypeError, EngineError) as exc:
         raise HTTPException(
             status_code=502,
-            detail=f"Model server started but the generation smoke test failed: {exc}",
+            detail=f"Generation check failed in {LLAMA_LOAD_MODE} mode. {exc.message if isinstance(exc, EngineError) else exc}",
         ) from exc
 
     return {
@@ -2423,9 +2432,7 @@ async def get_installer_runtime() -> dict[str, Any]:
         "executable_path": str(executable),
         "exists": executable.is_file(),
         "runtime": runtime_name,
-        "note": (
-            "Using the configured local inference server runtime (BhramaEngine.exe or llama-server.exe)."
-        ),
+        "note": "Using BhramaEngine." if runtime_name == "bhrama-engine" else "Using the configured local server.",
     }
 
 @app.post("/api/installer/runtime/install")

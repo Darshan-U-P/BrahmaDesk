@@ -13,9 +13,12 @@ from .contracts import (
     ResourcePlan,
 )
 from .supervisor import EngineSupervisor
-from .llama_cpp_backend import LlamaCppServerBackend
+from .bhrama_backend import BhramaEngineBackend
+
+LlamaCppServerBackend = BhramaEngineBackend
 
 __all__ = [
+    "LlamaCppServerBackend",
     "EngineError",
     "EngineErrorCode",
     "EngineHealth",
@@ -27,5 +30,5 @@ __all__ = [
     "ModelArtifact",
     "ResourcePlan",
     "EngineSupervisor",
-    "LlamaCppServerBackend",
+    "BhramaEngineBackend",
 ]

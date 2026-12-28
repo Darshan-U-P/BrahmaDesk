@@ -21,7 +21,7 @@ def test_busy_switch(monkeypatch):
     asyncio.run(check())
 
 
-@pytest.mark.parametrize("failure", ["load", "generation", "save", None])
+@pytest.mark.parametrize("failure", ["load", "generation", "save", "router", None])
 def test_apply_mode(tmp_path, monkeypatch, failure):
     path = tmp_path / "local.gguf"
     path.write_bytes(b"GGUF")
@@ -35,6 +35,9 @@ def test_apply_mode(tmp_path, monkeypatch, failure):
 
         async def generate(self, request):
             events.append("test")
+            if failure == "router":
+                from app.engine.contracts import EngineError, EngineErrorCode
+                raise EngineError(EngineErrorCode.GENERATION_FAILED, "CUDA MoE buffers unavailable in layer 0", "generate")
             yield SimpleNamespace(text="" if failure=="generation" else "READY")
 
     async def start(**kwargs):
@@ -49,6 +52,7 @@ def test_apply_mode(tmp_path, monkeypatch, failure):
             raise OSError("disk full")
 
     monkeypatch.setattr(main, "ENGINE_V1_ENABLED", True)
+    monkeypatch.setattr(main, "NATIVE_DESKTOP", True)
     monkeypatch.setattr(main, "engine_v1_supervisor", Supervisor())
     monkeypatch.setattr(main, "LLAMA_LOAD_MODE", "cpu")
     monkeypatch.setattr(main, "MODEL_ID", "local")
@@ -65,6 +69,8 @@ def test_apply_mode(tmp_path, monkeypatch, failure):
         with pytest.raises(HTTPException) as exc:
             asyncio.run(main.apply_placement(req))
         assert "Restored" in exc.value.detail
+        if failure == "router":
+            assert events.count("test") == 1 and "CUDA MoE" in exc.value.detail
         assert events[-1] == "start cpu"
         assert main.LLAMA_LOAD_MODE == "cpu"
         assert main.engine_v1_supervisor is not None

@@ -11,7 +11,12 @@ type Hardware = {
   ram_gb: number | null; gpus: Array<{ name: string; vram_gb_reported: number | null; vram_note: string }>;
   model_directory: string; model_directory_free_gb: number | null; limitations: string[];
 };
+type ModelHealth = {
+  llama_server?: string; engine_state?: string; active_model_id?: string; placement?: string;
+  switching?: boolean; gpu_layers?: number; total_layers?: number;
+};
 type Model = {
+  moe?: boolean; capabilities?: string[]; context_default?: number;
   preview?:string;
   id: string; name: string; repo_id: string; filename: string; family: string;
   parameters_b: number | null; quantization: string; purpose: string; license: string;
@@ -112,6 +117,7 @@ export default function InstallerWizard({onBack,onEngineChange,chatBusy,onPrevie
     }
   }
 
+  const [offload,setOffload] = useState("");
   const [activeModel, setActiveModel] = useState("");
   const [skipped, setSkipped] = useState<Array<{filename:string; reason:string}>>([]);
   const [query, setQuery] = useState("");
@@ -135,7 +141,7 @@ export default function InstallerWizard({onBack,onEngineChange,chatBusy,onPrevie
         api<{ hardware: Hardware; models: Model[] }>("/api/installer/catalog"),
         api<{ jobs: Job[] }>("/api/installer/downloads"),
         api<SavedSettings>("/api/installer/configuration").catch((): SavedSettings => ({})),
-        api<{ llama_server?: string; engine_state?: string;active_model_id?:string;placement?:string;switching?:boolean }>("/api/health").catch(() => ({} as { llama_server?: string; engine_state?: string;active_model_id?:string;placement?:string;switching?:boolean })),
+        api<ModelHealth>("/api/health").catch(() => ({} as ModelHealth)),
       ]);
       setHardware(catalog.hardware);
       setModels(catalog.models);
@@ -146,6 +152,8 @@ export default function InstallerWizard({onBack,onEngineChange,chatBusy,onPrevie
         : "";
       const ready = health.engine_state === "ready" || health.llama_server === "ok";
       if(!health.switching){
+        setOffload(ready && health.total_layers && health.gpu_layers != null
+          ? health.gpu_layers + "/" + health.total_layers + " layers on GPU" : "");
         setActiveModel(ready ? health.active_model_id || configuredModelId : "");
         setApplied(ready&&cfg?{...cfg,mode:health.placement||cfg.mode}:null);
       }
@@ -206,12 +214,18 @@ export default function InstallerWizard({onBack,onEngineChange,chatBusy,onPrevie
   const visible = models.filter(m =>
     (filter === "All" || (filter === "Discover" && !m.installed) ||
       (filter === "Downloads" && latestJobs.has(m.id)) || (filter === "Installed" && m.installed) ||
+      (filter === "MoE" && m.moe) || (filter === "Reasoning" && m.capabilities?.includes("Reasoning")) ||
       (filter === "Code" && /coder/i.test(m.name)) || (filter === "Image" && ["diffusion","vision","projector"].includes(m.preview||"")) || (filter === "Chat" && !/coder/i.test(m.name)&&!["projector","diffusion"].includes(m.preview||""))) &&
     query.toLowerCase().trim().split(/\s+/).every(term =>
-      [m.name, m.filename, m.quantization, m.purpose, m.estimated_weight_gb, m.parameters_b ? m.parameters_b+"B" : ""].join(" ").toLowerCase().includes(term))
+      [m.name, m.filename, m.family, m.moe ? "moe mixture of experts" : "", ...(m.capabilities ?? []), m.quantization, m.purpose, m.estimated_weight_gb, m.parameters_b ? m.parameters_b+"B" : ""].join(" ").toLowerCase().includes(term))
   ).sort((a,b) => Number(b.installed)-Number(a.installed) || (a.parameters_b ?? 0)-(b.parameters_b ?? 0));
   const chosen = visible.find(m => m.id === selected) ?? visible[0];
   const currentId = chosen?.id;
+  useEffect(() => {
+    if (!chosen || chosen.preview) return;
+    if (applied?.model_id === chosen.id) reflectSettings(applied);
+    else if (chosen.moe) reflectSettings({ context_size: chosen.context_default ?? 2048, mode: "auto" });
+  }, [currentId, applied?.model_id]);
   const finished = useRef("");
   useEffect(() => {
     const job = jobs.find(j => j.status === "completed" && models.some(m => m.id === j.model_id && !m.installed));
@@ -261,6 +275,7 @@ export default function InstallerWizard({onBack,onEngineChange,chatBusy,onPrevie
       onPreview?.("","");
       setApplied(result.config);
       setActiveModel(chosen.id);
+      await refresh(false);
       setNotice(chosen.name+" passed a test response and is ready for chat.");
       setStep("complete");
     } catch (e) {
@@ -340,10 +355,12 @@ export default function InstallerWizard({onBack,onEngineChange,chatBusy,onPrevie
     <div className={`library-layout ${chosen ? "" : "no-detail"}`}>
       <section className="library-browser">
         <label className="model-search"><Search size={16}/><input ref={searchRef} type="search" aria-label="Search models" placeholder="Search by name, size or use case" value={query} onChange={e=>setQuery(e.target.value)} /></label>
-        <div className="library-tabs">{["All","Installed","Discover","Downloads","Chat","Code","Image"].map(f=>
+        <div className="library-tabs">{["All","Installed","Discover","Downloads","MoE","Reasoning","Chat","Code","Image"].map(f=>
           <button key={f} aria-pressed={filter===f} onClick={()=>setFilter(f)}>{f}</button>)}
           {hardware && <span>{visible.length} {visible.length === 1 ? "model" : "models"}</span>}
         </div>
+        {filter === "MoE" && <p className="model-guide">Mixture of experts · Text models activate a subset of experts per token. For vision and image creation, <button onClick={()=>{setQuery("");setFilter("Image")}}>view image tools</button>.</p>}
+        {filter === "Image" && <p className="model-guide">SmolVLM reads photos. Stable Diffusion creates images. Make a GIF from your own frames in Chat → Tools.</p>}
         {!visible.length && <div className="library-empty">{!hardware ? (error ? <>No models loaded while the backend is offline. <button onClick={() => void refresh()}>Retry connection</button></> : <span role="status"><RefreshCw className="installer-spin" size={16}/> Loading models…</span>) : <>{filter === "Downloads" && !query ? "No downloads yet." : "No matching models."} <button onClick={()=>{setQuery("");setFilter("All")}}>Clear filters</button></>}</div>}
         {visible.map(model => {
           const code = /coder/i.test(model.name);
@@ -355,7 +372,7 @@ export default function InstallerWizard({onBack,onEngineChange,chatBusy,onPrevie
           return <button key={model.id} className="model-row" aria-pressed={model.id===currentId} disabled={busy}
             onClick={()=>{inspectModel(model.id);setStep("select");setNotice("");setError("")}}>
             <span className="model-symbol" data-kind={model.preview || (code ? "code" : "chat")}><Symbol size={27}/></span>
-            <span className="model-title"><strong>{model.name}</strong><small>{model.purpose}</small></span>
+            <span className="model-title"><strong>{model.name}</strong><small>{model.moe && <b className="moe-label">MoE</b>}{model.purpose}</small></span>
             <span className="model-size">{model.estimated_weight_gb} GiB<small>{model.quantization}</small></span>
             {state ? <span className={model.installed ? "on-disk" : "job-status"}>{model.installed && <CheckCircle2 size={15}/>}{state}</span> : <Download size={16} aria-label="Available to download"/>}
           </button>
@@ -369,11 +386,12 @@ export default function InstallerWizard({onBack,onEngineChange,chatBusy,onPrevie
           {chosen.installed && <span className="on-disk"><CheckCircle2 size={16}/>{running?.id === currentId ? "Active" : "Installed"}</span>}
         </div>
         <h2>{chosen.name}</h2>
+        {chosen.moe && <div className="moe-skills"><span>MoE</span>{chosen.capabilities?.map(c=><span key={c}>{c}</span>)}</div>}
         <p>{chosen.parameters_b ? chosen.parameters_b+"B · " : ""}{chosen.quantization} · {chosen.estimated_weight_gb} GiB</p>
         {chosen.reasons.map(reason=><p key={reason}>{reason}</p>)}
         {chosen.parameters_b === 72 && <p>72B has not been tested. SSD streaming can be slow.</p>}
 
-    {activeModel===currentId&&applied&&<p className="applied-config" role="status">Active · {applied.mode?.toUpperCase()} · {applied.context_size?.toLocaleString()} tokens</p>}
+    {activeModel===currentId&&applied&&<p className="applied-config" role="status">Active · {applied.mode?.toUpperCase()} · {applied.context_size?.toLocaleString()} tokens{offload && " · "+offload}</p>}
     {busy&&step==="configure"&&<p role="status">Checking the model and testing your settings. Large files may take a while.</p>}
     {chatBusy&&<p>Finish or stop the current reply before applying settings.</p>}
     {!chosen.preview && <details className="model-options" open={chosen.installed}>

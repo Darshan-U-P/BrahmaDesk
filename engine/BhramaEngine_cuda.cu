@@ -549,10 +549,12 @@ bool add_scaled_device(float* device_dst, const float* device_src, float scale, 
     return cudaGetLastError() == cudaSuccess;
 }
 
-bool zero_device(float* device_dst, size_t count) {
+bool zero_device(float* device_dst, size_t count, const char** error) {
     if (!count) return true;
     if (!device_dst) return false;
-    return cudaMemset(device_dst, 0, count * sizeof(float)) == cudaSuccess;
+    const auto status = cudaMemset(device_dst, 0, count * sizeof(float));
+    if (status != cudaSuccess && error) *error = cudaGetErrorString(status);
+    return status == cudaSuccess;
 }
 
 bool silu_mul_device(float* device_a, const float* device_b, size_t count) {
