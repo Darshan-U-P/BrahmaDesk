@@ -376,10 +376,13 @@ void* alloc_and_upload(const void* host_ptr, size_t bytes) {
         if (allocation == cudaErrorMemoryAllocation) cudaGetLastError();
         return nullptr;
     }
+    const auto start = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     if (cudaMemcpy(d_ptr, host_ptr, bytes, cudaMemcpyHostToDevice) != cudaSuccess) {
         cudaFree(d_ptr);
         return nullptr;
     }
+    if (metrics) metrics->expert_copy_ms += std::chrono::duration<double,std::milli>(
+        std::chrono::steady_clock::now()-start).count();
     return d_ptr;
 }
 

@@ -205,3 +205,33 @@ def test_native_ssd_settings_are_scoped_to_streaming(tmp_path: Path) -> None:
     assert not any(arg.startswith("--weight-") for arg in command("cpu"))
     extra["cache_mb"] = 0
     assert "--weight-cache-mb" not in command("cpu+ram+ssd+gpu")
+
+
+def test_desktop_client_lifetime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BHRAMA_DESKTOP_LATENCY", "full")
+    backend = LlamaCppServerBackend(tmp_path / "BhramaEngine.exe")
+    other = LlamaCppServerBackend(tmp_path / "llama-server.exe")
+
+    async def exercise():
+        async with backend._http(1.5) as first:
+            pass
+        async with backend._http(120) as second:
+            assert first is second and not first.is_closed
+        await backend.stop()
+        assert first.is_closed
+        async with backend._http(1.5) as third:
+            assert third is not first
+        await backend.stop()
+        async with other._http(1.5) as transient:
+            pass
+        assert transient.is_closed
+
+    asyncio.run(exercise())
+
+
+def test_desktop_latency_opt_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("BHRAMA_DESKTOP_LATENCY", raising=False)
+    backend = LlamaCppServerBackend(tmp_path / "BhramaEngine.exe")
+    assert not backend._reuse_http
+    monkeypatch.setenv("BHRAMA_DESKTOP_LATENCY", "full")
+    assert not LlamaCppServerBackend(tmp_path / "BhramaEngine.exe", host="192.0.2.1")._reuse_http

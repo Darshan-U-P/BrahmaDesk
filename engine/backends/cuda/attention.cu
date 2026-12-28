@@ -261,7 +261,10 @@ bool CUDAAttentionEngine::run(
     if(peaks && (!key || num_blocks>q_count)) return false;
     const size_t ptr_bytes = num_blocks * sizeof(float*);
     const bool direct = key != nullptr;
-    if (direct != (value != nullptr) || batch<1 || batch>context_len || batch>Impl::max_query_batch) return false;
+    // Only host queries use the fixed-size pinned query and output buffers.
+    // Direct prefill owns its activations and uses the bounded score allocation below.
+    if (direct != (value != nullptr) || batch<1 || batch>context_len ||
+        (!direct && batch>Impl::max_query_batch)) return false;
     const size_t scores = size_t(batch)*p.n_heads*context_len;
     if (scores > p.score_capacity) {
         if (scores > (64ull<<20)/sizeof(float)) return false;

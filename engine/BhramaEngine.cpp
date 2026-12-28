@@ -57,6 +57,7 @@
 #endif
 
 #include "core/kv_cache/kv_cache_storage.hpp"
+#include "core/latency.hpp"
 #include "core/weights/gguf.hpp"
 #include "core/weights/projection_cache.hpp"
 #include <memory>
@@ -74,9 +75,9 @@
 namespace bhrama {
 
 #ifdef BHRAMA_USE_CUDA
-static constexpr const char* ENGINE_VERSION = "BhramaEngine v2.6.3 (native-cpp20+avx2+cuda+cache)";
+static constexpr const char* ENGINE_VERSION = "BhramaEngine v2.6.4 (native-cpp20+avx2+cuda+cache)";
 #else
-static constexpr const char* ENGINE_VERSION = "BhramaEngine v2.6.3 (native-cpp20+avx2+cache)";
+static constexpr const char* ENGINE_VERSION = "BhramaEngine v2.6.4 (native-cpp20+avx2+cache)";
 #endif
 
 // ---------------------------------------------------------------------------
@@ -1113,6 +1114,9 @@ class TransformerEngine {
 public:
     GGUFFile gguf;
     size_t stream_budget = 0, cache_budget = 0;
+    // Opt in only on the desktop MoE path. Preserve explicit tiled CUDA
+    // transfers and user-configured host projection caches.
+    bool mapped_moe = false, group_cpu_moe = false, trim_forwards = false;
     std::unique_ptr<weights::ProjectionCache> projection_cache;
     std::unique_ptr<weights::WeightStream> weight_stream;
     bool stream_cuda = false;
@@ -1447,7 +1451,9 @@ public:
         pool.resize(n_threads);
         load_mode = normalize_load_mode(requested_mode);
         ssd_cache_dir = cache_dir;
+        const auto mapping_start = latency::Clock::now();
         if (!gguf.load(model_path, err)) return false;
+        const double mapping_ms = latency::elapsed(mapping_start);
 
         const auto metadata_view = architecture_metadata_view(gguf);
         const auto tensor_view = architecture_tensor_view(gguf);
@@ -2017,6 +2023,16 @@ public:
                 prefetch_memory_range(gguf.raw_base(), warm_bytes);
             }
         }
+        const auto* mode = std::getenv("BHRAMA_DESKTOP_LATENCY");
+        const std::string_view experiment = mode ? mode : "";
+        mapped_moe = cfg.is_moe && weight_stream && !stream_cuda && !cache_budget &&
+            (experiment=="mapped" || experiment=="grouped" || experiment=="full");
+        group_cpu_moe = mapped_moe && (experiment=="grouped" || experiment=="full");
+        trim_forwards = mapped_moe && experiment=="full";
+        if (latency::path())
+            std::ofstream(latency::path(),std::ios::app) << "{\"load_ms\":" << mapping_ms
+                << ",\"init_ms\":" << latency::elapsed(mapping_start)-mapping_ms
+                << ",\"gpu_layers\":" << gpu_layers_offloaded << "}\n";
         return true;
     }
 
@@ -2080,6 +2096,7 @@ public:
     struct ForwardScratch {
         std::vector<float> x, xb, xb2, q, att, hb, hb2, logits, gpu_att;
         std::vector<float> moe_hb, moe_hb2, moe_exp_out, moe_accum;
+        std::vector<float> group_hidden, group_outputs;
         moe::RoutingResult moe_routes;
         moe::RoutingScratch moe_routing_scratch;
         moe::MoeDispatchPlan moe_plan;
@@ -2132,7 +2149,10 @@ public:
         const auto gemv_start = std::chrono::steady_clock::now();
 #endif
         const auto stride = w->row_bytes();
+        const auto mat_start = latency::active ? latency::Clock::now() : latency::Clock::time_point{};
+        const auto prev_compute = latency::active ? latency::active->cpu_compute : 0.;
         auto compute = [&](size_t first, size_t count, const uint8_t* data) {
+            latency::Span timer(&latency::Stages::cpu_compute);
 #ifdef BHRAMA_USE_CUDA
             if (allow_tile && d_weight_tile) {
                 // A cache hit can supply a full matrix, larger than the device tile.
@@ -2159,10 +2179,14 @@ public:
                     out[first+r] = vec_dot_row(data + r*stride, w->type, x, cols);
             });
         };
-        if (weight_stream)
+        // The GGUF mapping is owned for the entire inference session. Let
+        // Windows page in the identical validated rows without a staging copy.
+        if (weight_stream && !mapped_moe)
             projection_cache->project(*weight_stream, w->data - gguf.raw_base(), stride, rows, compute);
         else
             compute(0, rows, w->data);
+        if (auto* spans = latency::active)
+            spans->weight_read += latency::elapsed(mat_start)-(spans->cpu_compute-prev_compute);
 #ifdef BHRAMA_CPU_DIAGNOSTICS
         diag_gemv_wall_ns_ += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - gemv_start).count());
         ++diag_gemv_calls_;
@@ -2420,6 +2444,7 @@ public:
         auto* predictor = flash_kv_cfg.enable_prefetch ?
             dynamic_cast<bhrama::flash_kv::FlashKVCacheStorage*>(cache.storage.get()) : nullptr;
         for (int l = 0; l < cfg.n_layer; ++l) {
+            latency::Span attn_span(&latency::Stages::attention);
             if (predictor) predictor->schedule(l, pos, attention_mode == AttentionExecutionMode::CPU ? 0 : gpu_layers_offloaded,
                                               !rows && gpu_layers_offloaded==cfg.n_layer);
             const auto& lw = layers[l];
@@ -2540,6 +2565,8 @@ public:
                         bhrama_cuda::add_device(d_x, d_x, d_xb, size_t(batch)*dim);
                     if (!ok) throw std::runtime_error("CUDA FFN/residual pipeline failed in layer " + std::to_string(l));
                 } else {
+                    attn_span.end();
+                    latency::Span route_span(&latency::Stages::routing);
                     auto* d_acc = static_cast<float*>(d_moe_accum);
                     auto* d_out = static_cast<float*>(d_moe_out);
                     auto* d_idx = static_cast<int32_t*>(d_moe_indices);
@@ -2570,11 +2597,14 @@ public:
                         return slice;
                     };
 
+                    route_span.end();
+                    latency::Span gpu_span(&latency::Stages::gpu_experts);
                     // Predictive async prefetch for next layer's previously used experts
                     if (moe_vram_cache.budget_bytes() > 0 && l + 1 < gpu_layers_offloaded &&
                         static_cast<size_t>(l + 1) < moe_last_experts.size() &&
                         !std::getenv("BHRAMA_NO_MOE_PREFETCH")) {
                         const auto& next_lw = layers[l + 1];
+                        latency::Span prefetch_span(&latency::Stages::prefetch);
                         for (int pe : moe_last_experts[l + 1]) {
                             if (moe_vram_cache.contains(l + 1, pe)) continue;
                             GGUFTensorInfo gs, us, ds;
@@ -2634,6 +2664,7 @@ public:
                                 bhrama_cuda::supports_ggml_type(static_cast<int>(g_ptr->type)) &&
                                 bhrama_cuda::supports_ggml_type(static_cast<int>(u_ptr->type)) &&
                                 bhrama_cuda::supports_ggml_type(static_cast<int>(d_ptr->type))) {
+                                latency::Span wait(&latency::Stages::cache_wait);
                                 entry = moe_vram_cache.get_or_upload_sync(
                                     l, e,
                                     g_ptr->data, g_ptr->row_bytes() * static_cast<size_t>(g_ptr->ne1()),
@@ -2698,6 +2729,7 @@ public:
                                 bhrama_cuda::supports_ggml_type(static_cast<int>(g_ptr->type)) &&
                                 bhrama_cuda::supports_ggml_type(static_cast<int>(u_ptr->type)) &&
                                 bhrama_cuda::supports_ggml_type(static_cast<int>(d_ptr->type))) {
+                                latency::Span wait(&latency::Stages::cache_wait);
                                 entry = moe_vram_cache.get_or_upload_sync(
                                     l, e,
                                     g_ptr->data, g_ptr->row_bytes() * static_cast<size_t>(g_ptr->ne1()),
@@ -2909,6 +2941,8 @@ public:
             rms_norm_f32(xb, x, lw.ffn_norm_f32.data(), dim, cfg.rms_eps);
             capture(pos, xb, dim);
             if (cfg.is_moe) {
+                attn_span.end();
+                latency::Span route_span(&latency::Stages::routing);
                 moe::MoEConfig moe_cfg;
                 moe_cfg.num_experts = static_cast<size_t>(cfg.n_expert);
                 moe_cfg.experts_per_token = static_cast<size_t>(cfg.n_expert_used);
@@ -2934,6 +2968,8 @@ public:
                     throw std::runtime_error("MoE dispatch failed in layer " + std::to_string(l) + ": " + moe_err);
                 }
 
+                route_span.end();
+                latency::Span cpu_span(&latency::Stages::cpu_experts);
                 std::fill(s.moe_accum.begin(), s.moe_accum.end(), 0.0f);
                 auto expert_slice = [](const GGUFTensorInfo* packed, int e) -> GGUFTensorInfo {
                     GGUFTensorInfo slice;
@@ -2947,7 +2983,41 @@ public:
                     return slice;
                 };
 
-                for (size_t slot : s.moe_plan.route_slots) {
+                if (group_cpu_moe && lw.ffn_gate_exps && lw.ffn_up_exps && lw.ffn_down_exps &&
+                    s.moe_plan.route_slots.size() <= 32) {
+                    // Each row uses the same vec_dot_row, SiLU and reduction
+                    // order as the per-expert path. Two pool dispatches per
+                    // layer replace three per selected expert.
+                    latency::Span compute(&latency::Stages::cpu_compute);
+                    const auto& slots = s.moe_plan.route_slots;
+                    const int ff = cfg.n_ff_exp;
+                    s.group_hidden.resize(slots.size()*ff);
+                    s.group_outputs.resize(slots.size()*dim);
+                    auto dot = [](const GGUFTensorInfo* matrix, int64_t row, const float* input) {
+                        return vec_dot_row(static_cast<const uint8_t*>(matrix->row_ptr(row)),
+                                           matrix->type, input, matrix->ne0());
+                    };
+                    pool.parallel_for(s.group_hidden.size(), [&](int64_t begin, int64_t end) {
+                        for (auto i=begin; i<end; ++i) {
+                            const int64_t e=s.moe_routes.expert_indices[slots[i/ff]];
+                            const auto row=e*ff+i%ff;
+                            const float gate=dot(lw.ffn_gate_exps,row,xb);
+                            const float up=dot(lw.ffn_up_exps,row,xb);
+                            s.group_hidden[i]=(gate/(1.0f+std::exp(-gate)))*up;
+                        }
+                    });
+                    pool.parallel_for(s.group_outputs.size(), [&](int64_t begin, int64_t end) {
+                        for (auto i=begin; i<end; ++i) {
+                            const auto j=i/dim;
+                            const int64_t e=s.moe_routes.expert_indices[slots[j]];
+                            s.group_outputs[i]=dot(lw.ffn_down_exps,e*dim+i%dim,s.group_hidden.data()+j*ff);
+                        }
+                    });
+                    for (size_t j=0;j<slots.size();++j) {
+                        const float w=s.moe_routes.routing_weights[slots[j]];
+                        for (int i=0;i<dim;++i) s.moe_accum[i]+=w*s.group_outputs[j*dim+i];
+                    }
+                } else for (size_t slot : s.moe_plan.route_slots) {
                     const int e = static_cast<int>(s.moe_routes.expert_indices[slot]);
                     const float w = s.moe_routes.routing_weights[slot];
                     GGUFTensorInfo gate_s, up_s, down_s;
@@ -3005,6 +3075,8 @@ public:
             }
         }
 
+        latency::Span output_span(&latency::Stages::output);
+        if (trim_forwards && !final) return;
 #ifdef BHRAMA_USE_CUDA
         if (!final) return;
         if (activation_on_device && d_output_weight && d_output_norm) {
@@ -3111,17 +3183,21 @@ public:
     int prefill_batch = 64, prefill_chunk = 64, capacity = 1;
     bool prefill_stats = false;
 
-    void prefill(const std::vector<int>& tokens, int& pos, KVCache& cache, ForwardScratch& scratch) const {
+    void prefill(const std::vector<int>& tokens, int& pos, KVCache& cache, ForwardScratch& scratch,
+                 const std::function<bool()>& cancelled = {}) const {
         int limit=1, chunks=0, retries=0, largest=0;
         write_ms = attention_kernel_ms = 0;
 #ifdef BHRAMA_USE_CUDA
         if (gpu_layers_offloaded==cfg.n_layer && d_output_weight && d_output_norm) limit=capacity;
 #endif
         while (pos<int(tokens.size())) {
+            // Throw through generate's reset path. A partly overwritten KV
+            // prefix must never be advertised as the previous cached prompt.
+            if (cancelled && cancelled()) throw std::runtime_error("Client disconnected during prefill");
             const int n=std::min(limit,int(tokens.size())-pos);
             try {
                 forward_into(tokens[pos],pos,cache,scratch,tokens.data()+pos,n,prefill_mode=="cpu",
-                             limit==1 || pos+n==int(tokens.size()),pos+n==int(tokens.size()));
+                             (!trim_forwards && limit==1) || pos+n==int(tokens.size()),pos+n==int(tokens.size()));
             } catch (const RetryChunk&) {
                 limit=std::max(1,n/2);
                 ++retries;
@@ -3145,13 +3221,18 @@ public:
         float repeat_penalty = 1.1f,
         std::string* error = nullptr,
         uint32_t seed = 0,
-        int thinking_budget = 0
+        int thinking_budget = 0,
+        const std::function<bool()>& cancelled = {}
     ) const {
         try {
+        latency::Trace timing;
         std::vector<int> prompt_tokens = tokenizer.encode(prompt, true);
+        if(latency::path()) timing.tokenize_ms=latency::elapsed(timing.start);
         if (prompt_tokens.empty()) prompt_tokens.push_back(tokenizer.bos_id);
 
         std::lock_guard<std::mutex> kv_lock(kv_cache_mtx_);
+        latency::Bind profile_scope(timing.prompt);
+        const auto initial_moe = moe_vram_cache.stats();
         cached_kv_.init(cfg, flash_kv_cfg);
 #ifdef BHRAMA_USE_CUDA
         const bool report = std::getenv("BHRAMA_METRICS") != nullptr;
@@ -3159,9 +3240,9 @@ public:
         bhrama_cuda::Profile m;
         m.counts_only = std::getenv("BHRAMA_PROFILE")==nullptr;
         struct ResetProfile { ~ResetProfile() { bhrama_cuda::profile(nullptr); } } reset_profile;
-        if (report) bhrama_cuda::profile(&m);
-        attention_wall_ms = 0;
+        if (report || latency::active) bhrama_cuda::profile(&m);
 #endif
+        attention_wall_ms = 0;
         scratch_.ensure(cfg);
 
         std::mt19937 rng(seed != 0 ? seed : static_cast<unsigned int>(
@@ -3187,9 +3268,13 @@ public:
 
         int pos = static_cast<int>(prefix_len);
         std::vector<int> history(prompt_tokens.begin(), prompt_tokens.begin() + max_prompt);
+        if(latency::active) std::ofstream(latency::path(),std::ios::app)
+            << "{\"prompt_tokens\":" << prompt_tokens.size() << ",\"input\":" << max_prompt
+            << ",\"prefix\":" << prefix_len << "}\n";
         auto prompt_start = std::chrono::steady_clock::now();
-        prefill(history,pos,cached_kv_,scratch_);
+        prefill(history,pos,cached_kv_,scratch_,cancelled);
         double prompt_s = std::chrono::duration<double>(std::chrono::steady_clock::now()-prompt_start).count();
+        latency::Bind decode_scope(timing.decode);
 #ifdef BHRAMA_USE_CUDA
         if(report && prefill_stats && !m.counts_only && !m.failed) std::cerr<<"PROFILE prompt_kernel_ms="<<m.kernel_ms+attention_kernel_ms<<"\n";
 #endif
@@ -3235,12 +3320,14 @@ public:
             }
         }
         for (int step = 0; step < max_tokens && pos < cfg.max_seq_len; ++step) {
+            if (cancelled && cancelled()) break;
             if(trace.is_open()) {
                 int target=step<int(targets.size()) ? targets[step] : -1;
                 trace.write(reinterpret_cast<const char*>(&target),sizeof(target));
                 trace.write(reinterpret_cast<const char*>(scratch_.logits.data()),sizeof(float)*cfg.n_vocab);
                 if(!trace) throw std::runtime_error("Evaluation trace failed");
             }
+            latency::Span sample_span(&latency::Stages::sample);
             int next_tok = -1;
             if (step < int(targets.size())) {
                 next_tok = targets[step];
@@ -3251,7 +3338,9 @@ public:
             } else {
                 next_tok = sample_token(scratch_.logits, temperature, top_k, top_p, repeat_penalty, history, rng);
             }
+            sample_span.end();
             if (next_tok == tokenizer.eos_id || next_tok == im_end_id || next_tok == endo_id) break;
+            if(latency::active) timing.token(next_tok);
             if (next_tok == think_start_id) { in_thinking = true; thinking_tokens = 0; }
             else if (next_tok == think_end_id) { in_thinking = false; }
             else if (in_thinking) { ++thinking_tokens; }
@@ -3263,9 +3352,31 @@ public:
             }
             std::string piece = tokenizer.decode(next_tok);
             if (!on_token(piece)) break;
+            // Only the prompt is retained as a reusable KV prefix. There is
+            // no consumer of logits past the token or context limit.
+            if (trim_forwards && (step+1==max_tokens || pos+1==cfg.max_seq_len)) break;
             history.push_back(next_tok);
             forward_into(next_tok, pos, cached_kv_, scratch_);
             ++pos;
+        }
+        if (latency::active) {
+            const auto ms=moe_vram_cache.stats();
+            std::ofstream out(latency::path(),std::ios::app);
+            out.precision(10);
+            out << "{";
+            timing.write(out);
+            out << ",\"prefill_ms\":" << prompt_s*1000 << ",\"hits\":" << ms.hits-initial_moe.hits
+                << ",\"misses\":" << ms.misses-initial_moe.misses << ",\"evictions\":" << ms.evictions-initial_moe.evictions
+                << ",\"prefetched\":" << ms.prefetch_requests-initial_moe.prefetch_requests
+                << ",\"useful\":" << ms.prefetch_hits-initial_moe.prefetch_hits
+                << ",\"expert_h2d\":" << ms.h2d_bytes-initial_moe.h2d_bytes
+                << ",\"cache_bytes\":" << ms.used_bytes
+                << ",\"attention_ms\":" << attention_wall_ms
+#ifdef BHRAMA_USE_CUDA
+                << ",\"expert_copy_ms\":" << m.expert_copy_ms << ",\"kernels\":" << m.kernels
+                << ",\"kv_lookups\":" << cached_kv_.storage->get_statistics().lookups-before.lookups
+#endif
+                << "}\n";
         }
         if(token_metrics) {
             std::cerr<<"dense input="<<max_prompt<<" uncached="<<max_prompt-prefix_len
@@ -3416,6 +3527,18 @@ static bool send_str(SOCKET s, const std::string& str) {
     return send_all(s, str.data(), static_cast<int>(str.size()));
 }
 
+// The desktop HTTP client closes its private connection on cancellation.
+// Poll between chunks only, never from a kernel or a pool worker.
+static bool client_disconnected(SOCKET s) {
+    fd_set readable;
+    FD_ZERO(&readable);
+    FD_SET(s,&readable);
+    timeval timeout{};
+    if (::select(0,&readable,nullptr,nullptr,&timeout)<=0) return false;
+    char byte;
+    return ::recv(s,&byte,1,MSG_PEEK)<=0;
+}
+
 static void send_http_json(SOCKET s, int status, const std::string& status_text, const std::string& body) {
     std::ostringstream hdr;
     hdr << "HTTP/1.1 " << status << " " << status_text << "\r\n"
@@ -3519,7 +3642,9 @@ static void handle_client(SOCKET client, const TransformerEngine& engine, const 
                     json::escape(alias) + "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" +
                     json::escape(delta) + "\"},\"finish_reason\":null}]}\n\n";
                 return send_str(client, chunk);
-            }, top_k, top_p, repeat_penalty, &generation_error);
+            }, top_k, top_p, repeat_penalty, &generation_error, 0, 0,
+               engine.trim_forwards ? std::function<bool()>([client]{return client_disconnected(client);})
+                                    : std::function<bool()>{});
             if (!generated) send_str(client, "event: error\ndata: {\"error\":{\"message\":\"" + json::escape(generation_error) + "\"}}\n\n");
             send_str(client, "data: {\"id\":\"bhrama-1\",\"object\":\"chat.completion.chunk\",\"model\":\"" +
                 json::escape(alias) + "\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n");

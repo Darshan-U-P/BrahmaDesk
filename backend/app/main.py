@@ -1436,6 +1436,14 @@ def chat_image(message_id: str):
 
 @app.post("/api/chat/stream")
 async def chat_stream(request: ChatRequest) -> StreamingResponse:
+    request_start = time.perf_counter()
+    if os.getenv("BRAHMA_LATENCY_LOG"):
+        if __package__:
+            from .engine.llama_cpp_backend import record_latency
+        else:
+            from engine.llama_cpp_backend import record_latency
+    else:
+        record_latency = None
     if placement_lock.locked():
         raise HTTPException(409, "Model settings are changing. Wait for activation to finish.")
     request_id = str(uuid.uuid4())
@@ -1584,8 +1592,12 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
                     messages=messages,
                     stream=True,
                 )
+                if record_latency:
+                    record_latency("dispatch", request_start)
                 async for chunk in engine_v1_supervisor.generate(engine_request):
                     if chunk.text:
+                        if not answer and record_latency:
+                            record_latency("first_downstream", request_start)
                         answer += chunk.text
                         yield f"data: {json.dumps({'delta': chunk.text})}\n\n"
                     if chunk.finished:
@@ -1671,6 +1683,8 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
                         db.execute("UPDATE conversations SET title=?, updated_at=? WHERE id=?", (suggested_title, time.time(), conversation_id))
                     else:
                         db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (time.time(), conversation_id))
+            if record_latency:
+                record_latency("persisted", request_start)
             yield f"data: {json.dumps({'done': True, 'request_id': request_id, 'conversation_id': conversation_id, 'recalled': len(history_sources or []), 'linked': linked_new, 'semantic_sources': sorted(matches['used']) if matches else []})}\n\n"
 
         except httpx.HTTPError as exc:

@@ -5,6 +5,7 @@
 namespace bhrama_cuda {
 
 struct Profile {
+    double expert_copy_ms = 0;
     size_t h2d = 0, d2h = 0, uploads = 0, downloads = 0, kernels = 0;
     double upload_ms = 0, download_ms = 0, kernel_ms = 0, wait_ms = 0;
     bool failed = false, counts_only = false;

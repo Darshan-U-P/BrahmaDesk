@@ -245,6 +245,9 @@ if(Python3_NumPy_FOUND)
         "$<IF:$<BOOL:${CMAKE_CUDA_COMPILER}>,cuda,cpu>")
     add_test(NAME native_reference COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_reference.py" "$<TARGET_FILE:BhramaEngine>")
+    add_test(NAME desktop_latency COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/desktop_latency.py" "$<TARGET_FILE:BhramaEngine>")
+    set_tests_properties(desktop_latency PROPERTIES TIMEOUT 115)
 endif()
 
 add_executable(test_native_packed tests/test_native_packed.cpp)

@@ -9,7 +9,7 @@ import numpy as np
 from native_reference import write
 
 
-def fixture(path, numbered, heads=True, quant=False, qwen=False, n=256):
+def fixture(path, numbered, heads=True, quant=False, qwen=False, n=256, desktop=False):
     eye = np.eye(n)
     w = {"token_embd.weight": eye[:4], "output_norm.weight": np.ones(n)}
     if heads:
@@ -31,9 +31,10 @@ def fixture(path, numbered, heads=True, quant=False, qwen=False, n=256):
                     w[p+f"ffn_{name}.{i}.weight"] = matrix
             else:
                 w[p+f"ffn_{name}_exps.weight"] = values
+    extra = dict(feed_forward_length=n, expert_feed_forward_length=n, context_length=128) if desktop else {}
     write(path, "llama" if numbered else ("qwen3moe" if qwen else "mixtral"),
           dict(embedding_length=n, block_count=2, expert_count=4, expert_used_count=2 if quant else 1,
-               **{"attention.head_count":1}), w, expert_q8=quant)
+               **{"attention.head_count":1}, **extra), w, expert_q8=quant)
 
 
 def run(path,*args,fail=False):

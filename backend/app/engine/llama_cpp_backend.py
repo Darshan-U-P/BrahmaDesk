@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
+from contextlib import asynccontextmanager
 import socket
 import subprocess
 import time
@@ -50,6 +52,23 @@ class LlamaCppServerBackend:
         self._model: ModelArtifact | None = None
         self._settings: EngineSettings | None = None
         self._last_message: str | None = None
+        self._client: httpx.AsyncClient | None = None
+        self._reuse_http = (
+            os.getenv("BHRAMA_DESKTOP_LATENCY") == "full"
+            and self.name == "bhrama-engine" and host == "127.0.0.1"
+        )
+
+    @asynccontextmanager
+    async def _http(self, timeout: float) -> AsyncIterator[httpx.AsyncClient]:
+        # Reuse transport setup, never a response body or model conversation.
+        if not self._reuse_http:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                yield client
+            return
+        if self._client is None:
+            timeout = 3600.0 if self._settings and self._settings.mode == "cpu+ram+ssd+gpu" else self._request_timeout
+            self._client = httpx.AsyncClient(timeout=timeout, trust_env=False)
+        yield self._client
 
     @property
     def name(self) -> str:
@@ -86,7 +105,9 @@ class LlamaCppServerBackend:
                 "The model file does not contain the GGUF magic header.",
                 "inspect_model",
             )
+        started = time.perf_counter()
         digest = await asyncio.to_thread(self._sha256, candidate)
+        record_latency("verify", started)
         return ModelArtifact(
             model_id=candidate.stem,
             path=candidate,
@@ -252,8 +273,8 @@ class LlamaCppServerBackend:
         if not self._base_url:
             return False
         try:
-            async with httpx.AsyncClient(timeout=1.5) as client:
-                response = await client.get(f"{self._base_url}/v1/models")
+            async with self._http(1.5) as client:
+                response = await client.get(f"{self._base_url}/v1/models", timeout=1.5)
                 return response.status_code == 200
         except httpx.HTTPError:
             return False
@@ -277,6 +298,7 @@ class LlamaCppServerBackend:
     async def generate(
         self, request: GenerationRequest
     ) -> AsyncIterator[GenerationChunk]:
+        started = time.perf_counter()
         if not await self._endpoint_ready() or not self._base_url or not self._model:
             raise EngineError(
                 EngineErrorCode.ENGINE_NOT_READY,
@@ -296,7 +318,8 @@ class LlamaCppServerBackend:
         }
 
         try:
-            async with httpx.AsyncClient(timeout=3600.0 if self._settings and self._settings.mode == "cpu+ram+ssd+gpu" else self._request_timeout) as client:
+            async with self._http(3600.0 if self._settings and self._settings.mode == "cpu+ram+ssd+gpu" else self._request_timeout) as client:
+                record_latency("request_setup", started)
                 if not request.stream:
                     response = await client.post(
                         f"{self._base_url}/v1/chat/completions",
@@ -350,6 +373,8 @@ class LlamaCppServerBackend:
                                 raise ValueError(
                                     "The model returned an invalid text chunk"
                                 )
+                            if not answer_seen:
+                                record_latency("first_upstream", started)
                             answer_seen = True
                             yield GenerationChunk(text=content)
 
@@ -381,6 +406,7 @@ class LlamaCppServerBackend:
 
     async def stop(self) -> None:
         process = self._process
+        client, self._client = self._client, None
         if process is not None:
             try:
                 if process.poll() is None:
@@ -395,3 +421,17 @@ class LlamaCppServerBackend:
                 self._base_url = None
                 self._model = None
                 self._settings = None
+        if client is not None:
+            await client.aclose()
+
+
+def record_latency(stage: str, started: float) -> None:
+    """Local diagnostics only. Do not record message text or personal data."""
+    path = os.getenv("BRAHMA_LATENCY_LOG")
+    if path:
+        ms = (time.perf_counter() - started) * 1000
+        try:
+            with open(path, "a", encoding="utf8") as fh:
+                print(json.dumps({"stage": stage, "ms": ms}), file=fh)
+        except OSError:
+            pass
