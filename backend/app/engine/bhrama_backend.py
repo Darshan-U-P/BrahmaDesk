@@ -378,7 +378,7 @@ class BhramaEngineBackend:
         self, request: GenerationRequest
     ) -> AsyncIterator[GenerationChunk]:
         started = time.perf_counter()
-        request_id = uuid.uuid4().hex
+        request_id = str(request.options.get("_brahma_request_id") or uuid.uuid4().hex)
         preflight_started = time.perf_counter()
         endpoint_ready = await self._endpoint_ready()
         record_latency("engine_request_preflight", preflight_started,
@@ -392,7 +392,7 @@ class BhramaEngineBackend:
             )
 
         payload = {
-            **request.options,
+            **{key: value for key, value in request.options.items() if key != "_brahma_request_id"},
             "model": self._model.model_id,
             "messages": request.messages or [
                 {"role": "user", "content": request.prompt}
