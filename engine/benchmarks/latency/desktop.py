@@ -64,7 +64,7 @@ def main():
     if not args.model.is_file() or not args.exe.is_file():
         ap.error('Both --exe and --model must point to existing files')
     if args.mode != 'off' and args.exe.resolve() == (PACK/'engine/BhramaEngine.exe').resolve():
-        ap.error('Specify a V2.6.4 --exe for experimental modes')
+        ap.error('Specify a locally built development-branch engine executable for experimental modes')
     sample_gpu=gpu()
     run=ROOT/'build/latency'/args.name
     run.mkdir(parents=True,exist_ok=False)
@@ -194,7 +194,8 @@ def main():
                 (4,'system_ram_bytes',max),(5,'gpu_pct',statistics.mean),(6,'vram_bytes',max),(7,'gpu_c',max)]}
             info=dict(case=key,index=index,repeat=index//len(case_names)+1,status=status,
                       wall_s=end-begin,ttft_s=times[0] if times else None,
-                      headers_s=headers,arrivals=times,answer=answer,pid=engine.pid,**metrics)
+                      headers_s=headers,arrivals=times,answer_chars=len(answer),
+                      answer_sha256=hashlib.sha256(answer.encode('utf-8')).hexdigest(),pid=engine.pid,**metrics)
             print(json.dumps(info),flush=True)
             with (run/'results.jsonl').open('a') as f: print(json.dumps(info),file=f)
             if status!='ok': raise RuntimeError(status)
