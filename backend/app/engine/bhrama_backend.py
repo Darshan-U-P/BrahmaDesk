@@ -14,8 +14,9 @@ from contextlib import asynccontextmanager
 import socket
 import subprocess
 import time
+import uuid
 from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, BinaryIO
 
 import httpx
 
@@ -54,8 +55,14 @@ class BhramaEngineBackend:
         self._last_message: str | None = None
         self._layers: dict[str, int] = {}
         self._client: httpx.AsyncClient | None = None
+        self._engine_log: BinaryIO | None = None
+        # Keep HTTP connection reuse independent from engine experiment modes.
+        # The legacy `full` switch remains supported for existing local tests.
+        reuse_http = os.getenv("BHRAMA_HTTP_REUSE")
+        if reuse_http is None:
+            reuse_http = "1" if os.getenv("BHRAMA_DESKTOP_LATENCY") == "full" else "0"
         self._reuse_http = (
-            os.getenv("BHRAMA_DESKTOP_LATENCY") == "full"
+            reuse_http.strip().lower() in {"1", "true", "yes", "on"}
             and self.name == "bhrama-engine" and host == "127.0.0.1"
         )
 
@@ -228,8 +235,11 @@ class BhramaEngineBackend:
     async def start(
         self, model: ModelArtifact, settings: EngineSettings
     ) -> EngineHealth:
+        start_started = time.perf_counter()
         if self._process is not None and self._process.poll() is None:
             if self._model and self._model.path == model.path and self._settings == settings:
+                record_latency("engine_process_reused", start_started, pid=self._process.pid,
+                               model_id=model.model_id, mode=settings.mode)
                 return await self.health()
             await self.stop()
         if not self._executable.is_file():
@@ -243,19 +253,41 @@ class BhramaEngineBackend:
         port = self._available_port(self._host)
         command = self._build_command(model, settings, port=port)
         # Run from the binary directory so Windows resolves CUDA/GGML DLLs
-        # distributed alongside the engine.
+        # distributed alongside the engine. Diagnostics are opt-in because the
+        # engine log can grow during long sessions.
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        stdout_target = subprocess.DEVNULL
+        stderr_target = subprocess.DEVNULL
+        log_value = os.getenv("BHRAMA_ENGINE_LOG", "").strip()
+        if log_value and self.name == "bhrama-engine":
+            log_path = Path(log_value).expanduser()
+            try:
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                self._engine_log = log_path.open("ab", buffering=0)
+                stdout_target = self._engine_log
+                stderr_target = subprocess.STDOUT
+            except OSError as exc:
+                self._engine_log = None
+                raise EngineError(
+                    EngineErrorCode.CONFIGURATION_INVALID,
+                    f"Could not open the requested engine diagnostic log ({type(exc).__name__}).",
+                    "start",
+                    {"reason": str(exc)},
+                ) from exc
         try:
             self._process = subprocess.Popen(
                 command,
                 cwd=str(self._executable.parent),
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdout=stdout_target,
+                stderr=stderr_target,
                 creationflags=creationflags,
             )
         except OSError as exc:
             self._process = None
+            if self._engine_log is not None:
+                self._engine_log.close()
+                self._engine_log = None
             raise EngineError(
                 EngineErrorCode.RUNTIME_START_FAILED,
                 f"Could not start {self.display_name} ({exc.strerror or type(exc).__name__}).",
@@ -266,6 +298,9 @@ class BhramaEngineBackend:
         self._base_url = f"http://{self._host}:{port}"
         self._model = model
         self._settings = settings
+        record_latency("engine_spawned", start_started, pid=self._process.pid,
+                       model_id=model.model_id, mode=settings.mode,
+                       model_size_bytes=model.metadata.get("size_bytes", 0))
         deadline = time.monotonic() + self._startup_timeout
         while time.monotonic() < deadline:
             if self._process.poll() is not None:
@@ -279,6 +314,10 @@ class BhramaEngineBackend:
                     {"return_code": return_code},
                 )
             if await self._endpoint_ready():
+                record_latency("engine_ready", start_started, pid=self._process.pid,
+                               model_id=model.model_id, mode=settings.mode,
+                               gpu_layers=self._layers.get("gpu_layers"),
+                               total_layers=self._layers.get("total_layers"))
                 return EngineHealth(
                     state=EngineState.READY,
                     backend=self.name,
@@ -289,6 +328,8 @@ class BhramaEngineBackend:
                 )
             await asyncio.sleep(0.5)
 
+        record_latency("engine_start_timeout", start_started, model_id=model.model_id,
+                       mode=settings.mode, timeout_seconds=self._startup_timeout)
         await self.stop()
         raise EngineError(
             EngineErrorCode.RUNTIME_START_FAILED,
@@ -337,7 +378,13 @@ class BhramaEngineBackend:
         self, request: GenerationRequest
     ) -> AsyncIterator[GenerationChunk]:
         started = time.perf_counter()
-        if not await self._endpoint_ready() or not self._base_url or not self._model:
+        request_id = uuid.uuid4().hex
+        preflight_started = time.perf_counter()
+        endpoint_ready = await self._endpoint_ready()
+        record_latency("engine_request_preflight", preflight_started,
+                       request_id=request_id, ready=bool(endpoint_ready),
+                       pid=self._process.pid if self._process is not None else None)
+        if not endpoint_ready or not self._base_url or not self._model:
             raise EngineError(
                 EngineErrorCode.ENGINE_NOT_READY,
                 f"{self.display_name} is not ready for generation.",
@@ -357,7 +404,8 @@ class BhramaEngineBackend:
 
         try:
             async with self._http(3600.0 if self._settings and self._settings.mode == "cpu+ram+ssd+gpu" else self._request_timeout) as client:
-                record_latency("request_setup", started)
+                record_latency("request_setup", started, request_id=request_id,
+                               streaming=bool(request.stream), pid=self._process.pid if self._process else None)
                 if not request.stream:
                     response = await client.post(
                         f"{self._base_url}/v1/chat/completions",
@@ -375,6 +423,11 @@ class BhramaEngineBackend:
                     if not isinstance(answer, str) or not answer.strip():
                         raise ValueError("The model returned no text")
 
+                    record_latency("first_upstream", started, request_id=request_id,
+                                   streaming=False, output_chars=len(answer))
+                    record_latency("request_complete", started, request_id=request_id,
+                                   streaming=False, chunks=1, output_chars=len(answer),
+                                   finish_reason="stop")
                     yield GenerationChunk(
                         text=answer,
                         finished=True,
@@ -383,6 +436,9 @@ class BhramaEngineBackend:
                     return
 
                 answer_seen = False
+                chunk_count = 0
+                output_chars = 0
+                finish_reason_seen: str | None = None
                 async with client.stream(
                     "POST",
                     f"{self._base_url}/v1/chat/completions",
@@ -417,13 +473,18 @@ class BhramaEngineBackend:
                                 raise ValueError(
                                     "The model returned an invalid text chunk"
                                 )
+                            chunk_count += 1
+                            output_chars += len(content)
                             if not answer_seen:
-                                record_latency("first_upstream", started)
+                                record_latency("first_upstream", started, request_id=request_id,
+                                               streaming=True, output_chars=len(content),
+                                               pid=self._process.pid if self._process else None)
                             answer_seen = True
                             yield GenerationChunk(text=content)
 
                         finish_reason = choice.get("finish_reason")
                         if finish_reason is not None:
+                            finish_reason_seen = str(finish_reason)
                             yield GenerationChunk(
                                 text="",
                                 finished=True,
@@ -432,8 +493,14 @@ class BhramaEngineBackend:
 
                 if not answer_seen:
                     raise ValueError("The streaming response contained no text")
+                record_latency("request_complete", started, request_id=request_id,
+                               streaming=True, chunks=chunk_count, output_chars=output_chars,
+                               finish_reason=finish_reason_seen,
+                               pid=self._process.pid if self._process else None)
 
         except httpx.HTTPError as exc:
+            record_latency("request_failed", started, request_id=request_id,
+                           error_type=type(exc).__name__)
             raise EngineError(
                 EngineErrorCode.GENERATION_FAILED,
                 f"{self.display_name} generation failed. {self._failure_reason(exc)}",
@@ -441,6 +508,8 @@ class BhramaEngineBackend:
                 {"reason": str(exc)},
             ) from exc
         except (ValueError, KeyError, TypeError) as exc:
+            record_latency("request_failed", started, request_id=request_id,
+                           error_type=type(exc).__name__)
             raise EngineError(
                 EngineErrorCode.GENERATION_FAILED,
                 f"{self.display_name} returned an invalid response. {exc}",
@@ -466,17 +535,26 @@ class BhramaEngineBackend:
                 self._base_url = None
                 self._model = None
                 self._settings = None
+        if self._engine_log is not None:
+            try:
+                self._engine_log.flush()
+            finally:
+                self._engine_log.close()
+                self._engine_log = None
         if client is not None:
             await client.aclose()
 
 
-def record_latency(stage: str, started: float) -> None:
-    """Local diagnostics only. Do not record message text or personal data."""
+def record_latency(stage: str, started: float, **fields: object) -> None:
+    """Append local timing metadata without storing prompts, responses or personal data."""
     path = os.getenv("BRAHMA_LATENCY_LOG")
     if path:
-        ms = (time.perf_counter() - started) * 1000
+        event: dict[str, object] = {"stage": stage, "ms": (time.perf_counter() - started) * 1000}
+        event.update(fields)
         try:
-            with open(path, "a", encoding="utf8") as fh:
-                print(json.dumps({"stage": stage, "ms": ms}), file=fh)
+            log_path = Path(path).expanduser()
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with log_path.open("a", encoding="utf8") as fh:
+                print(json.dumps(event, separators=(",", ":"), default=str), file=fh)
         except OSError:
             pass
