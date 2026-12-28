@@ -128,6 +128,7 @@ def build_rows(
         engine_last_ms = number(engine.get("last_ms"))
         engine_prefill_ms = number(engine.get("prefill_ms"))
         engine_decode_s = number(native.get("decode_s"))
+        engine_ttft_s = number(native.get("engine_ttft_s"))
         if engine_decode_s is None and engine_first_ms is not None and engine_last_ms is not None:
             engine_decode_s = max(0.0, engine_last_ms - engine_first_ms) / 1000.0
         generated_tokens = len(ids) if isinstance(ids, list) else int(native.get("generated_tokens", 0))
@@ -154,8 +155,12 @@ def build_rows(
             "api_first_downstream_ms": number(request_events.get("first_downstream", {}).get("ms")),
             "backend_stream_complete_ms": number(request_events.get("request_complete", {}).get("ms")),
             "api_persisted_ms": number(request_events.get("persisted", {}).get("ms")),
+            "prompt_tokens": int(native["input_tokens"]) if "input_tokens" in native else None,
+            "uncached_prompt_tokens": int(native["uncached_tokens"]) if "uncached_tokens" in native else None,
+            "tokenization_ms": number(engine.get("tokenize_ms")),
             "engine_prefill_s": engine_prefill_ms / 1000.0 if engine_prefill_ms is not None else number(native.get("prefill_s")),
-            "engine_ttft_s": engine_first_ms / 1000.0 if engine_first_ms is not None else number(native.get("engine_ttft_s")),
+            "engine_ttft_s": engine_ttft_s,
+            "engine_total_to_first_token_s": engine_first_ms / 1000.0 if engine_first_ms is not None else None,
             "engine_decode_s": engine_decode_s,
             "generated_tokens": generated_tokens,
             "decode_tokens_per_s": decode_tps,
