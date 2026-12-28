@@ -1,6 +1,6 @@
 {
   "name": "brahma-desk",
-  "version": "1.0.15",
+  "version": "1.0.16",
   "bhramaEngineVersion": "2.6.4",
   "private": true,
   "type": "module",
@@ -45,7 +45,7 @@
     "icon": "src/assets/lotus-3d.png",
     "asar": true,
     "directories": {
-      "output": "release/v1.0.15",
+      "output": "release/v1.0.16",
       "buildResources": "build"
     },
     "files": [
