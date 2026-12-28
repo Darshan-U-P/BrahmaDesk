@@ -33,10 +33,10 @@ $python = (Get-Command python).Source
 $model = "D:\model\Qwen3-30B-A3B-Q4_K_M.gguf"
 $exe = ".\build\v265_cuda\Release\BhramaEngine.exe"
 
-python .\benchmarks\latency\desktop.py v265-baseline --exe $exe --model $model --backend-python $python --profile --mode off --cases hello,repeat,code,chat,medium --repeats 2 --tokens 8 --limit 300
+python .\benchmarks\latency\desktop.py v265-baseline --exe $exe --model $model --backend-python $python --profile --mode off --cases hello,repeat,code,chat,question,medium,math,sql,story,long --repeats 1 --threads 6 --tokens 8 --limit 300
 ```
 
-This sends five prompt cases twice (ten requests) through one engine process. Startup is measured once; the first request is the first-use sample, and subsequent requests measure warm-process behavior. The repeated hello and medium cases help expose prompt-prefix reuse. Each run gets a new, private test data directory under engine/build/latency/.
+This sends ten requests through one engine process: a short hello, an immediately repeated hello, code, chat, question, medium, arithmetic, SQL, story and a long-context prompt. Startup is measured once; the first request is the first-use sample, and the remaining requests measure warm-process behavior. The adjacent repeated hello helps expose exact prompt-prefix reuse. The benchmark uses six CPU threads to match the archived Qwen3-30B-A3B test. Each run gets a new, private test data directory under engine/build/latency/.
 
 The benchmark creates:
 
@@ -68,7 +68,7 @@ This writes results.csv and summary.md. Use the same prompt order, token limit a
 Create a separate run directory for each mode. Do not reuse a run name:
 
 ```powershell
-python .\benchmarks\latency\desktop.py v265-mapped --exe $exe --model $model --backend-python $python --profile --mode mapped --cases hello,repeat,code,chat,medium --repeats 2 --tokens 8 --limit 300
+python .\benchmarks\latency\desktop.py v265-mapped --exe $exe --model $model --backend-python $python --profile --mode mapped --cases hello,repeat,code,chat,question,medium,math,sql,story,long --repeats 1 --threads 6 --tokens 8 --limit 300
 
 python .\benchmarks\latency\summarize.py .\build\latency\v265-mapped --baseline .\build\latency\v265-baseline
 ```
@@ -77,7 +77,7 @@ The mapped, grouped and full modes are experimental engine paths selected by BHR
 
 ## Important measurement rules
 
-- Keep context at 2,048 and do not change the model, CUDA build, layer budget, thread count or generation settings between comparison runs.
+- Keep context at 2,048 and do not change the model, CUDA build, layer budget, thread count or generation settings between comparison runs. The harness defaults to six CPU threads; use the same --threads value in baseline and candidate runs.
 - Run on AC power, close other GPU-heavy applications and let the laptop return to a similar temperature before each run.
 - --repeats 2 means two repetitions of the selected prompt list in one long-lived engine process; it does not mean ten independent cold boots.
 - Repeat the entire baseline command with a new run name if you need multiple independent cold-start samples.
