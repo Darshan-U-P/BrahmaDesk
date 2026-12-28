@@ -1596,6 +1596,7 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
                 messages = payload["messages"]
                 last_user = next((m.get("content", "") for m in reversed(messages) if m.get("role") == "user"), "")
                 options = {k: v for k, v in payload.items() if k not in {"model", "messages", "temperature", "max_tokens", "stream"}}
+                options["_brahma_request_id"] = request_id
                 engine_request = GenerationRequest(
                     prompt=last_user or next((m.get("content", "") for m in reversed(messages)), "Continue the conversation."),
                     max_tokens=engine_max_tokens,
