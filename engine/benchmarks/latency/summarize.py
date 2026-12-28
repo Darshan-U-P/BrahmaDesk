@@ -280,7 +280,7 @@ def main() -> None:
         "",
         "## Startup",
         "",
-        "| Measurement | Seconds |",
+        "| Measurement | Value |",
         "|---|---:|",
         f"| Backend launch to engine spawn | {fmt(startup.get('launch_s'))} |",
         f"| Engine spawn to ready | {fmt(startup.get('init_s'))} |",
