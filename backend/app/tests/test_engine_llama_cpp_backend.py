@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import time
 from pathlib import Path
 
 import pytest
@@ -11,7 +13,7 @@ from app.engine.contracts import (
     EngineSettings,
     GenerationRequest,
 )
-from app.engine.bhrama_backend import BhramaEngineBackend
+from app.engine.bhrama_backend import BhramaEngineBackend, record_latency
 
 
 def test_inspect_model_rejects_missing_file(tmp_path: Path) -> None:
@@ -235,3 +237,33 @@ def test_desktop_latency_opt_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert not backend._reuse_http
     monkeypatch.setenv("BHRAMA_DESKTOP_LATENCY", "full")
     assert not BhramaEngineBackend(tmp_path / "BhramaEngine.exe", host="192.0.2.1")._reuse_http
+
+
+def test_http_reuse_is_independent_of_engine_experiment_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("BHRAMA_DESKTOP_LATENCY", raising=False)
+    monkeypatch.setenv("BHRAMA_HTTP_REUSE", "1")
+    backend = BhramaEngineBackend(tmp_path / "BhramaEngine.exe")
+    assert backend._reuse_http is True
+
+    monkeypatch.setenv("BHRAMA_HTTP_REUSE", "0")
+    assert BhramaEngineBackend(tmp_path / "BhramaEngine.exe")._reuse_http is False
+
+
+def test_record_latency_writes_safe_request_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "nested" / "backend.jsonl"
+    monkeypatch.setenv("BRAHMA_LATENCY_LOG", str(target))
+
+    record_latency("request_complete", time.perf_counter() - 0.01,
+                   request_id="test-request", chunks=3, output_chars=24)
+
+    event = json.loads(target.read_text(encoding="utf8").strip())
+    assert event["stage"] == "request_complete"
+    assert event["request_id"] == "test-request"
+    assert event["chunks"] == 3
+    assert event["output_chars"] == 24
+    assert event["ms"] >= 0
+    assert "prompt" not in event and "response" not in event
