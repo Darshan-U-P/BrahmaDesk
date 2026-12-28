@@ -88,7 +88,7 @@ def main():
         env.update(BHRAMA_LATENCY_LOG=str(run/'engine.jsonl'),
                    BRAHMA_LATENCY_LOG=str(run/'backend.jsonl'),
                    BHRAMA_ENGINE_LOG=str(run/'engine-server.log'),
-                   BHRAMA_METRICS='1',BHRAMA_MOE_STATS='1')
+                   BHRAMA_METRICS='1',BHRAMA_MOE_STATS='1',BHRAMA_PROFILE='1')
     # Keep transport reuse identical in the baseline and experimental modes.
     # BHRAMA_DESKTOP_LATENCY controls engine experiments only.
     env['BHRAMA_HTTP_REUSE']='1'
