@@ -1,4 +1,4 @@
-# BhramaEngine latency profiling
+# BhramaEngine v2.6.5-dev latency profiling
 
 This harness measures the normal BrahmaDesk backend to BhramaEngine HTTP/SSE path. It starts an isolated backend with a private data directory, samples CPU/RAM/GPU/VRAM, and stores native engine diagnostics separately from backend timing events.
 
