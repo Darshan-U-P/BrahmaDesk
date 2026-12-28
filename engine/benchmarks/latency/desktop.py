@@ -163,7 +163,7 @@ def main():
             prompt=dict(PROMPTS)[key]
             body=dict(messages=[dict(role='user',content=prompt)],temperature=0,max_tokens=args.tokens,reasoning_budget='off')
             req=Request(url+'chat/stream',json.dumps(body).encode(),{'Content-Type':'application/json'})
-            times=[]; answer=''; status='incomplete'; headers=None
+            times=[]; answer=''; status='incomplete'; headers=None; request_id=None
             print('Starting',key,flush=True)
             timer=threading.Timer(args.limit,stop)
             begin=clock()
@@ -180,7 +180,9 @@ def main():
                             times.append(clock()-begin)
                             answer+=d['delta']
                             if len(times)==1: print('First',times[0],flush=True)
-                        if d.get('done'): status='ok'
+                        if d.get('done'):
+                            status='ok'
+                            request_id=d.get('request_id')
             except Exception as exc:
                 status=str(exc)
             finally:
@@ -193,7 +195,7 @@ def main():
                 (1,'system_cpu_pct',statistics.mean),(2,'engine_cpu_pct',statistics.mean),(3,'rss_bytes',max),
                 (4,'system_ram_bytes',max),(5,'gpu_pct',statistics.mean),(6,'vram_bytes',max),(7,'gpu_c',max)]}
             info=dict(case=key,index=index,repeat=index//len(case_names)+1,status=status,
-                      wall_s=end-begin,ttft_s=times[0] if times else None,
+                      request_id=request_id,wall_s=end-begin,ttft_s=times[0] if times else None,
                       headers_s=headers,arrivals=times,answer_chars=len(answer),
                       answer_sha256=hashlib.sha256(answer.encode('utf-8')).hexdigest(),pid=engine.pid,**metrics)
             print(json.dumps(info),flush=True)
