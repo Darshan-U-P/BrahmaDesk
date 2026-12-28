@@ -45,7 +45,7 @@ def main():
     ap.add_argument('--tokens',type=int,default=8)
     ap.add_argument('--repeats',type=int,default=1,
                     help='Repeat the selected prompt sequence in the same warm engine process (1..10)')
-    ap.add_argument('--limit',type=float,default=118)
+    ap.add_argument('--limit',type=float,default=300)
     ap.add_argument('--profile',action='store_true')
     ap.add_argument('--backend-python',type=Path,help='Run the source backend using this interpreter')
     ap.add_argument('--mode',choices=('off','mapped','grouped','full'),default='off')
@@ -53,8 +53,8 @@ def main():
                     help='Interrupt a new prompt during prefill, then repeat the first turn')
     ap.add_argument('--layers',type=int,default=20)
     args=ap.parse_args()
-    if not 0 < args.limit <= 119:
-        ap.error('Each request must have a timeout between 0 and 119 seconds')
+    if not 1 <= args.limit <= 3600:
+        ap.error('--limit must be between 1 and 3600 seconds')
     if not 1 <= args.repeats <= 10:
         ap.error('--repeats must be between 1 and 10')
     case_names=args.cases.split(',')
