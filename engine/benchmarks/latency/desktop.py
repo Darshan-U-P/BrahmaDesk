@@ -24,15 +24,21 @@ PROMPTS = [
 ]
 
 def gpu():
-    lib = ct.WinDLL("nvml.dll")
-    handle = ct.c_void_p()
-    if lib.nvmlInit_v2() or lib.nvmlDeviceGetHandleByIndex_v2(0,ct.byref(handle)):
-        raise RuntimeError("NVML unavailable")
+    try:
+        lib = ct.WinDLL("nvml.dll")
+        handle = ct.c_void_p()
+        if lib.nvmlInit_v2() or lib.nvmlDeviceGetHandleByIndex_v2(0,ct.byref(handle)):
+            raise RuntimeError("NVML initialization failed")
+    except (OSError, AttributeError, RuntimeError) as exc:
+        print(f"WARNING: GPU telemetry unavailable ({type(exc).__name__}); GPU columns will be blank.", flush=True)
+        return lambda: (None,None,None)
+
     def sample():
         util, mem, temp = (ct.c_uint*2)(), (ct.c_ulonglong*3)(), ct.c_uint()
         if lib.nvmlDeviceGetUtilizationRates(handle,util) or lib.nvmlDeviceGetMemoryInfo(handle,mem):
             return (None,None,None)
-        lib.nvmlDeviceGetTemperature(handle,0,ct.byref(temp))
+        if lib.nvmlDeviceGetTemperature(handle,0,ct.byref(temp)):
+            return util[0],mem[2],None
         return util[0],mem[2],temp.value
     return sample
 
