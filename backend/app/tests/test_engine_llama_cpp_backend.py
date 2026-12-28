@@ -233,6 +233,7 @@ def test_desktop_client_lifetime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
 def test_desktop_latency_opt_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("BHRAMA_DESKTOP_LATENCY", raising=False)
+    monkeypatch.delenv("BHRAMA_HTTP_REUSE", raising=False)
     backend = BhramaEngineBackend(tmp_path / "BhramaEngine.exe")
     assert not backend._reuse_http
     monkeypatch.setenv("BHRAMA_DESKTOP_LATENCY", "full")
@@ -249,6 +250,64 @@ def test_http_reuse_is_independent_of_engine_experiment_mode(
 
     monkeypatch.setenv("BHRAMA_HTTP_REUSE", "0")
     assert BhramaEngineBackend(tmp_path / "BhramaEngine.exe")._reuse_http is False
+
+
+
+def test_engine_diagnostic_log_redirects_stderr_and_closes_on_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    executable = tmp_path / "BhramaEngine.exe"
+    executable.write_bytes(b"placeholder")
+    log_path = tmp_path / "logs" / "engine.log"
+    monkeypatch.setenv("BHRAMA_ENGINE_LOG", str(log_path))
+    backend = BhramaEngineBackend(executable)
+
+    class FakeProcess:
+        pid = 12345
+        returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            self.returncode = 0
+
+        def wait(self, timeout=None):
+            self.returncode = 0
+            return 0
+
+        def kill(self):
+            self.returncode = -9
+
+    captured = {}
+
+    def fake_popen(command, **kwargs):
+        captured.update(kwargs)
+        return FakeProcess()
+
+    async def endpoint_ready():
+        return True
+
+    monkeypatch.setattr("app.engine.bhrama_backend.subprocess.Popen", fake_popen)
+    monkeypatch.setattr(backend, "_endpoint_ready", endpoint_ready)
+    model = type("Model", (), {
+        "model_id": "test-model",
+        "path": tmp_path / "test.gguf",
+        "metadata": {"size_bytes": 64},
+    })()
+
+    async def exercise():
+        health = await backend.start(model, EngineSettings(context_size=2048, mode="cpu"))
+        assert health.generation_ready
+        assert captured["stdout"] is backend._engine_log
+        assert captured["stderr"] == subprocess.STDOUT
+        assert log_path.parent.is_dir()
+        await backend.stop()
+        assert backend._engine_log is None
+        assert captured["stdout"].closed
+
+    import subprocess
+    asyncio.run(exercise())
 
 
 def test_record_latency_writes_safe_request_metadata(
