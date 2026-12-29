@@ -54,7 +54,7 @@ def main():
     ap.add_argument('--limit',type=float,default=300)
     ap.add_argument('--profile',action='store_true')
     ap.add_argument('--backend-python',type=Path,help='Run the source backend using this interpreter')
-    ap.add_argument('--mode',choices=('off','mapped','grouped','full'),default='off')
+    ap.add_argument('--mode',choices=('off','mapped','blocks','grouped','full'),default='off')
     ap.add_argument('--cancel-check',action='store_true',
                     help='Interrupt a new prompt during prefill, then repeat the first turn')
     ap.add_argument('--layers',type=int,default=20)
@@ -67,6 +67,9 @@ def main():
         ap.error('--repeats must be between 1 and 10')
     if not 1 <= args.threads <= 16:
         ap.error('--threads must be between 1 and 16')
+    # Qwen3 desktop template and summary instruction contribute 43 tokens.
+    for size, word in ((256, " day"), (512, " night"), (1024, " light")):
+        PROMPTS.append((str(size), "Summarize these notes.\n" + word * (size - 43)))
     case_names=args.cases.split(',')
     unknown=sorted(set(case_names)-dict(PROMPTS).keys())
     if not case_names or unknown:

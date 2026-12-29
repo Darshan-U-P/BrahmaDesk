@@ -1116,7 +1116,7 @@ public:
     size_t stream_budget = 0, cache_budget = 0;
     // Opt in only on the desktop MoE path. Preserve explicit tiled CUDA
     // transfers and user-configured host projection caches.
-    bool mapped_moe = false, group_cpu_moe = false, trim_forwards = false;
+    bool block_reads = false, mapped_moe = false, group_cpu_moe = false, trim_forwards = false;
     std::unique_ptr<weights::ProjectionCache> projection_cache;
     std::unique_ptr<weights::WeightStream> weight_stream;
     bool stream_cuda = false;
@@ -2040,7 +2040,8 @@ public:
         const auto* mode = std::getenv("BHRAMA_DESKTOP_LATENCY");
         const std::string_view experiment = mode ? mode : "";
         mapped_moe = cfg.is_moe && weight_stream && !stream_cuda && !cache_budget &&
-            (experiment=="mapped" || experiment=="grouped" || experiment=="full");
+            (experiment=="mapped" || experiment=="blocks" || experiment=="grouped" || experiment=="full");
+        block_reads = mapped_moe && experiment=="blocks" && flash_kv_cfg.enabled && flash_kv_cfg.block_size_tokens > 0;
         group_cpu_moe = mapped_moe && (experiment=="grouped" || experiment=="full");
         trim_forwards = mapped_moe && experiment=="full";
         if (latency::path())
@@ -2530,8 +2531,9 @@ public:
                         for (int t0 = 0; t0 <= pos; t0 += blk_sz) {
                             if (!cache.acquire(l, t0)) throw std::runtime_error("KV block restore failed");
                             const int t1 = std::min(pos + 1, t0 + blk_sz);
+                            const float* base = block_reads ? cache.k_ptr_read(l, t0) : nullptr;
                             for (int t = t0; t < t1; ++t) {
-                                const float* kh = cache.k_ptr_read(l, t) + kv_h * cfg.head_dim;
+                                const float* kh = (base ? base + size_t(t - t0) * kv_dim : cache.k_ptr_read(l,t)) + kv_h * cfg.head_dim;
                                 float score = 0.0f;
                                 for (int i = 0; i < cfg.head_dim; ++i) score += qh[i] * kh[i];
                                 score *= inv_sqrt_hd;
@@ -2547,9 +2549,10 @@ public:
                         for (int t0 = 0; t0 <= pos; t0 += blk_sz) {
                             if (!cache.acquire(l, t0)) throw std::runtime_error("KV block restore failed");
                             const int t1 = std::min(pos + 1, t0 + blk_sz);
+                            const float* base = block_reads ? cache.v_ptr_read(l, t0) : nullptr;
                             for (int t = t0; t < t1; ++t) {
                                 const float a = att[t] * inv_sum;
-                                const float* vh = cache.v_ptr_read(l, t) + kv_h * cfg.head_dim;
+                                const float* vh = (base ? base + size_t(t - t0) * kv_dim : cache.v_ptr_read(l,t)) + kv_h * cfg.head_dim;
                                 for (int i = 0; i < cfg.head_dim; ++i) out_h[i] += a * vh[i];
                             }
                             cache.release(l, t0);
@@ -2914,8 +2917,9 @@ public:
                 for (int t0 = 0; t0 <= pos; t0 += blk_sz) {
                     if (!cache.acquire(l, t0)) throw std::runtime_error("KV block restore failed");
                     const int t1 = std::min(pos + 1, t0 + blk_sz);
+                    const float* base = block_reads ? cache.k_ptr_read(l, t0) : nullptr;
                     for (int t = t0; t < t1; ++t) {
-                        const float* kh = cache.k_ptr_read(l, t) + kv_h * cfg.head_dim;
+                        const float* kh = (base ? base + size_t(t - t0) * kv_dim : cache.k_ptr_read(l,t)) + kv_h * cfg.head_dim;
                         float score = 0.0f;
                         for (int i = 0; i < cfg.head_dim; ++i) score += qh[i] * kh[i];
                         score *= inv_sqrt_hd;
@@ -2935,9 +2939,10 @@ public:
                 for (int t0 = 0; t0 <= pos; t0 += blk_sz) {
                     if (!cache.acquire(l, t0)) throw std::runtime_error("KV block restore failed");
                     const int t1 = std::min(pos + 1, t0 + blk_sz);
+                    const float* base = block_reads ? cache.v_ptr_read(l, t0) : nullptr;
                     for (int t = t0; t < t1; ++t) {
                         float a = att[t] * inv_sum;
-                        const float* vh = cache.v_ptr_read(l, t) + kv_h * cfg.head_dim;
+                        const float* vh = (base ? base + size_t(t - t0) * kv_dim : cache.v_ptr_read(l,t)) + kv_h * cfg.head_dim;
                         for (int i = 0; i < cfg.head_dim; ++i) out_h[i] += a * vh[i];
                     }
                     cache.release(l, t0);
