@@ -1116,7 +1116,7 @@ public:
     size_t stream_budget = 0, cache_budget = 0;
     // Opt in only on the desktop MoE path. Preserve explicit tiled CUDA
     // transfers and user-configured host projection caches.
-    bool decode_sums = false;
+    bool decode_sums = false, reuse_expert_buffers = false;
     mutable std::vector<float> q4_scratch;
     int hybrid_rows = 1;
     bool block_reads = false, mapped_moe = false, group_cpu_moe = false, trim_forwards = false;
@@ -2050,6 +2050,8 @@ public:
             !flash_kv_cfg.selection_percent && capacity > 1) {
             hybrid_rows = std::min(capacity, experiment=="hybrid4" ? 4 : experiment=="hybrid2" ? 2 : 1);
         }
+        const char* reuse_flag = std::getenv("BHRAMA_REUSE_EXPERT_BUFFERS");
+        reuse_expert_buffers = mapped_moe && reuse_flag && std::string_view(reuse_flag)=="1";
         const char* sums_flag = std::getenv("BHRAMA_DECODE_Q4_SUMS");
         decode_sums = mapped_moe && sums_flag && std::string_view(sums_flag)=="1";
         block_reads = mapped_moe && experiment=="blocks" && flash_kv_cfg.enabled && flash_kv_cfg.block_size_tokens > 0;
@@ -2719,7 +2721,8 @@ public:
                                     d_ptr->data, d_ptr->row_bytes() * static_cast<size_t>(d_ptr->ne1()),
                                     [](const void* src, size_t bytes) { return bhrama_cuda::alloc_and_upload(src, bytes); },
                                     [](void* ptr) { bhrama_cuda::free_device(ptr); },
-                                    []() { bhrama_cuda::sync_prefetch_stream(); });
+                                    []() { bhrama_cuda::sync_prefetch_stream(); },
+                                    !rows && reuse_expert_buffers ? bhrama_cuda::overwrite_expert : nullptr);
                             }
 
                             if (entry) {
@@ -3437,6 +3440,7 @@ public:
             timing.write(out);
             out << ",\"prefill_ms\":" << prompt_s*1000 << ",\"hits\":" << ms.hits-initial_moe.hits
                 << ",\"misses\":" << ms.misses-initial_moe.misses << ",\"evictions\":" << ms.evictions-initial_moe.evictions
+                << ",\"reused\":" << ms.reused-initial_moe.reused
                 << ",\"prefetched\":" << ms.prefetch_requests-initial_moe.prefetch_requests
                 << ",\"useful\":" << ms.prefetch_hits-initial_moe.prefetch_hits
                 << ",\"expert_h2d\":" << ms.h2d_bytes-initial_moe.h2d_bytes

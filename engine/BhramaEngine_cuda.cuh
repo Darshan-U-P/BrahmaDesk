@@ -12,6 +12,7 @@ struct Profile {
 };
 void profile(Profile* destination);
 bool init(size_t* free_bytes_out, size_t* total_bytes_out, char* device_name_out, size_t name_cap);
+bool overwrite_expert(void* dst, const void* src, size_t bytes);
 void* alloc_and_upload(const void* host_ptr, size_t bytes);
 void* alloc_and_upload_async(const void* host_ptr, size_t bytes);
 bool sync_prefetch_stream();

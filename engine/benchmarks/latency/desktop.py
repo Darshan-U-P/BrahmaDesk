@@ -52,6 +52,7 @@ def main():
     ap.add_argument('--repeats',type=int,default=1,
                     help='Repeat the selected prompt sequence in the same warm engine process (1..10)')
     ap.add_argument('--limit',type=float,default=300)
+    ap.add_argument('--reuse-expert-buffers', action='store_true')
     ap.add_argument('--counts-only',action='store_true')
     ap.add_argument('--q4-sums',action='store_true')
     ap.add_argument('--profile',action='store_true')
@@ -72,6 +73,7 @@ def main():
     # Qwen3 desktop template and summary instruction contribute 43 tokens.
     for size, word in ((256, " day"), (512, " night"), (1024, " light")):
         PROMPTS.append((str(size), "Summarize these notes.\n" + word * (size - 43)))
+    PROMPTS.append(("decode128", "Write a numbered list of 100 distinct Python programming tips with examples."))
     case_names=args.cases.split(',')
     unknown=sorted(set(case_names)-dict(PROMPTS).keys())
     if not case_names or unknown:
@@ -100,6 +102,7 @@ def main():
                    BHRAMA_METRICS='1',BHRAMA_MOE_STATS='1',BHRAMA_PROFILE='1')
     if args.counts_only:
         env.pop("BHRAMA_PROFILE", None)
+    env["BHRAMA_REUSE_EXPERT_BUFFERS"] = "1" if args.reuse_expert_buffers else "0"
     env["BHRAMA_DECODE_Q4_SUMS"] = "1" if args.q4_sums else "0"
     # Keep transport reuse identical in the baseline and experimental modes.
     # BHRAMA_DESKTOP_LATENCY controls engine experiments only.
@@ -154,7 +157,7 @@ def main():
         print('Ready',round(ready-t0,3),h,flush=True)
         (run/'startup.json').write_text(json.dumps(dict(launch_s=spawn-t0,init_s=ready-spawn,ready_s=ready-t0,
               pid=engine.pid,argv=engine.cmdline(),tokens=args.tokens,model=args.model.name,
-              sha256=hashlib.sha256(args.exe.read_bytes()).hexdigest(),mode=args.mode,q4_sums=args.q4_sums,counts_only=args.counts_only,
+              sha256=hashlib.sha256(args.exe.read_bytes()).hexdigest(),mode=args.mode,reuse_expert_buffers=args.reuse_expert_buffers,q4_sums=args.q4_sums,counts_only=args.counts_only,
               backend="source" if args.backend_python else "packaged",
               repeats=args.repeats,threads=args.threads,profile=args.profile),indent=2))
         if args.cancel_check:

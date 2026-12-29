@@ -17,6 +17,7 @@ struct VramExpertEntry {
     uint32_t access_count = 1;
     bool pending_async = false;
     bool prefetched = false;
+    size_t gate_bytes = 0, up_bytes = 0; // down = total - gate - up
 };
 
 struct VramExpertCacheStats {
@@ -28,12 +29,13 @@ struct VramExpertCacheStats {
     uint64_t evictions = 0;
     uint64_t h2d_bytes = 0;
     uint64_t prefetch_requests = 0;
-    uint64_t prefetch_hits = 0;
+    uint64_t prefetch_hits = 0, reused = 0;
 };
 
 // VRAM-aware LRU cache for MoE routed expert slices (gate, up, down).
 class VramExpertCache {
 public:
+    using Overwrite = bool (*)(void*, const void*, size_t);
     void configure(size_t budget_bytes) {
         budget_bytes_ = budget_bytes;
     }
@@ -51,7 +53,7 @@ public:
             evictions_,
             h2d_bytes_,
             prefetch_requests_,
-            prefetch_hits_
+            prefetch_hits_, reused_
         };
     }
 
@@ -70,7 +72,7 @@ public:
         evictions_ = 0;
         h2d_bytes_ = 0;
         prefetch_requests_ = 0;
-        prefetch_hits_ = 0;
+        prefetch_hits_ = reused_ = 0;
     }
 
     bool contains(int layer, int expert) const noexcept {
@@ -104,7 +106,7 @@ public:
         ++prefetch_requests_;
         h2d_bytes_ += total_bytes;
         used_bytes_ += total_bytes;
-        lru_.push_front(VramExpertEntry{layer, expert, d_g, d_u, d_d, total_bytes, 1, true, true});
+        lru_.push_front(VramExpertEntry{layer, expert, d_g, d_u, d_d, total_bytes, 1, true, true, gate_bytes, up_bytes});
         map_[key] = lru_.begin();
         return true;
     }
@@ -117,7 +119,7 @@ public:
         const void* h_down, size_t down_bytes,
         AllocUploadFn&& alloc_upload_fn,
         FreeFn&& free_fn,
-        SyncFn&& sync_fn
+        SyncFn&& sync_fn, Overwrite overwrite = nullptr
     ) {
         const uint64_t key = make_key(layer, expert);
         auto it = map_.find(key);
@@ -136,7 +138,7 @@ public:
             return &(*it->second);
         }
         return get_or_upload(layer, expert, h_gate, gate_bytes, h_up, up_bytes, h_down, down_bytes,
-                             std::forward<AllocUploadFn>(alloc_upload_fn), std::forward<FreeFn>(free_fn));
+                             std::forward<AllocUploadFn>(alloc_upload_fn), std::forward<FreeFn>(free_fn), overwrite);
     }
 
     template <typename AllocUploadFn, typename FreeFn>
@@ -146,7 +148,7 @@ public:
         const void* h_up,   size_t up_bytes,
         const void* h_down, size_t down_bytes,
         AllocUploadFn&& alloc_upload_fn,
-        FreeFn&& free_fn
+        FreeFn&& free_fn, Overwrite overwrite = nullptr
     ) {
         const uint64_t key = make_key(layer, expert);
         auto it = map_.find(key);
@@ -174,6 +176,40 @@ public:
                 }
             }
             const uint64_t evict_key = make_key(victim->layer, victim->expert);
+            // The caller orders all overwrites after previous consumers.
+            // Never overwrite an outstanding async upload or infer individual
+            // allocation capacities from aggregate bytes alone.
+            if (overwrite && !victim->pending_async && used_bytes_ <= budget_bytes_ &&
+                victim->bytes == total_bytes && victim->gate_bytes == gate_bytes &&
+                victim->up_bytes == up_bytes) {
+                map_.erase(evict_key);
+                ++evictions_;
+                ++misses_;
+                auto copy = [&](void* dst, const void* src, size_t bytes) {
+                    if (!overwrite(dst, src, bytes)) return false;
+                    h2d_bytes_ += bytes;
+                    return true;
+                };
+                if (!copy(victim->d_gate, h_gate, gate_bytes) ||
+                    !copy(victim->d_up, h_up, up_bytes) ||
+                    !copy(victim->d_down, h_down, down_bytes)) {
+                    // The old expert is no longer valid after a partial write.
+                    free_fn(victim->d_gate);
+                    free_fn(victim->d_up);
+                    free_fn(victim->d_down);
+                    used_bytes_ -= victim->bytes;
+                    lru_.erase(victim);
+                    return nullptr;
+                }
+                victim->layer = layer;
+                victim->expert = expert;
+                victim->access_count = 1;
+                victim->prefetched = false;
+                lru_.splice(lru_.begin(), lru_, victim);
+                map_[key] = lru_.begin();
+                ++reused_;
+                return &lru_.front();
+            }
             if (victim->d_gate) free_fn(victim->d_gate);
             if (victim->d_up)   free_fn(victim->d_up);
             if (victim->d_down) free_fn(victim->d_down);
@@ -202,7 +238,7 @@ public:
         ++misses_;
         h2d_bytes_ += total_bytes;
         used_bytes_ += total_bytes;
-        lru_.push_front(VramExpertEntry{layer, expert, d_g, d_u, d_d, total_bytes, 1, false, false});
+        lru_.push_front(VramExpertEntry{layer, expert, d_g, d_u, d_d, total_bytes, 1, false, false, gate_bytes, up_bytes});
         map_[key] = lru_.begin();
         return &lru_.front();
     }
@@ -220,7 +256,7 @@ private:
     uint64_t evictions_ = 0;
     uint64_t h2d_bytes_ = 0;
     uint64_t prefetch_requests_ = 0;
-    uint64_t prefetch_hits_ = 0;
+    uint64_t prefetch_hits_ = 0, reused_ = 0;
     std::list<VramExpertEntry> lru_;
     std::unordered_map<uint64_t, std::list<VramExpertEntry>::iterator> map_;
 };

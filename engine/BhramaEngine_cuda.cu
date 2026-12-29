@@ -376,14 +376,22 @@ void* alloc_and_upload(const void* host_ptr, size_t bytes) {
         if (allocation == cudaErrorMemoryAllocation) cudaGetLastError();
         return nullptr;
     }
-    const auto start = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-    if (cudaMemcpy(d_ptr, host_ptr, bytes, cudaMemcpyHostToDevice) != cudaSuccess) {
+    if (!overwrite_expert(d_ptr, host_ptr, bytes)) {
         cudaFree(d_ptr);
         return nullptr;
     }
+    return d_ptr;
+}
+
+// Expert GEMVs and synchronous copies share the default CUDA stream.
+bool overwrite_expert(void* d_ptr, const void* host_ptr, size_t bytes) {
+    const auto start = metrics ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    if (cudaMemcpy(d_ptr, host_ptr, bytes, cudaMemcpyHostToDevice) != cudaSuccess) {
+        return false;
+    }
     if (metrics) metrics->expert_copy_ms += std::chrono::duration<double,std::milli>(
         std::chrono::steady_clock::now()-start).count();
-    return d_ptr;
+    return true;
 }
 
 void* alloc_pinned(size_t bytes) {
