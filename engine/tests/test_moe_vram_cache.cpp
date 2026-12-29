@@ -1,5 +1,6 @@
 #include "../core/moe/moe_expert_cache.hpp"
 #include <cassert>
+#include <cstring>
 #include <cstdint>
 #include <iostream>
 #include <vector>
@@ -52,6 +53,41 @@ int main() {
     assert(cache.stats().resident_experts == 0);
     assert(cache.stats().used_bytes == 0);
     assert(freed.size() == 9);
+
+    // Real storage and explicit checks even in NDEBUG builds.
+    VramExpertCache slots;
+    slots.configure(12);
+    int allocations=0, live=0;
+    auto alloc=[&](const void* src, size_t n) -> void* {
+        ++allocations; ++live;
+        return std::memcpy(new unsigned char[n], src, n);
+    };
+    auto release=[&](void* ptr){ delete[] static_cast<unsigned char*>(ptr); --live; };
+    auto copy=[](void* dst,const void* src,size_t n){
+        if (!src) return false;
+        std::memcpy(dst,src,n);
+        return true;
+    };
+    unsigned char input[8]{};
+    auto load=[&](int id, size_t gate, bool fail=false){
+        std::memset(input,id,sizeof input);
+        return slots.get_or_upload_sync(0,id,input,gate,fail?nullptr:input,8-gate,input,4,
+                                        alloc,release,[]{},copy);
+    };
+    if (!load(1,4) || !load(2,4) || slots.contains(0,1) || slots.stats().reused!=1 ||
+        allocations!=3 || live!=3 || slots.used_bytes()!=12) return 1;
+    auto hit=load(2,4);
+    if (!hit || std::memcmp(hit->d_gate,input,4) || std::memcmp(hit->d_up,input,4) ||
+        std::memcmp(hit->d_down,input,4)) return 2;
+    // Same total size but incompatible gate/up allocations.
+    if (!load(3,5) || allocations!=6 || live!=3) return 3;
+    if (load(4,5,true) || live || slots.used_bytes() || slots.contains(0,3) ||
+        slots.contains(0,4) || slots.stats().h2d_bytes!=41) return 4;
+    if (!slots.prefetch_async(0,5,input,4,input,4,input,4,alloc,release)) return 5;
+    if (!load(6,4) || allocations!=12 || slots.stats().reused!=1) return 6;
+    for (int i=7;i<1007;++i) if (!load(i,4) || live!=3) return 7;
+    slots.clear(release);
+    if (live || slots.stats().reused || slots.used_bytes()) return 8;
 
     std::cout << "[test_moe_vram_cache] ALL TESTS PASSED\n";
     return 0;
