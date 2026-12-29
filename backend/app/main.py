@@ -1550,6 +1550,15 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
         chat_messages.insert(0, {"role": "system", "content": system_context})
 
     payload = build_generation_payload(request, chat_messages)
+    if record_latency:
+        record_latency(
+            "chat_context_ready",
+            request_start,
+            request_id=request_id,
+            message_count=len(chat_messages),
+            context_chars=sum(len(str(message.get("content", ""))) for message in chat_messages),
+            has_attachment=request.attachment is not None,
+        )
 
     async def generate():
         answer = ""
@@ -1587,6 +1596,7 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
                 messages = payload["messages"]
                 last_user = next((m.get("content", "") for m in reversed(messages) if m.get("role") == "user"), "")
                 options = {k: v for k, v in payload.items() if k not in {"model", "messages", "temperature", "max_tokens", "stream"}}
+                options["_brahma_request_id"] = request_id
                 engine_request = GenerationRequest(
                     prompt=last_user or next((m.get("content", "") for m in reversed(messages)), "Continue the conversation."),
                     max_tokens=engine_max_tokens,
@@ -1596,11 +1606,12 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
                     stream=True,
                 )
                 if record_latency:
-                    record_latency("dispatch", request_start)
+                    record_latency("dispatch", request_start, request_id=request_id)
                 async for chunk in engine_v1_supervisor.generate(engine_request):
                     if chunk.text:
                         if not answer and record_latency:
-                            record_latency("first_downstream", request_start)
+                            record_latency("first_downstream", request_start, request_id=request_id,
+                                           first_chunk_chars=len(chunk.text))
                         answer += chunk.text
                         yield f"data: {json.dumps({'delta': chunk.text})}\n\n"
                     if chunk.finished:
@@ -1687,7 +1698,8 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
                     else:
                         db.execute("UPDATE conversations SET updated_at=? WHERE id=?", (time.time(), conversation_id))
             if record_latency:
-                record_latency("persisted", request_start)
+                record_latency("persisted", request_start, request_id=request_id,
+                               output_chars=len(answer), generation_complete=True)
             yield f"data: {json.dumps({'done': True, 'request_id': request_id, 'conversation_id': conversation_id, 'recalled': len(history_sources or []), 'linked': linked_new, 'semantic_sources': sorted(matches['used']) if matches else []})}\n\n"
 
         except httpx.HTTPError as exc:
