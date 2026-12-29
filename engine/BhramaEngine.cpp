@@ -1116,6 +1116,7 @@ public:
     size_t stream_budget = 0, cache_budget = 0;
     // Opt in only on the desktop MoE path. Preserve explicit tiled CUDA
     // transfers and user-configured host projection caches.
+    int hybrid_rows = 1;
     bool block_reads = false, mapped_moe = false, group_cpu_moe = false, trim_forwards = false;
     std::unique_ptr<weights::ProjectionCache> projection_cache;
     std::unique_ptr<weights::WeightStream> weight_stream;
@@ -2040,7 +2041,13 @@ public:
         const auto* mode = std::getenv("BHRAMA_DESKTOP_LATENCY");
         const std::string_view experiment = mode ? mode : "";
         mapped_moe = cfg.is_moe && weight_stream && !stream_cuda && !cache_budget &&
-            (experiment=="mapped" || experiment=="blocks" || experiment=="grouped" || experiment=="full");
+            (experiment=="hybrid2" || experiment=="hybrid4" || experiment=="mapped" || experiment=="blocks" || experiment=="grouped" || experiment=="full");
+        if (mapped_moe && cfg.architecture == architecture::ModelArchitecture::Qwen3Moe &&
+            gpu_layers_offloaded > 0 && gpu_layers_offloaded < cfg.n_layer &&
+            flash_kv_cfg.enabled && !flash_kv_cfg.lookahead.enabled && !flash_kv_cfg.selection_budget &&
+            !flash_kv_cfg.selection_percent && capacity > 1) {
+            hybrid_rows = std::min(capacity, experiment=="hybrid4" ? 4 : experiment=="hybrid2" ? 2 : 1);
+        }
         block_reads = mapped_moe && experiment=="blocks" && flash_kv_cfg.enabled && flash_kv_cfg.block_size_tokens > 0;
         group_cpu_moe = mapped_moe && (experiment=="grouped" || experiment=="full");
         trim_forwards = mapped_moe && experiment=="full";
@@ -2584,6 +2591,8 @@ public:
                     if (!ok) throw std::runtime_error("CUDA FFN/residual pipeline failed in layer " + std::to_string(l));
                 } else {
                     attn_span.end();
+                    // Preserve the sequential router and reduction order for hybrid rows.
+                    const auto run_routes = [&](float* d_x, float* d_xb, int batch) {
                     latency::Span route_span(&latency::Stages::routing);
                     auto* d_acc = static_cast<float*>(d_moe_accum);
                     auto* d_out = static_cast<float*>(d_moe_out);
@@ -2847,17 +2856,27 @@ public:
 
                     if (!bhrama_cuda::add_device(d_x, d_x, d_acc, static_cast<size_t>(batch) * static_cast<size_t>(dim)))
                         throw std::runtime_error("CUDA MoE residual add failed in layer " + std::to_string(l));
+                    };
+                    if (hybrid_rows > 1 && batch > 1) {
+                        for (int i=0; i<batch; ++i)
+                            run_routes(d_x+size_t(i)*dim, d_xb+size_t(i)*dim, 1);
+                    } else run_routes(d_x, d_xb, batch);
                 }
                 capture(pos, d_x, dim, true);
                 continue;
             }
             if (activation_on_device) {
                 auto* d_x = static_cast<const float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::X));
-                if (!bhrama_cuda::download(x, d_x, static_cast<size_t>(dim)))
+                if (!bhrama_cuda::download(x, d_x, size_t(batch)*dim))
                     throw std::runtime_error("Failed to download activation before CPU fallback layer " + std::to_string(l));
                 activation_on_device = false;
             }
 #endif
+            // Layer-major CPU suffix. Scratch is row-local, residuals stay in
+            // the batch slab. Each row appends KV before reading its prefix.
+            attn_span.end();
+            const auto cpu_row = [&](float* x, int pos) {
+            latency::Span attn_span(&latency::Stages::attention);
             rms_norm_f32(xb, x, lw.attn_norm_f32.data(), dim, cfg.rms_eps);
             capture(pos, xb, dim);
 
@@ -3099,7 +3118,10 @@ public:
                 for (int i = 0; i < dim; ++i) x[i] += xb[i];
                 capture(pos, x, dim);
             }
+            };
+            for (int i=0; i<batch; ++i) cpu_row(x+size_t(i)*dim, pos+i);
         }
+        if (hybrid_rows>1 && batch>1) x += size_t(batch-1)*dim;
 
         latency::Span output_span(&latency::Stages::output);
         if (trim_forwards && !final) return;
@@ -3211,7 +3233,7 @@ public:
 
     void prefill(const std::vector<int>& tokens, int& pos, KVCache& cache, ForwardScratch& scratch,
                  const std::function<bool()>& cancelled = {}) const {
-        int limit=1, chunks=0, retries=0, largest=0;
+        int limit=hybrid_rows, chunks=0, retries=0, largest=0;
         write_ms = attention_kernel_ms = 0;
 #ifdef BHRAMA_USE_CUDA
         if (gpu_layers_offloaded==cfg.n_layer && d_output_weight && d_output_norm) limit=capacity;
@@ -3233,7 +3255,7 @@ public:
             ++chunks;
             largest=std::max(largest,n);
         }
-        if (prefill_stats) std::cerr<<"PREFILL chunks="<<chunks<<" max_batch="<<largest<<" retries="<<retries
+        if (prefill_stats || hybrid_rows>1) std::cerr<<"PREFILL chunks="<<chunks<<" max_batch="<<largest<<" retries="<<retries
             <<" kv_write_ms="<<write_ms<<" attention_kernel_ms="<<attention_kernel_ms<<"\n";
     }
 
@@ -3675,7 +3697,7 @@ static void handle_client(SOCKET client, const TransformerEngine& engine, const 
                     json::escape(delta) + "\"},\"finish_reason\":null}]}\n\n";
                 return send_str(client, chunk);
             }, top_k, top_p, repeat_penalty, &generation_error, 0, 0,
-               engine.trim_forwards ? std::function<bool()>([client]{return client_disconnected(client);})
+               (engine.trim_forwards || engine.hybrid_rows>1) ? std::function<bool()>([client]{return client_disconnected(client);})
                                     : std::function<bool()>{});
             if (!generated) send_str(client, "event: error\ndata: {\"error\":{\"message\":\"" + json::escape(generation_error) + "\"}}\n\n");
             send_str(client, "data: {\"id\":\"bhrama-1\",\"object\":\"chat.completion.chunk\",\"model\":\"" +

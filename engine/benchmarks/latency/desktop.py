@@ -54,7 +54,7 @@ def main():
     ap.add_argument('--limit',type=float,default=300)
     ap.add_argument('--profile',action='store_true')
     ap.add_argument('--backend-python',type=Path,help='Run the source backend using this interpreter')
-    ap.add_argument('--mode',choices=('off','mapped','blocks','grouped','full'),default='off')
+    ap.add_argument('--mode',choices=('off','mapped','blocks','hybrid2','hybrid4','grouped','full'),default='off')
     ap.add_argument('--cancel-check',action='store_true',
                     help='Interrupt a new prompt during prefill, then repeat the first turn')
     ap.add_argument('--layers',type=int,default=20)
@@ -153,7 +153,7 @@ def main():
               backend="source" if args.backend_python else "packaged",
               repeats=args.repeats,threads=args.threads,profile=args.profile),indent=2))
         if args.cancel_check:
-            assert args.profile and args.mode=='full' and args.cases.startswith("hello,repeat")
+            assert args.profile and args.mode in ('full','hybrid2','hybrid4') and args.cases.startswith("hello,repeat")
         case_order=case_names * args.repeats
         for index,key in enumerate(case_order):
             if args.cancel_check and index == 1:
