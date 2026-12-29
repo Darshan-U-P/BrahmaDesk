@@ -76,7 +76,7 @@ class LatencySummaryTests(unittest.TestCase):
         self.assertEqual(row["api_first_downstream_ms"], 92.0)
         self.assertEqual(row["api_persisted_ms"], 210.0)
         self.assertEqual(row["expert_cache_hit_pct"], 75.0)
-        self.assertEqual(row["decode_tokens_per_s"], 75.0)
+        self.assertEqual(row["decode_tokens_per_s"], 50.0)
         self.assertEqual(row["p95_token_interval_ms"], 40.0)
         self.assertEqual(row["generated_tokens"], 3)
 

@@ -398,7 +398,25 @@ static inline float hsum_avx2(__m256 v) {
 }
 #endif
 
-static float vec_dot_row(const void* src, GGMLType type, const float* x, int64_t n) {
+// Q4_K minimum corrections use the same eight lane sums for every row.
+// Keep the original pairwise add tree, including its initial zero.
+inline const float* prepare_q4_sums(std::vector<float>& scratch, const float* x, int64_t n) {
+#if defined(__AVX2__) || defined(_MSC_VER)
+    if (n > 0 && n % 256 == 0 && use_avx2_for_current_row()) {
+        scratch.resize(n/4);
+        for (int64_t i=0; i<n; i+=32) {
+            const auto a = _mm256_add_ps(_mm256_loadu_ps(x+i), _mm256_loadu_ps(x+i+8));
+            const auto b = _mm256_add_ps(_mm256_loadu_ps(x+i+16), _mm256_loadu_ps(x+i+24));
+            _mm256_storeu_ps(scratch.data()+i/4, _mm256_add_ps(_mm256_add_ps(_mm256_setzero_ps(),a),b));
+        }
+        return scratch.data();
+    }
+#endif
+    return nullptr;
+}
+
+template<bool Prepared=false>
+static float vec_dot_row(const void* src, GGMLType type, const float* x, int64_t n, const float* sums=nullptr) {
     switch (type) {
         case GGMLType::F32: {
             const float* w = static_cast<const float*>(src);
@@ -557,11 +575,15 @@ static float vec_dot_row(const void* src, GGMLType type, const float* x, int64_t
 
                             s1  = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(lo)), x0, s1);
                             s1  = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_srli_si128(lo, 8))), x1, s1);
-                            sx1 = _mm256_add_ps(sx1, _mm256_add_ps(x0, x1));
+                            if constexpr (!Prepared) sx1 = _mm256_add_ps(sx1, _mm256_add_ps(x0, x1));
 
                             s2  = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(hi)), x2, s2);
                             s2  = _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(_mm_srli_si128(hi, 8))), x3, s2);
-                            sx2 = _mm256_add_ps(sx2, _mm256_add_ps(x2, x3));
+                            if constexpr (!Prepared) sx2 = _mm256_add_ps(sx2, _mm256_add_ps(x2, x3));
+                        }
+                        if constexpr (Prepared) {
+                            sx1 = _mm256_loadu_ps(sums + b*64 + j/4);
+                            sx2 = _mm256_loadu_ps(sums + b*64 + j/4 + 8);
                         }
                         total_acc = _mm256_fmadd_ps(vd1, s1, total_acc);
                         total_acc = _mm256_fnmadd_ps(vdm1, sx1, total_acc);

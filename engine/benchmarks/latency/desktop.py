@@ -52,6 +52,8 @@ def main():
     ap.add_argument('--repeats',type=int,default=1,
                     help='Repeat the selected prompt sequence in the same warm engine process (1..10)')
     ap.add_argument('--limit',type=float,default=300)
+    ap.add_argument('--counts-only',action='store_true')
+    ap.add_argument('--q4-sums',action='store_true')
     ap.add_argument('--profile',action='store_true')
     ap.add_argument('--backend-python',type=Path,help='Run the source backend using this interpreter')
     ap.add_argument('--mode',choices=('off','mapped','blocks','hybrid2','hybrid4','grouped','full'),default='off')
@@ -96,6 +98,9 @@ def main():
                    BRAHMA_LATENCY_LOG=str(run/'backend.jsonl'),
                    BHRAMA_ENGINE_LOG=str(run/'engine-server.log'),
                    BHRAMA_METRICS='1',BHRAMA_MOE_STATS='1',BHRAMA_PROFILE='1')
+    if args.counts_only:
+        env.pop("BHRAMA_PROFILE", None)
+    env["BHRAMA_DECODE_Q4_SUMS"] = "1" if args.q4_sums else "0"
     # Keep transport reuse identical in the baseline and experimental modes.
     # BHRAMA_DESKTOP_LATENCY controls engine experiments only.
     env['BHRAMA_HTTP_REUSE']='1'
@@ -149,7 +154,7 @@ def main():
         print('Ready',round(ready-t0,3),h,flush=True)
         (run/'startup.json').write_text(json.dumps(dict(launch_s=spawn-t0,init_s=ready-spawn,ready_s=ready-t0,
               pid=engine.pid,argv=engine.cmdline(),tokens=args.tokens,model=args.model.name,
-              sha256=hashlib.sha256(args.exe.read_bytes()).hexdigest(),mode=args.mode,
+              sha256=hashlib.sha256(args.exe.read_bytes()).hexdigest(),mode=args.mode,q4_sums=args.q4_sums,counts_only=args.counts_only,
               backend="source" if args.backend_python else "packaged",
               repeats=args.repeats,threads=args.threads,profile=args.profile),indent=2))
         if args.cancel_check:

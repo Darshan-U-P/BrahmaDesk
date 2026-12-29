@@ -14,6 +14,7 @@ inline double elapsed(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 struct Stages {
+    size_t cpu_bytes = 0;
     double attention = 0, gpu_experts = 0, cpu_experts = 0, routing = 0, output = 0;
     double cache_wait = 0, prefetch = 0, weight_read = 0, cpu_compute = 0, sample = 0;
     void write(std::ostream& out) const {
@@ -21,7 +22,7 @@ struct Stages {
             << ",\"cpu_experts\":" << cpu_experts << ",\"routing\":" << routing
             << ",\"output\":" << output << ",\"cache_wait\":" << cache_wait
             << ",\"prefetch\":" << prefetch << ",\"weight_read\":" << weight_read
-            << ",\"cpu_compute\":" << cpu_compute << ",\"sample\":" << sample << "}";
+            << ",\"cpu_compute\":" << cpu_compute << ",\"cpu_bytes\":" << cpu_bytes << ",\"sample\":" << sample << "}";
     }
 };
 inline thread_local Stages* active = nullptr;

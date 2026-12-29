@@ -133,7 +133,7 @@ def build_rows(
             engine_decode_s = max(0.0, engine_last_ms - engine_first_ms) / 1000.0
         generated_tokens = len(ids) if isinstance(ids, list) else int(native.get("generated_tokens", 0))
         decode_tps = (
-            generated_tokens / engine_decode_s
+            (generated_tokens - 1) / engine_decode_s
             if generated_tokens > 1 and engine_decode_s is not None and engine_decode_s > 0
             else None
         )

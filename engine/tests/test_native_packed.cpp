@@ -4,6 +4,28 @@
 int main() {
     using namespace bhrama;
     std::mt19937 rng(11);
+    {
+        std::mt19937 gen(267);
+        std::vector<float> scratch;
+        for (int n : {256, 768, 2048, 4096}) {
+            std::vector<BlockQ4_K> blocks(n/256);
+            std::vector<float> x(n);
+            for (int trial=0; trial<64; ++trial) {
+                for (auto& b : blocks) {
+                    b.d = 0x2400 + gen()%1024;
+                    b.dmin = 0x2000 + gen()%1024;
+                    for (auto& v : b.qs) v=uint8_t(gen());
+                    for (auto& v : b.scales) v=uint8_t(gen());
+                }
+                for (auto& v : x) v=(int(gen()%20001)-10000)/317.0f;
+                const auto* sums=prepare_q4_sums(scratch,x.data(),n);
+                if (!sums) continue; // Scalar builds retain the ordinary dot.
+                const float a=vec_dot_row(blocks.data(),GGMLType::Q4_K,x.data(),n);
+                const float b=vec_dot_row<true>(blocks.data(),GGMLType::Q4_K,x.data(),n,sums);
+                if (a!=b) { std::cerr<<"Q4_K lane sums mismatch"; return 1; }
+            }
+        }
+    }
     for (int trial=0; trial<32; ++trial) {
         uint8_t bytes[1+22*3];
         for(auto& b:bytes)b=uint8_t(rng());

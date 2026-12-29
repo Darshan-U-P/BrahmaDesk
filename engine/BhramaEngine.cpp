@@ -1116,6 +1116,8 @@ public:
     size_t stream_budget = 0, cache_budget = 0;
     // Opt in only on the desktop MoE path. Preserve explicit tiled CUDA
     // transfers and user-configured host projection caches.
+    bool decode_sums = false;
+    mutable std::vector<float> q4_scratch;
     int hybrid_rows = 1;
     bool block_reads = false, mapped_moe = false, group_cpu_moe = false, trim_forwards = false;
     std::unique_ptr<weights::ProjectionCache> projection_cache;
@@ -2048,6 +2050,8 @@ public:
             !flash_kv_cfg.selection_percent && capacity > 1) {
             hybrid_rows = std::min(capacity, experiment=="hybrid4" ? 4 : experiment=="hybrid2" ? 2 : 1);
         }
+        const char* sums_flag = std::getenv("BHRAMA_DECODE_Q4_SUMS");
+        decode_sums = mapped_moe && sums_flag && std::string_view(sums_flag)=="1";
         block_reads = mapped_moe && experiment=="blocks" && flash_kv_cfg.enabled && flash_kv_cfg.block_size_tokens > 0;
         group_cpu_moe = mapped_moe && (experiment=="grouped" || experiment=="full");
         trim_forwards = mapped_moe && experiment=="full";
@@ -2158,7 +2162,7 @@ public:
     uint64_t diag_request_cpu_start_100ns_ = 0;
 #endif
 
-    void matmul(float* out, const GGUFTensorInfo* w, const float* x, void* d_w = nullptr, bool allow_tile = false) const {
+    void matmul(float* out, const GGUFTensorInfo* w, const float* x, void* d_w = nullptr, bool allow_tile = false, bool reuse = false) const {
         const int64_t rows = w->ne1();
         const int64_t cols = w->ne0();
 #ifdef BHRAMA_USE_CUDA
@@ -2197,6 +2201,16 @@ public:
                 return;
             }
 #endif
+            if (latency::active) latency::active->cpu_bytes += count*stride;
+            if (reuse && w->type==GGMLType::Q4_K) {
+                if (const float* sums=prepare_q4_sums(q4_scratch,x,cols)) {
+                    pool.parallel_for(count, [&](int64_t r0, int64_t r1) {
+                        for (int64_t r=r0; r<r1; ++r)
+                            out[first+r]=vec_dot_row<true>(data+r*stride,w->type,x,cols,sums);
+                    });
+                    return;
+                }
+            }
             pool.parallel_for(count, [&](int64_t r0, int64_t r1) {
                 for (int64_t r = r0; r < r1; ++r)
                     out[first+r] = vec_dot_row(data + r*stride, w->type, x, cols);
@@ -2875,6 +2889,7 @@ public:
             // Layer-major CPU suffix. Scratch is row-local, residuals stay in
             // the batch slab. Each row appends KV before reading its prefix.
             attn_span.end();
+            const bool reuse = decode_sums && !rows;
             const auto cpu_row = [&](float* x, int pos) {
             latency::Span attn_span(&latency::Stages::attention);
             rms_norm_f32(xb, x, lw.attn_norm_f32.data(), dim, cfg.rms_eps);
@@ -2883,9 +2898,9 @@ public:
             float* k_dst = cache.k_ptr(l, pos);
             float* v_dst = cache.v_ptr(l, pos);
             if (!k_dst || !v_dst || !cache.acquire(l, pos)) throw std::runtime_error("KV write failed");
-            matmul(q,     lw.wq, xb, cpu ? nullptr : lw.d_wq, !cpu);
-            matmul(k_dst, lw.wk, xb, cpu ? nullptr : lw.d_wk, !cpu);
-            matmul(v_dst, lw.wv, xb, cpu ? nullptr : lw.d_wv, !cpu);
+            matmul(q,     lw.wq, xb, cpu ? nullptr : lw.d_wq, !cpu, reuse);
+            matmul(k_dst, lw.wk, xb, cpu ? nullptr : lw.d_wk, !cpu, reuse);
+            matmul(v_dst, lw.wv, xb, cpu ? nullptr : lw.d_wv, !cpu, reuse);
             capture(pos, q, q_dim);
             capture(pos, k_dst, kv_dim);
             capture(pos, v_dst, kv_dim);
@@ -2978,7 +2993,7 @@ public:
 #endif
 
             capture(pos, xb2, q_dim);
-            matmul(xb, lw.wo, xb2, cpu ? nullptr : lw.d_wo, !cpu);
+            matmul(xb, lw.wo, xb2, cpu ? nullptr : lw.d_wo, !cpu, reuse);
             capture(pos, xb, dim);
             for (int i = 0; i < dim; ++i) x[i] += xb[i];
             capture(pos, x, dim);
@@ -3038,7 +3053,14 @@ public:
                     const int ff = cfg.n_ff_exp;
                     s.group_hidden.resize(slots.size()*ff);
                     s.group_outputs.resize(slots.size()*dim);
-                    auto dot = [](const GGUFTensorInfo* matrix, int64_t row, const float* input) {
+                    if (latency::active) latency::active->cpu_bytes += slots.size() * (
+                        ff*(lw.ffn_gate_exps->row_bytes()+lw.ffn_up_exps->row_bytes()) +
+                        dim*lw.ffn_down_exps->row_bytes());
+                    const float* sums = reuse && (lw.ffn_gate_exps->type==GGMLType::Q4_K ||
+                        lw.ffn_up_exps->type==GGMLType::Q4_K) ? prepare_q4_sums(q4_scratch,xb,dim) : nullptr;
+                    auto dot = [&](const GGUFTensorInfo* matrix, int64_t row, const float* input) {
+                        if (sums && input==xb && matrix->type==GGMLType::Q4_K)
+                            return vec_dot_row<true>(matrix->row_ptr(row),matrix->type,input,dim,sums);
                         return vec_dot_row(static_cast<const uint8_t*>(matrix->row_ptr(row)),
                                            matrix->type, input, matrix->ne0());
                     };
@@ -3069,13 +3091,13 @@ public:
                     const GGUFTensorInfo* g_ptr = lw.ffn_gate_exps ? (gate_s = expert_slice(lw.ffn_gate_exps, e), &gate_s) : lw.ffn_gate_e[e];
                     const GGUFTensorInfo* u_ptr = lw.ffn_up_exps   ? (up_s   = expert_slice(lw.ffn_up_exps, e),   &up_s)   : lw.ffn_up_e[e];
                     const GGUFTensorInfo* d_ptr = lw.ffn_down_exps ? (down_s = expert_slice(lw.ffn_down_exps, e), &down_s) : lw.ffn_down_e[e];
-                    matmul(s.moe_hb.data(),  g_ptr, xb, nullptr, false);
-                    matmul(s.moe_hb2.data(), u_ptr, xb, nullptr, false);
+                    matmul(s.moe_hb.data(),  g_ptr, xb, nullptr, false, reuse);
+                    matmul(s.moe_hb2.data(), u_ptr, xb, nullptr, false, reuse);
                     for (int i = 0; i < cfg.n_ff_exp; ++i) {
                         const float sv = s.moe_hb[i] / (1.0f + std::exp(-s.moe_hb[i]));
                         s.moe_hb[i] = sv * s.moe_hb2[i];
                     }
-                    matmul(s.moe_exp_out.data(), d_ptr, s.moe_hb.data(), nullptr, false);
+                    matmul(s.moe_exp_out.data(), d_ptr, s.moe_hb.data(), nullptr, false, reuse);
                     for (int i = 0; i < dim; ++i) {
                         s.moe_accum[i] += w * s.moe_exp_out[i];
                     }
@@ -3083,13 +3105,13 @@ public:
 
                 if (lw.ffn_gate_shexp) {
                     const int sh_f = static_cast<int>(lw.ffn_gate_shexp->ne1());
-                    matmul(s.moe_hb.data(),  lw.ffn_gate_shexp, xb, nullptr, false);
-                    matmul(s.moe_hb2.data(), lw.ffn_up_shexp,   xb, nullptr, false);
+                    matmul(s.moe_hb.data(),  lw.ffn_gate_shexp, xb, nullptr, false, reuse);
+                    matmul(s.moe_hb2.data(), lw.ffn_up_shexp,   xb, nullptr, false, reuse);
                     for (int i = 0; i < sh_f; ++i) {
                         const float sv = s.moe_hb[i] / (1.0f + std::exp(-s.moe_hb[i]));
                         s.moe_hb[i] = sv * s.moe_hb2[i];
                     }
-                    matmul(s.moe_exp_out.data(), lw.ffn_down_shexp, s.moe_hb.data(), nullptr, false);
+                    matmul(s.moe_exp_out.data(), lw.ffn_down_shexp, s.moe_hb.data(), nullptr, false, reuse);
                     float sh_scale = 1.0f;
                     if (!lw.ffn_gate_inp_shexp_f32.empty()) {
                         float dot_s = 0.0f;
@@ -3104,16 +3126,16 @@ public:
                 for (int i = 0; i < dim; ++i) x[i] += s.moe_accum[i];
                 capture(pos, x, dim);
             } else {
-                matmul(hb,  lw.w_gate, xb, cpu ? nullptr : lw.d_w_gate, !cpu);
+                matmul(hb,  lw.w_gate, xb, cpu ? nullptr : lw.d_w_gate, !cpu, reuse);
                 capture(pos, hb, cfg.n_ff);
-                matmul(hb2, lw.w_up,   xb, cpu ? nullptr : lw.d_w_up, !cpu);
+                matmul(hb2, lw.w_up,   xb, cpu ? nullptr : lw.d_w_up, !cpu, reuse);
                 capture(pos, hb2, cfg.n_ff);
                 for (int i = 0; i < cfg.n_ff; ++i) {
                     float sv = hb[i] / (1.0f + std::exp(-hb[i])); // SiLU
                     hb[i] = sv * hb2[i];
                 }
                 capture(pos, hb, cfg.n_ff);
-                matmul(xb, lw.w_down, hb, cpu ? nullptr : lw.d_w_down, !cpu);
+                matmul(xb, lw.w_down, hb, cpu ? nullptr : lw.d_w_down, !cpu, reuse);
                 capture(pos, xb, dim);
                 for (int i = 0; i < dim; ++i) x[i] += xb[i];
                 capture(pos, x, dim);
