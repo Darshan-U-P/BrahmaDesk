@@ -75,9 +75,9 @@
 namespace bhrama {
 
 #ifdef BHRAMA_USE_CUDA
-static constexpr const char* ENGINE_VERSION = "BhramaEngine v2.6.4 (native-cpp20+avx2+cuda+cache)";
+static constexpr const char* ENGINE_VERSION = "BhramaEngine v2.6.5-dev (native-cpp20+avx2+cuda+profiling)";
 #else
-static constexpr const char* ENGINE_VERSION = "BhramaEngine v2.6.4 (native-cpp20+avx2+cache)";
+static constexpr const char* ENGINE_VERSION = "BhramaEngine v2.6.5-dev (native-cpp20+avx2+profiling)";
 #endif
 
 // ---------------------------------------------------------------------------
@@ -1116,7 +1116,10 @@ public:
     size_t stream_budget = 0, cache_budget = 0;
     // Opt in only on the desktop MoE path. Preserve explicit tiled CUDA
     // transfers and user-configured host projection caches.
-    bool mapped_moe = false, group_cpu_moe = false, trim_forwards = false;
+    bool decode_sums = false;
+    mutable std::vector<float> q4_scratch;
+    int hybrid_rows = 1;
+    bool block_reads = false, mapped_moe = false, group_cpu_moe = false, trim_forwards = false;
     std::unique_ptr<weights::ProjectionCache> projection_cache;
     std::unique_ptr<weights::WeightStream> weight_stream;
     bool stream_cuda = false;
@@ -2040,7 +2043,16 @@ public:
         const auto* mode = std::getenv("BHRAMA_DESKTOP_LATENCY");
         const std::string_view experiment = mode ? mode : "";
         mapped_moe = cfg.is_moe && weight_stream && !stream_cuda && !cache_budget &&
-            (experiment=="mapped" || experiment=="grouped" || experiment=="full");
+            (experiment=="hybrid2" || experiment=="hybrid4" || experiment=="mapped" || experiment=="blocks" || experiment=="grouped" || experiment=="full");
+        if (mapped_moe && cfg.architecture == architecture::ModelArchitecture::Qwen3Moe &&
+            gpu_layers_offloaded > 0 && gpu_layers_offloaded < cfg.n_layer &&
+            flash_kv_cfg.enabled && !flash_kv_cfg.lookahead.enabled && !flash_kv_cfg.selection_budget &&
+            !flash_kv_cfg.selection_percent && capacity > 1) {
+            hybrid_rows = std::min(capacity, experiment=="hybrid4" ? 4 : experiment=="hybrid2" ? 2 : 1);
+        }
+        const char* sums_flag = std::getenv("BHRAMA_DECODE_Q4_SUMS");
+        decode_sums = mapped_moe && sums_flag && std::string_view(sums_flag)=="1";
+        block_reads = mapped_moe && experiment=="blocks" && flash_kv_cfg.enabled && flash_kv_cfg.block_size_tokens > 0;
         group_cpu_moe = mapped_moe && (experiment=="grouped" || experiment=="full");
         trim_forwards = mapped_moe && experiment=="full";
         if (latency::path())
@@ -2150,7 +2162,7 @@ public:
     uint64_t diag_request_cpu_start_100ns_ = 0;
 #endif
 
-    void matmul(float* out, const GGUFTensorInfo* w, const float* x, void* d_w = nullptr, bool allow_tile = false) const {
+    void matmul(float* out, const GGUFTensorInfo* w, const float* x, void* d_w = nullptr, bool allow_tile = false, bool reuse = false) const {
         const int64_t rows = w->ne1();
         const int64_t cols = w->ne0();
 #ifdef BHRAMA_USE_CUDA
@@ -2189,6 +2201,16 @@ public:
                 return;
             }
 #endif
+            if (latency::active) latency::active->cpu_bytes += count*stride;
+            if (reuse && w->type==GGMLType::Q4_K) {
+                if (const float* sums=prepare_q4_sums(q4_scratch,x,cols)) {
+                    pool.parallel_for(count, [&](int64_t r0, int64_t r1) {
+                        for (int64_t r=r0; r<r1; ++r)
+                            out[first+r]=vec_dot_row<true>(data+r*stride,w->type,x,cols,sums);
+                    });
+                    return;
+                }
+            }
             pool.parallel_for(count, [&](int64_t r0, int64_t r1) {
                 for (int64_t r = r0; r < r1; ++r)
                     out[first+r] = vec_dot_row(data + r*stride, w->type, x, cols);
@@ -2530,8 +2552,9 @@ public:
                         for (int t0 = 0; t0 <= pos; t0 += blk_sz) {
                             if (!cache.acquire(l, t0)) throw std::runtime_error("KV block restore failed");
                             const int t1 = std::min(pos + 1, t0 + blk_sz);
+                            const float* base = block_reads ? cache.k_ptr_read(l, t0) : nullptr;
                             for (int t = t0; t < t1; ++t) {
-                                const float* kh = cache.k_ptr_read(l, t) + kv_h * cfg.head_dim;
+                                const float* kh = (base ? base + size_t(t - t0) * kv_dim : cache.k_ptr_read(l,t)) + kv_h * cfg.head_dim;
                                 float score = 0.0f;
                                 for (int i = 0; i < cfg.head_dim; ++i) score += qh[i] * kh[i];
                                 score *= inv_sqrt_hd;
@@ -2547,9 +2570,10 @@ public:
                         for (int t0 = 0; t0 <= pos; t0 += blk_sz) {
                             if (!cache.acquire(l, t0)) throw std::runtime_error("KV block restore failed");
                             const int t1 = std::min(pos + 1, t0 + blk_sz);
+                            const float* base = block_reads ? cache.v_ptr_read(l, t0) : nullptr;
                             for (int t = t0; t < t1; ++t) {
                                 const float a = att[t] * inv_sum;
-                                const float* vh = cache.v_ptr_read(l, t) + kv_h * cfg.head_dim;
+                                const float* vh = (base ? base + size_t(t - t0) * kv_dim : cache.v_ptr_read(l,t)) + kv_h * cfg.head_dim;
                                 for (int i = 0; i < cfg.head_dim; ++i) out_h[i] += a * vh[i];
                             }
                             cache.release(l, t0);
@@ -2581,6 +2605,8 @@ public:
                     if (!ok) throw std::runtime_error("CUDA FFN/residual pipeline failed in layer " + std::to_string(l));
                 } else {
                     attn_span.end();
+                    // Preserve the sequential router and reduction order for hybrid rows.
+                    const auto run_routes = [&](float* d_x, float* d_xb, int batch) {
                     latency::Span route_span(&latency::Stages::routing);
                     auto* d_acc = static_cast<float*>(d_moe_accum);
                     auto* d_out = static_cast<float*>(d_moe_out);
@@ -2844,26 +2870,37 @@ public:
 
                     if (!bhrama_cuda::add_device(d_x, d_x, d_acc, static_cast<size_t>(batch) * static_cast<size_t>(dim)))
                         throw std::runtime_error("CUDA MoE residual add failed in layer " + std::to_string(l));
+                    };
+                    if (hybrid_rows > 1 && batch > 1) {
+                        for (int i=0; i<batch; ++i)
+                            run_routes(d_x+size_t(i)*dim, d_xb+size_t(i)*dim, 1);
+                    } else run_routes(d_x, d_xb, batch);
                 }
                 capture(pos, d_x, dim, true);
                 continue;
             }
             if (activation_on_device) {
                 auto* d_x = static_cast<const float*>(bhrama_cuda::activation_buffer(bhrama_cuda::ActivationSlot::X));
-                if (!bhrama_cuda::download(x, d_x, static_cast<size_t>(dim)))
+                if (!bhrama_cuda::download(x, d_x, size_t(batch)*dim))
                     throw std::runtime_error("Failed to download activation before CPU fallback layer " + std::to_string(l));
                 activation_on_device = false;
             }
 #endif
+            // Layer-major CPU suffix. Scratch is row-local, residuals stay in
+            // the batch slab. Each row appends KV before reading its prefix.
+            attn_span.end();
+            const bool reuse = decode_sums && !rows;
+            const auto cpu_row = [&](float* x, int pos) {
+            latency::Span attn_span(&latency::Stages::attention);
             rms_norm_f32(xb, x, lw.attn_norm_f32.data(), dim, cfg.rms_eps);
             capture(pos, xb, dim);
 
             float* k_dst = cache.k_ptr(l, pos);
             float* v_dst = cache.v_ptr(l, pos);
             if (!k_dst || !v_dst || !cache.acquire(l, pos)) throw std::runtime_error("KV write failed");
-            matmul(q,     lw.wq, xb, cpu ? nullptr : lw.d_wq, !cpu);
-            matmul(k_dst, lw.wk, xb, cpu ? nullptr : lw.d_wk, !cpu);
-            matmul(v_dst, lw.wv, xb, cpu ? nullptr : lw.d_wv, !cpu);
+            matmul(q,     lw.wq, xb, cpu ? nullptr : lw.d_wq, !cpu, reuse);
+            matmul(k_dst, lw.wk, xb, cpu ? nullptr : lw.d_wk, !cpu, reuse);
+            matmul(v_dst, lw.wv, xb, cpu ? nullptr : lw.d_wv, !cpu, reuse);
             capture(pos, q, q_dim);
             capture(pos, k_dst, kv_dim);
             capture(pos, v_dst, kv_dim);
@@ -2914,8 +2951,9 @@ public:
                 for (int t0 = 0; t0 <= pos; t0 += blk_sz) {
                     if (!cache.acquire(l, t0)) throw std::runtime_error("KV block restore failed");
                     const int t1 = std::min(pos + 1, t0 + blk_sz);
+                    const float* base = block_reads ? cache.k_ptr_read(l, t0) : nullptr;
                     for (int t = t0; t < t1; ++t) {
-                        const float* kh = cache.k_ptr_read(l, t) + kv_h * cfg.head_dim;
+                        const float* kh = (base ? base + size_t(t - t0) * kv_dim : cache.k_ptr_read(l,t)) + kv_h * cfg.head_dim;
                         float score = 0.0f;
                         for (int i = 0; i < cfg.head_dim; ++i) score += qh[i] * kh[i];
                         score *= inv_sqrt_hd;
@@ -2935,9 +2973,10 @@ public:
                 for (int t0 = 0; t0 <= pos; t0 += blk_sz) {
                     if (!cache.acquire(l, t0)) throw std::runtime_error("KV block restore failed");
                     const int t1 = std::min(pos + 1, t0 + blk_sz);
+                    const float* base = block_reads ? cache.v_ptr_read(l, t0) : nullptr;
                     for (int t = t0; t < t1; ++t) {
                         float a = att[t] * inv_sum;
-                        const float* vh = cache.v_ptr_read(l, t) + kv_h * cfg.head_dim;
+                        const float* vh = (base ? base + size_t(t - t0) * kv_dim : cache.v_ptr_read(l,t)) + kv_h * cfg.head_dim;
                         for (int i = 0; i < cfg.head_dim; ++i) out_h[i] += a * vh[i];
                     }
                     cache.release(l, t0);
@@ -2954,7 +2993,7 @@ public:
 #endif
 
             capture(pos, xb2, q_dim);
-            matmul(xb, lw.wo, xb2, cpu ? nullptr : lw.d_wo, !cpu);
+            matmul(xb, lw.wo, xb2, cpu ? nullptr : lw.d_wo, !cpu, reuse);
             capture(pos, xb, dim);
             for (int i = 0; i < dim; ++i) x[i] += xb[i];
             capture(pos, x, dim);
@@ -3014,7 +3053,14 @@ public:
                     const int ff = cfg.n_ff_exp;
                     s.group_hidden.resize(slots.size()*ff);
                     s.group_outputs.resize(slots.size()*dim);
-                    auto dot = [](const GGUFTensorInfo* matrix, int64_t row, const float* input) {
+                    if (latency::active) latency::active->cpu_bytes += slots.size() * (
+                        ff*(lw.ffn_gate_exps->row_bytes()+lw.ffn_up_exps->row_bytes()) +
+                        dim*lw.ffn_down_exps->row_bytes());
+                    const float* sums = reuse && (lw.ffn_gate_exps->type==GGMLType::Q4_K ||
+                        lw.ffn_up_exps->type==GGMLType::Q4_K) ? prepare_q4_sums(q4_scratch,xb,dim) : nullptr;
+                    auto dot = [&](const GGUFTensorInfo* matrix, int64_t row, const float* input) {
+                        if (sums && input==xb && matrix->type==GGMLType::Q4_K)
+                            return vec_dot_row<true>(matrix->row_ptr(row),matrix->type,input,dim,sums);
                         return vec_dot_row(static_cast<const uint8_t*>(matrix->row_ptr(row)),
                                            matrix->type, input, matrix->ne0());
                     };
@@ -3045,13 +3091,13 @@ public:
                     const GGUFTensorInfo* g_ptr = lw.ffn_gate_exps ? (gate_s = expert_slice(lw.ffn_gate_exps, e), &gate_s) : lw.ffn_gate_e[e];
                     const GGUFTensorInfo* u_ptr = lw.ffn_up_exps   ? (up_s   = expert_slice(lw.ffn_up_exps, e),   &up_s)   : lw.ffn_up_e[e];
                     const GGUFTensorInfo* d_ptr = lw.ffn_down_exps ? (down_s = expert_slice(lw.ffn_down_exps, e), &down_s) : lw.ffn_down_e[e];
-                    matmul(s.moe_hb.data(),  g_ptr, xb, nullptr, false);
-                    matmul(s.moe_hb2.data(), u_ptr, xb, nullptr, false);
+                    matmul(s.moe_hb.data(),  g_ptr, xb, nullptr, false, reuse);
+                    matmul(s.moe_hb2.data(), u_ptr, xb, nullptr, false, reuse);
                     for (int i = 0; i < cfg.n_ff_exp; ++i) {
                         const float sv = s.moe_hb[i] / (1.0f + std::exp(-s.moe_hb[i]));
                         s.moe_hb[i] = sv * s.moe_hb2[i];
                     }
-                    matmul(s.moe_exp_out.data(), d_ptr, s.moe_hb.data(), nullptr, false);
+                    matmul(s.moe_exp_out.data(), d_ptr, s.moe_hb.data(), nullptr, false, reuse);
                     for (int i = 0; i < dim; ++i) {
                         s.moe_accum[i] += w * s.moe_exp_out[i];
                     }
@@ -3059,13 +3105,13 @@ public:
 
                 if (lw.ffn_gate_shexp) {
                     const int sh_f = static_cast<int>(lw.ffn_gate_shexp->ne1());
-                    matmul(s.moe_hb.data(),  lw.ffn_gate_shexp, xb, nullptr, false);
-                    matmul(s.moe_hb2.data(), lw.ffn_up_shexp,   xb, nullptr, false);
+                    matmul(s.moe_hb.data(),  lw.ffn_gate_shexp, xb, nullptr, false, reuse);
+                    matmul(s.moe_hb2.data(), lw.ffn_up_shexp,   xb, nullptr, false, reuse);
                     for (int i = 0; i < sh_f; ++i) {
                         const float sv = s.moe_hb[i] / (1.0f + std::exp(-s.moe_hb[i]));
                         s.moe_hb[i] = sv * s.moe_hb2[i];
                     }
-                    matmul(s.moe_exp_out.data(), lw.ffn_down_shexp, s.moe_hb.data(), nullptr, false);
+                    matmul(s.moe_exp_out.data(), lw.ffn_down_shexp, s.moe_hb.data(), nullptr, false, reuse);
                     float sh_scale = 1.0f;
                     if (!lw.ffn_gate_inp_shexp_f32.empty()) {
                         float dot_s = 0.0f;
@@ -3080,21 +3126,24 @@ public:
                 for (int i = 0; i < dim; ++i) x[i] += s.moe_accum[i];
                 capture(pos, x, dim);
             } else {
-                matmul(hb,  lw.w_gate, xb, cpu ? nullptr : lw.d_w_gate, !cpu);
+                matmul(hb,  lw.w_gate, xb, cpu ? nullptr : lw.d_w_gate, !cpu, reuse);
                 capture(pos, hb, cfg.n_ff);
-                matmul(hb2, lw.w_up,   xb, cpu ? nullptr : lw.d_w_up, !cpu);
+                matmul(hb2, lw.w_up,   xb, cpu ? nullptr : lw.d_w_up, !cpu, reuse);
                 capture(pos, hb2, cfg.n_ff);
                 for (int i = 0; i < cfg.n_ff; ++i) {
                     float sv = hb[i] / (1.0f + std::exp(-hb[i])); // SiLU
                     hb[i] = sv * hb2[i];
                 }
                 capture(pos, hb, cfg.n_ff);
-                matmul(xb, lw.w_down, hb, cpu ? nullptr : lw.d_w_down, !cpu);
+                matmul(xb, lw.w_down, hb, cpu ? nullptr : lw.d_w_down, !cpu, reuse);
                 capture(pos, xb, dim);
                 for (int i = 0; i < dim; ++i) x[i] += xb[i];
                 capture(pos, x, dim);
             }
+            };
+            for (int i=0; i<batch; ++i) cpu_row(x+size_t(i)*dim, pos+i);
         }
+        if (hybrid_rows>1 && batch>1) x += size_t(batch-1)*dim;
 
         latency::Span output_span(&latency::Stages::output);
         if (trim_forwards && !final) return;
@@ -3206,7 +3255,7 @@ public:
 
     void prefill(const std::vector<int>& tokens, int& pos, KVCache& cache, ForwardScratch& scratch,
                  const std::function<bool()>& cancelled = {}) const {
-        int limit=1, chunks=0, retries=0, largest=0;
+        int limit=hybrid_rows, chunks=0, retries=0, largest=0;
         write_ms = attention_kernel_ms = 0;
 #ifdef BHRAMA_USE_CUDA
         if (gpu_layers_offloaded==cfg.n_layer && d_output_weight && d_output_norm) limit=capacity;
@@ -3228,7 +3277,7 @@ public:
             ++chunks;
             largest=std::max(largest,n);
         }
-        if (prefill_stats) std::cerr<<"PREFILL chunks="<<chunks<<" max_batch="<<largest<<" retries="<<retries
+        if (prefill_stats || hybrid_rows>1) std::cerr<<"PREFILL chunks="<<chunks<<" max_batch="<<largest<<" retries="<<retries
             <<" kv_write_ms="<<write_ms<<" attention_kernel_ms="<<attention_kernel_ms<<"\n";
     }
 
@@ -3395,6 +3444,10 @@ public:
                 << ",\"attention_ms\":" << attention_wall_ms
 #ifdef BHRAMA_USE_CUDA
                 << ",\"expert_copy_ms\":" << m.expert_copy_ms << ",\"kernels\":" << m.kernels
+                << ",\"cuda_h2d_calls\":" << m.h2d << ",\"cuda_d2h_calls\":" << m.d2h
+                << ",\"cuda_uploads\":" << m.uploads << ",\"cuda_downloads\":" << m.downloads
+                << ",\"cuda_upload_ms\":" << m.upload_ms << ",\"cuda_download_ms\":" << m.download_ms
+                << ",\"cuda_kernel_ms\":" << m.kernel_ms << ",\"cuda_wait_ms\":" << m.wait_ms
                 << ",\"kv_lookups\":" << cached_kv_.storage->get_statistics().lookups-before.lookups
 #endif
                 << "}\n";
@@ -3666,7 +3719,7 @@ static void handle_client(SOCKET client, const TransformerEngine& engine, const 
                     json::escape(delta) + "\"},\"finish_reason\":null}]}\n\n";
                 return send_str(client, chunk);
             }, top_k, top_p, repeat_penalty, &generation_error, 0, 0,
-               engine.trim_forwards ? std::function<bool()>([client]{return client_disconnected(client);})
+               (engine.trim_forwards || engine.hybrid_rows>1) ? std::function<bool()>([client]{return client_disconnected(client);})
                                     : std::function<bool()>{});
             if (!generated) send_str(client, "event: error\ndata: {\"error\":{\"message\":\"" + json::escape(generation_error) + "\"}}\n\n");
             send_str(client, "data: {\"id\":\"bhrama-1\",\"object\":\"chat.completion.chunk\",\"model\":\"" +

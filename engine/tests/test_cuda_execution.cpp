@@ -73,6 +73,26 @@ bool close_enough(float a, float b, float tol = 2e-4f) {
 int main() {
     int device_count = 0;
     if (cudaGetDeviceCount(&device_count) != cudaSuccess || device_count <= 0) return 77;
+    // Four adjacent NeoX positions. A repeated position or wrong row stride fails.
+    {
+        const float x[]{1,2,3,4, 1,2,3,4, 1,2,3,4, 1,2,3,4};
+        const float cosines[]{1,1, 0,0, -1,-1, 0,0};
+        const float sines[]{0,0, 1,1, 0,0, -1,-1};
+        const float expected[]{1,2,3,4, -3,-4,1,2, -1,-2,-3,-4, 3,4,-1,-2};
+        auto put=[](const float* v, size_t bytes) {
+            return static_cast<float*>(bhrama_cuda::alloc_and_upload(v,bytes));
+        };
+        auto* rows=put(x,sizeof x);
+        auto* c=put(cosines,sizeof cosines);
+        auto* s=put(sines,sizeof sines);
+        float result[16];
+        const bool ok=rows && c && s && bhrama_cuda::rope_device(rows,c,s,1,4,true,4)
+            && bhrama_cuda::download(result,rows,16) && std::equal(result,result+16,expected);
+        bhrama_cuda::free_device(rows);
+        bhrama_cuda::free_device(c);
+        bhrama_cuda::free_device(s);
+        if (!ok) return 1;
+    }
     if (!packed_expert_parity(12,144) || !packed_expert_parity(13,176) ||
         !packed_expert_parity(14,210)) {
         std::cerr << "Batched expert results differ from individual GEMVs\n";

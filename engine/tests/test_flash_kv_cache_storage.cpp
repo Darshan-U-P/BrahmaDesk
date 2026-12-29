@@ -73,6 +73,21 @@ int main() {
             }
         }
 
+        // One pin covers every contiguous row, even after SSD restoration.
+        for (int l = 0; l < n_layer; ++l) {
+            for (int start = 0; start < max_seq; start += blk_tok) {
+                if (!flash_kv.acquire_block(l, start)) return 2;
+                const auto* k = flash_kv.k_ptr_for_read(l, start);
+                const auto* v = flash_kv.v_ptr_for_read(l, start);
+                if (!k || !v) return 3;
+                for (int j = 0; j < blk_tok && start+j < max_seq; ++j) {
+                    if (std::memcmp(k+j*kv_dim, ref_kv.k_ptr_for_read(l,start+j), kv_dim*sizeof(float)) ||
+                        std::memcmp(v+j*kv_dim, ref_kv.v_ptr_for_read(l,start+j), kv_dim*sizeof(float))) return 4;
+                }
+                flash_kv.release_block(l, start);
+            }
+        }
+
         st = flash_kv.get_statistics();
         assert(st.restorations >= 4);
 
