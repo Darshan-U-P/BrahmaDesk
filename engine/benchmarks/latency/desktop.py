@@ -5,7 +5,7 @@ from urllib.request import Request, urlopen
 import psutil
 
 ROOT = Path(__file__).resolve().parents[2]
-PACK = ROOT.parent / "desktop/release/v1.0.14/win-unpacked/resources"
+PACK = ROOT.parent / "desktop/release/v1.0.18/win-unpacked/resources"
 clock = time.perf_counter
 PROMPTS = [
     ("hello", "Hello! How are you today?"),
@@ -24,15 +24,21 @@ PROMPTS = [
 ]
 
 def gpu():
-    lib = ct.WinDLL("nvml.dll")
-    handle = ct.c_void_p()
-    if lib.nvmlInit_v2() or lib.nvmlDeviceGetHandleByIndex_v2(0,ct.byref(handle)):
-        raise RuntimeError("NVML unavailable")
+    try:
+        lib = ct.WinDLL("nvml.dll")
+        handle = ct.c_void_p()
+        if lib.nvmlInit_v2() or lib.nvmlDeviceGetHandleByIndex_v2(0,ct.byref(handle)):
+            raise RuntimeError("NVML initialization failed")
+    except (OSError, AttributeError, RuntimeError) as exc:
+        print(f"WARNING: GPU telemetry unavailable ({type(exc).__name__}); GPU columns will be blank.", flush=True)
+        return lambda: (None,None,None)
+
     def sample():
         util, mem, temp = (ct.c_uint*2)(), (ct.c_ulonglong*3)(), ct.c_uint()
         if lib.nvmlDeviceGetUtilizationRates(handle,util) or lib.nvmlDeviceGetMemoryInfo(handle,mem):
             return (None,None,None)
-        lib.nvmlDeviceGetTemperature(handle,0,ct.byref(temp))
+        if lib.nvmlDeviceGetTemperature(handle,0,ct.byref(temp)):
+            return util[0],mem[2],None
         return util[0],mem[2],temp.value
     return sample
 
@@ -43,20 +49,35 @@ def main():
     ap.add_argument('--model',type=Path,default=Path('D:/model/Qwen3-30B-A3B-Q4_K_M.gguf'))
     ap.add_argument('--cases',default=','.join(k for k,_ in PROMPTS))
     ap.add_argument('--tokens',type=int,default=8)
-    ap.add_argument('--limit',type=float,default=118)
+    ap.add_argument('--repeats',type=int,default=1,
+                    help='Repeat the selected prompt sequence in the same warm engine process (1..10)')
+    ap.add_argument('--limit',type=float,default=300)
     ap.add_argument('--profile',action='store_true')
     ap.add_argument('--backend-python',type=Path,help='Run the source backend using this interpreter')
-    ap.add_argument('--mode',choices=('off','mapped','grouped','full'),default='off')
+    ap.add_argument('--mode',choices=('off','mapped','blocks','hybrid2','hybrid4','grouped','full'),default='off')
     ap.add_argument('--cancel-check',action='store_true',
                     help='Interrupt a new prompt during prefill, then repeat the first turn')
     ap.add_argument('--layers',type=int,default=20)
+    ap.add_argument('--threads',type=int,default=6,
+                    help='CPU worker threads (default 6 to match the archived Qwen3-30B-A3B profile)')
     args=ap.parse_args()
-    if not 0 < args.limit <= 119:
-        ap.error('Each request must have a timeout between 0 and 119 seconds')
+    if not 1 <= args.limit <= 3600:
+        ap.error('--limit must be between 1 and 3600 seconds')
+    if not 1 <= args.repeats <= 10:
+        ap.error('--repeats must be between 1 and 10')
+    if not 1 <= args.threads <= 16:
+        ap.error('--threads must be between 1 and 16')
+    # Qwen3 desktop template and summary instruction contribute 43 tokens.
+    for size, word in ((256, " day"), (512, " night"), (1024, " light")):
+        PROMPTS.append((str(size), "Summarize these notes.\n" + word * (size - 43)))
+    case_names=args.cases.split(',')
+    unknown=sorted(set(case_names)-dict(PROMPTS).keys())
+    if not case_names or unknown:
+        ap.error('Unknown or empty --cases selection: '+', '.join(unknown))
     if not args.model.is_file() or not args.exe.is_file():
         ap.error('Both --exe and --model must point to existing files')
     if args.mode != 'off' and args.exe.resolve() == (PACK/'engine/BhramaEngine.exe').resolve():
-        ap.error('Specify a V2.6.4 --exe for experimental modes')
+        ap.error('Specify a locally built development-branch engine executable for experimental modes')
     sample_gpu=gpu()
     run=ROOT/'build/latency'/args.name
     run.mkdir(parents=True,exist_ok=False)
@@ -68,10 +89,16 @@ def main():
     env=dict(os.environ,BRAHMA_DATA_DIR=str(run),BRAHMA_MODEL_DIR=str(args.model.resolve().parent),
              BRAHMA_PACKAGED_LLAMA_SERVER_EXE=str(args.exe.resolve()),BRAHMA_NATIVE_DESKTOP='1',
              BRAHMA_ENGINE_V1_ENABLED='1',BRAHMA_BACKEND_PORT=str(port),BRAHMA_SHUTDOWN_TOKEN=token,
-             LLAMA_MODEL_PATH=str(args.model.resolve()),LLAMA_THREADS='15',LLAMA_CONTEXT_SIZE='2048',
+             LLAMA_MODEL_PATH=str(args.model.resolve()),LLAMA_THREADS=str(args.threads),LLAMA_CONTEXT_SIZE='2048',
              LLAMA_LOAD_MODE='cpu+ram+ssd+gpu',LLAMA_GPU_LAYERS=str(args.layers))
     if args.profile:
-        env.update(BHRAMA_LATENCY_LOG=str(run/'engine.jsonl'),BRAHMA_LATENCY_LOG=str(run/'backend.jsonl'))
+        env.update(BHRAMA_LATENCY_LOG=str(run/'engine.jsonl'),
+                   BRAHMA_LATENCY_LOG=str(run/'backend.jsonl'),
+                   BHRAMA_ENGINE_LOG=str(run/'engine-server.log'),
+                   BHRAMA_METRICS='1',BHRAMA_MOE_STATS='1',BHRAMA_PROFILE='1')
+    # Keep transport reuse identical in the baseline and experimental modes.
+    # BHRAMA_DESKTOP_LATENCY controls engine experiments only.
+    env['BHRAMA_HTTP_REUSE']='1'
     env['BHRAMA_DESKTOP_LATENCY']=args.mode
     t0=clock()
     log=(run/'service.log').open('wb')
@@ -123,10 +150,12 @@ def main():
         (run/'startup.json').write_text(json.dumps(dict(launch_s=spawn-t0,init_s=ready-spawn,ready_s=ready-t0,
               pid=engine.pid,argv=engine.cmdline(),tokens=args.tokens,model=args.model.name,
               sha256=hashlib.sha256(args.exe.read_bytes()).hexdigest(),mode=args.mode,
-              backend="source" if args.backend_python else "packaged"),indent=2))
+              backend="source" if args.backend_python else "packaged",
+              repeats=args.repeats,threads=args.threads,profile=args.profile),indent=2))
         if args.cancel_check:
-            assert args.profile and args.mode=='full' and args.cases.startswith("hello,repeat")
-        for index,key in enumerate(args.cases.split(',')):
+            assert args.profile and args.mode in ('full','hybrid2','hybrid4') and args.cases.startswith("hello,repeat")
+        case_order=case_names * args.repeats
+        for index,key in enumerate(case_order):
             if args.cancel_check and index == 1:
                 # Wait until the engine itself confirms prefill has started.
                 count = len((run/'engine.jsonl').read_text().splitlines())
@@ -147,7 +176,7 @@ def main():
             prompt=dict(PROMPTS)[key]
             body=dict(messages=[dict(role='user',content=prompt)],temperature=0,max_tokens=args.tokens,reasoning_budget='off')
             req=Request(url+'chat/stream',json.dumps(body).encode(),{'Content-Type':'application/json'})
-            times=[]; answer=''; status='incomplete'; headers=None
+            times=[]; answer=''; status='incomplete'; headers=None; request_id=None
             print('Starting',key,flush=True)
             timer=threading.Timer(args.limit,stop)
             begin=clock()
@@ -164,7 +193,9 @@ def main():
                             times.append(clock()-begin)
                             answer+=d['delta']
                             if len(times)==1: print('First',times[0],flush=True)
-                        if d.get('done'): status='ok'
+                        if d.get('done'):
+                            status='ok'
+                            request_id=d.get('request_id')
             except Exception as exc:
                 status=str(exc)
             finally:
@@ -176,8 +207,10 @@ def main():
             metrics={name:fn(vals(j)) if vals(j) else None for j,name,fn in [
                 (1,'system_cpu_pct',statistics.mean),(2,'engine_cpu_pct',statistics.mean),(3,'rss_bytes',max),
                 (4,'system_ram_bytes',max),(5,'gpu_pct',statistics.mean),(6,'vram_bytes',max),(7,'gpu_c',max)]}
-            info=dict(case=key,index=index,status=status,wall_s=end-begin,ttft_s=times[0] if times else None,
-                      headers_s=headers,arrivals=times,answer=answer,pid=engine.pid,**metrics)
+            info=dict(case=key,index=index,repeat=index//len(case_names)+1,status=status,
+                      request_id=request_id,wall_s=end-begin,ttft_s=times[0] if times else None,
+                      headers_s=headers,arrivals=times,answer_chars=len(answer),
+                      answer_sha256=hashlib.sha256(answer.encode('utf-8')).hexdigest(),pid=engine.pid,**metrics)
             print(json.dumps(info),flush=True)
             with (run/'results.jsonl').open('a') as f: print(json.dumps(info),file=f)
             if status!='ok': raise RuntimeError(status)
